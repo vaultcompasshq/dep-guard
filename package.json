@@ -40,7 +40,8 @@
     "onlyBuiltDependencies": [],
     "overrides": {
       "fast-uri": "^3.1.8",
-      "js-yaml@3": "^3.15.2"
+      "js-yaml@3": "^3.15.2",
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
     }
   }
 }
