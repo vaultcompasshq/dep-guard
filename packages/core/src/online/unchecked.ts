@@ -9,13 +9,18 @@
 //     4xx except 404, and on PyPI only a 3xx or a 2xx naming another
 //     project), with the HTTP status where one is known;
 //   - online-disabled: online lookups were turned off on the command line
-//     while the config that governs the run requires them.
+//     while the config that governs the run requires them;
+//   - local-name: the repository defines the name itself (a package.json
+//     "name", a Python project name, a uv path or workspace source, a name
+//     from an index no trusted declaration covers), so it is never sent to
+//     a public registry, and no exemption covered it either
+//     (online/local-names.ts).
 //
 // On a --base or --trust-base run any such name is a could-not-run (exit
 // 2) unless the governing config sets "onlineUnchecked": "note". On a plain
 // or audit run the names are reported and nothing else changes.
 
-export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled';
+export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled' | 'local-name';
 
 export type OnlineStep = 'unknown-package' | 'pypi-existence' | 'asymmetry' | 'registered-squat' | 'publish-age';
 
@@ -78,6 +83,9 @@ function reasonText(entry: UncheckedName): string {
   if (entry.reason === 'online-disabled') {
     return 'online lookups disabled on the command line while the base config requires them';
   }
+  if (entry.reason === 'local-name') {
+    return `defined in this repository, so not sent to a public registry (${entry.step})`;
+  }
   return `registry unreachable${entry.status === undefined ? '' : `, HTTP ${entry.status}`} (${entry.step})`;
 }
 
@@ -100,9 +108,16 @@ export function uncheckedMessage(entries: readonly UncheckedName[]): string {
     .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
   const rest = names.length - shown.length;
   const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
+  // A local name is never sent, so neither a bigger budget nor a retry
+  // changes it: say what does.
+  const local = entries.some((entry) => entry.reason === 'local-name')
+    ? '. A name this repository defines itself is never sent to a public registry: commit the npm ' +
+      'lockfile that links a workspace package, confirm a Python one with a [tool.uv.sources] path or ' +
+      'workspace source, or declare its index on the base branch'
+    : '';
   return (
     `could not run: ${names.length} candidate name(s) were not checked online (${list}). ` +
     'A pull-request run does not pass a name it could not check: raise onlineBudgetMs, re-run once ' +
-    'the registry answers, or set "onlineUnchecked": "note" on the base branch'
+    `the registry answers, or set "onlineUnchecked": "note" on the base branch${local}`
   );
 }

@@ -76,6 +76,18 @@ function codes(result: Awaited<ReturnType<typeof ScanFn>>, code: string): string
   return result.run.diagnostics.filter((entry) => entry.code === code).map((entry) => entry.message);
 }
 
+// Names withheld as defined in this repository (online/local-names.ts):
+// never sent, and unchecked with the reason local-name, never cleared.
+function withheld(result: Awaited<ReturnType<typeof ScanFn>>): string[] {
+  return [
+    ...new Set(
+      (result.run.online.unchecked?.names ?? [])
+        .filter((entry) => entry.reason === 'local-name')
+        .map((entry) => entry.name)
+    ),
+  ].sort();
+}
+
 function pythonFindings(result: Awaited<ReturnType<typeof ScanFn>>) {
   return result.findings.filter((finding) => finding.details?.ecosystem === 'pypi');
 }
@@ -379,7 +391,7 @@ describe('index declarations', () => {
     expect(codes(result, 'pypi-private-index-skipped')[0]).toContain('exposed to dependency confusion');
   });
 
-  test('private index added on the head, --trust-base: the name is looked up and the change is a proposal', async () => {
+  test('private index added on the head, --trust-base: no name of it is sent, none is exempt, and the change is a proposal', async () => {
     const dir = initRepo();
     write(dir, 'requirements.txt', 'flask\n');
     commit(dir);
@@ -390,10 +402,11 @@ describe('index declarations', () => {
 
     const result = await audit(dir, { trustBase: 'base' });
 
-    expect(lookedUp()).toContain('depguard-planted-absent');
-    expect(pythonFindings(result)).toEqual([
-      expect.objectContaining({ packageName: 'depguard-planted-absent', severity: 'critical' }),
-    ]);
+    // The head's index line does not exempt (the trust base has none), and
+    // it does say the names are private: they are withheld, not cleared.
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['depguard-planted-absent', 'flask']);
+    expect(pythonFindings(result)).toEqual([]);
     expect(result.trustBase?.proposals).toContain('python index changed in this pull request (requirements.txt)');
   });
 
@@ -405,9 +418,10 @@ describe('index declarations', () => {
     write(dir, 'requirements-extra.txt', '--index-url https://private.example/simple\nhead-only-name\n');
     commit(dir);
 
-    await audit(dir, { trustBase: 'base' });
+    const result = await audit(dir, { trustBase: 'base' });
 
-    expect(lookedUp()).toContain('head-only-name');
+    expect(lookedUp()).not.toContain('head-only-name');
+    expect(withheld(result)).toEqual(['head-only-name']);
   });
 
   test('explicit index: only the name pinned to it is skipped', async () => {
@@ -451,7 +465,8 @@ describe('index declarations', () => {
     // Ruled (N3): the screenSymlinkedInputs rule, a comparison side that
     // still holds the link does not block the fix. The base contributes no
     // index declarations, so the head's own private-index line is not
-    // obeyed and every name is looked up, which fails closed.
+    // obeyed, so no name is exempt; it does say the names are private, so
+    // none is sent either, and each is unchecked.
     const dir = initRepo();
     write(dir, 'requirements/base.txt', 'flask\n');
     symlinkSync('requirements/base.txt', path.join(dir, 'requirements.txt'));
@@ -463,7 +478,8 @@ describe('index declarations', () => {
 
     const result = await audit(dir, { trustBase: 'base' });
 
-    expect(lookedUp().sort()).toEqual(['corp-thing', 'flask']);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['corp-thing', 'flask']);
     expect(codes(result, 'python-index-unread-comparison-side')).toEqual([
       expect.stringContaining('requirements.txt: is a symlink on the trust base "base"'),
     ]);
@@ -509,15 +525,17 @@ describe('lockfile sources', () => {
       '\n'
     );
 
-  test('a recorded origin no manifest declares is looked up', async () => {
+  test('a recorded origin no manifest declares is not exempt, and is not sent to PyPI either', async () => {
     const dir = initRepo();
     write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
     write(dir, 'uv.lock', uvLock('https://anything.example/simple'));
     commit(dir);
 
-    await audit(dir);
+    const result = await audit(dir);
 
-    expect(lookedUp()).toEqual(['corp-thing']);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['corp-thing']);
+    expect(codes(result, 'pypi-private-index-skipped')).toEqual([]);
   });
 
   test('the same origin declared by the base [[tool.uv.index]] is skipped under --trust-base', async () => {
@@ -535,7 +553,7 @@ describe('lockfile sources', () => {
     expect(codes(result, 'pypi-private-index-skipped')).toHaveLength(1);
   });
 
-  test('the same origin declared only on the head is looked up under --trust-base', async () => {
+  test('the same origin declared only on the head is not exempt under --trust-base, and is not sent', async () => {
     const dir = initRepo();
     write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
     commit(dir);
@@ -544,9 +562,11 @@ describe('lockfile sources', () => {
     write(dir, 'uv.lock', uvLock('https://anything.example/simple'));
     commit(dir);
 
-    await audit(dir, { trustBase: 'base' });
+    const result = await audit(dir, { trustBase: 'base' });
 
-    expect(lookedUp()).toEqual(['corp-thing']);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['corp-thing']);
+    expect(codes(result, 'pypi-private-index-skipped')).toEqual([]);
   });
 
   test('an entry naming https://pypi.org/simple/ is looked up as PyPI', async () => {
@@ -560,7 +580,7 @@ describe('lockfile sources', () => {
     expect(lookedUp()).toEqual(['corp-thing']);
   });
 
-  test('a Pipfile.lock whose _meta.sources remaps the pypi index name is looked up', async () => {
+  test('a Pipfile.lock whose _meta.sources remaps the pypi index name is not exempt, and is not sent', async () => {
     const dir = initRepo();
     write(dir, 'Pipfile', '[packages]\n');
     write(
@@ -574,9 +594,10 @@ describe('lockfile sources', () => {
     );
     commit(dir);
 
-    await audit(dir);
+    const result = await audit(dir);
 
-    expect(lookedUp()).toEqual(['corp-thing']);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['corp-thing']);
   });
 
   test('a lockfile-only absent name is one critical, anchored to the lockfile', async () => {
@@ -723,9 +744,15 @@ describe('[tool.uv.sources] scope', () => {
 
     const result = await audit(dir);
 
-    expect(pythonFindings(result).map((finding) => finding.manifestPath).sort()).toEqual([
-      'pyproject.toml',
-      'requirements.txt',
+    // Not exempt: both lines stay candidates. The repository defines the
+    // name, so it is withheld from PyPI and unchecked, never cleared, and
+    // on a pull request that is exit 2.
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(result.run.ecosystems.pypi.excluded.path).toBe(0);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['reqeusts']);
+    expect(codes(result, 'online-local-name-not-sent')).toEqual([
+      expect.stringContaining('pypi-existence: "reqeusts" is defined in this repository'),
     ]);
   });
 
@@ -739,7 +766,12 @@ describe('[tool.uv.sources] scope', () => {
 
     const result = await audit(dir);
 
-    expect(pythonFindings(result).map((finding) => finding.manifestPath)).toEqual(['requirements.txt']);
+    // The root line is excluded; the requirements line is still a
+    // candidate, withheld as a local name rather than sent.
+    expect(result.run.ecosystems.pypi.excluded.path).toBe(1);
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['reqeusts']);
   });
 
   test('members widened only on the head under --trust-base: both are looked up, and the reason is named', async () => {
@@ -755,10 +787,10 @@ describe('[tool.uv.sources] scope', () => {
 
     const result = await audit(dir, { trustBase: 'base' });
 
-    expect(pythonFindings(result).map((finding) => finding.manifestPath).sort()).toEqual([
-      'pyproject.toml',
-      'requirements.txt',
-    ]);
+    // Neither line is exempt; neither is sent.
+    expect(result.run.ecosystems.pypi.excluded.path).toBe(0);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['reqeusts']);
     expect(codes(result, 'python-workspace-unconfirmed')).toHaveLength(1);
   });
 
@@ -772,7 +804,12 @@ describe('[tool.uv.sources] scope', () => {
 
     const result = await audit(dir);
 
-    expect(pythonFindings(result).map((finding) => finding.manifestPath)).toEqual(['b/pyproject.toml']);
+    // A's line is excluded; B's is still a candidate, withheld as a name
+    // the repository defines rather than sent.
+    expect(result.run.ecosystems.pypi.excluded.path).toBe(1);
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['lib']);
   });
 
   test('root sources do not follow a head-widened members under --trust-base', async () => {
@@ -791,12 +828,15 @@ describe('[tool.uv.sources] scope', () => {
     fetchPypiProjectMock.mockResolvedValue('absent');
 
     const trusted = await audit(dir, { trustBase: 'base' });
-    expect(pythonFindings(trusted).map((finding) => finding.manifestPath)).toEqual(['apps/new/pyproject.toml']);
+    expect(trusted.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(trusted)).toEqual(['x']);
 
     // Outside pull-request mode the tree's own members decide, and the
     // same dependency is inside the root source's scope.
     const plain = await audit(dir);
     expect(pythonFindings(plain)).toEqual([]);
+    expect(plain.run.ecosystems.pypi.candidates).toBe(0);
   });
 });
 
@@ -846,7 +886,7 @@ describe('a path source needs a real target', () => {
   const app = (target: string): string =>
     ['[project]', 'name = "app"', 'dependencies = ["reqeusts"]', '[tool.uv.sources]', `reqeusts = { path = "${target}" }`, ''].join('\n');
 
-  test('a head-only path = "docs" with no project named reqeusts there is looked up, under --trust-base', async () => {
+  test('a head-only path = "docs" with no project named reqeusts there is not exempt, and is not sent, under --trust-base', async () => {
     const dir = initRepo();
     write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
     write(dir, 'docs/README.md', 'docs\n');
@@ -858,7 +898,9 @@ describe('a path source needs a real target', () => {
 
     const result = await audit(dir, { trustBase: 'base' });
 
-    expect(pythonFindings(result).map((finding) => finding.packageName)).toEqual(['reqeusts']);
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['reqeusts']);
   });
 
   test.each([
@@ -879,7 +921,11 @@ describe('a path source needs a real target', () => {
 
     const result = await audit(dir);
 
-    expect(pythonFindings(result).length === 0).toBe(exempt);
+    // Exempt or not, a path source names a local target, so the name is
+    // never sent; a name that is not exempt stays a candidate, unchecked.
+    expect(lookedUp()).toEqual([]);
+    expect(result.run.ecosystems.pypi.candidates === 0).toBe(exempt);
+    expect(withheld(result)).toEqual(exempt ? [] : ['reqeusts']);
   });
 
   test('an archive target that is not on the judged side exempts nothing', async () => {
@@ -890,7 +936,9 @@ describe('a path source needs a real target', () => {
 
     const result = await audit(dir);
 
-    expect(pythonFindings(result).map((finding) => finding.packageName)).toEqual(['reqeusts']);
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['reqeusts']);
   });
 });
 
@@ -1129,9 +1177,11 @@ describe('a symlinked base copy of a workspace root', () => {
 
     const result = await audit(dir, { trustBase: 'base' });
 
-    expect(pythonFindings(result).map((finding) => [finding.packageName, finding.manifestPath])).toEqual([
-      ['foo', 'services/a/pyproject.toml'],
-    ]);
+    // No longer exempt, so still a candidate; foo is a project of this
+    // repository, so it is withheld rather than sent.
+    expect(result.run.ecosystems.pypi.candidates).toBe(1);
+    expect(lookedUp()).toEqual([]);
+    expect(withheld(result)).toEqual(['foo']);
     expect(codes(result, 'python-index-unread-comparison-side')).toHaveLength(1);
   });
 });

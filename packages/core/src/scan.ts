@@ -65,7 +65,8 @@ import {
 } from './state.js';
 import { DepGuardError } from './types.js';
 import type { Diagnostic, FailOn, Finding, Severity } from './types.js';
-import { applyTyposquatAsymmetry, asymmetryCandidateNames } from './online/asymmetry.js';
+import { applyTyposquatAsymmetry, asymmetryCandidateNames, asymmetryLocalNames } from './online/asymmetry.js';
+import { withholdLocalName } from './online/local-names.js';
 import { isAllowed, isInternalName, isPypiAllowed, isPypiInternalName } from './checks/allow.js';
 import {
   ONLINE_NAMES_UNCHECKED,
@@ -962,6 +963,9 @@ async function enrichOnline(
     for (const name of asymmetryCandidateNames(resolved, ctx)) {
       sink({ name, ecosystem: 'npm', step: 'asymmetry', reason: 'budget' });
     }
+    for (const { name, why } of asymmetryLocalNames(resolved, ctx)) {
+      withholdLocalName(name, 'npm', 'asymmetry', why, ctx.diagnostics, sink);
+    }
   } else {
     await applyTyposquatAsymmetry(
       resolved,
@@ -1025,7 +1029,14 @@ async function onlineDisabledCandidates(
 ): Promise<UncheckedName[]> {
   const copy: CheckContext = { ...ctx, diagnostics: [], allowed: [] };
   const enriched = await enrichOnline(structuredClone([...rawFindings]), copy, 0);
-  return enriched.unchecked.map(({ name, ecosystem, step }) => ({ name, ecosystem, step, reason: 'online-disabled' }));
+  // A local name keeps its own reason: it would not have been sent with
+  // online lookups on either (online/local-names.ts).
+  return enriched.unchecked.map(({ name, ecosystem, step, reason }) => ({
+    name,
+    ecosystem,
+    step,
+    reason: reason === 'local-name' ? 'local-name' : 'online-disabled',
+  }));
 }
 
 // Not candidates, never counted: a name an allow entry clears, a name

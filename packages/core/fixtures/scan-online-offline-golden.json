@@ -92,6 +92,7 @@
           "unreachable": 0,
           "privateIndex": 0,
           "internal": 0,
+          "localName": 0,
           "lockfileUnreadable": 0
         },
         "excluded": {

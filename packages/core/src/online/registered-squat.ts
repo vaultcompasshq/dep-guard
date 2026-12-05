@@ -23,6 +23,7 @@ import type { DownloadCountsResult } from './registry-client.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
+import { npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
@@ -105,6 +106,12 @@ export async function findRegisteredSquats(
           '(its scope is pinned to another registry, or the default registry is private), so it ' +
           'was not sent to the registry for a registered-squat check',
       });
+      return false;
+    }
+    // Never sent, and unchecked rather than cleared (online/local-names.ts).
+    const local = npmLocalReason(ctx, registryName);
+    if (local !== null) {
+      withholdLocalName(registryName, 'npm', 'registered-squat', local, diagnostics, unchecked);
       return false;
     }
     return true;

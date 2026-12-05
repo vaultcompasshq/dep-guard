@@ -27,6 +27,21 @@ naming the package; an `internalScopes`/`internalPrefixes` skip is silent
 by design, not diagnosed -- a name your own committed config already lists
 needs no reminder that it was excluded.
 
+No online check sends a name the repository defines itself, npm or
+Python: the `name` of any `package.json` the run read (a workspace sibling
+with no npm lockfile to confirm the link included), the project name of
+any `pyproject.toml`, a name a `[tool.uv.sources]` path, editable or
+workspace source names, a Python lockfile entry installed from a local
+directory, and a name mapped onto or recorded from an index other than
+PyPI that no trusted declaration covers. Such a name is not exempt either:
+an exemption still needs the npm lockfile link or a confirmed uv source or
+trusted index declaration. It is reported unchecked with the reason
+`local-name` and an `online-local-name-not-sent` diagnostic naming it, its
+offline findings stay as they were, and on a `--base` or `--trust-base`
+run it exits 2 unless `onlineUnchecked` is `"note"`. A public package that
+happens to share a local name (a fixture `package.json` named after it) is
+withheld too.
+
 - **Unknown package resolution.** The offline unknown-package rule answers
   from a corpus built on one dated registry walk, so every package
   published after that walk reads as unknown to that release, forever.
@@ -232,7 +247,7 @@ checks report `enabled: false` and every number at zero, never an absent
 field. Since 0.16.0 it also carries `unchecked`, `{ count, names: [{ name,
 ecosystem, step, reason, status? }] }` (sorted, uncapped), whenever online
 checks ran or the online-disabled rule above applied, at count zero too;
-`reason` is `budget`, `unreachable` or `online-disabled`.
+`reason` is `budget`, `unreachable`, `online-disabled` or `local-name`.
 
 `lookupsAttempted` and `cacheHits` count the name lookups the online steps
 made: `lookupsAttempted` counts those sent to the registry, `cacheHits`

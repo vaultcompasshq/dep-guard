@@ -4585,6 +4585,9 @@ stays 0 or 1 (scan.ts, `settleOnlineUnchecked`).
   `allow`), an internal name, a confirmed workspace sibling and a name from
   a private registry or index (both skipped by the steps themselves; the
   workspace exclusion stays per lockfile directory).
+- A name the repository defines itself and no exemption covers is never
+  sent and is always counted, with the reason `local-name` (see "A name
+  the repository defines is never sent to a public registry" below).
 - `"online": true` on the governing config (the trust base's under
   `--trust-base`, else the config in effect) with online turned off on the
   command line makes every candidate unchecked with `online-disabled`. The
@@ -4684,6 +4687,79 @@ second guard with no distinguishable behaviour. The workspace-local half of
 exclusion lives in the steps' own candidate filters (`candidates.ts`,
 publish-age's `workspaceLocalNames`), which the offline checks share, so a
 mutation there moves offline findings too.
+
+## A name the repository defines is never sent to a public registry (unreleased)
+
+Found in review: in ordinary mode `--online` sent an npm workspace
+sibling's name to registry.npmjs.org whenever no read npm lockfile
+confirmed the link (unknown-package resolution and registered-squat), and
+sent to pypi.org a Python name that a `[tool.uv.sources]` path, editable or
+workspace source names but this side could not confirm, a project name
+another manifest depends on, a lockfile name recorded from an index no
+trusted declaration covers, a name mapped onto an index no file declares,
+and on `--trust-base` every name under an index only the head declares.
+A private monorepo's package names are confidential.
+
+- **Sending and exempting are separate decisions.** The exemptions are
+  unchanged: a sibling is exempt only when a read npm lockfile confirms the
+  link (`confirmWorkspaceLocalNames` in `git-source.ts`, `isWorkspaceLocal`
+  in `checks/candidates.ts`), and a Python name only through a confirmed uv
+  source (`applyUvSources` in `python-sources.ts`) or a trusted index
+  declaration (`PythonIndexRule`). A manifest that claims a name is local
+  still exempts nothing. What changed is that such a claim, and any other
+  sign that the repository defines the name, stops the name from being
+  SENT (`online/local-names.ts`, `npmLocalReason` and `pypiLocalReason`).
+- **What counts as local**, read from the judged side: the `name` of any
+  package.json the run read; the project name of any pyproject.toml; any
+  name a uv path, editable or workspace source names, confirmed or not;
+  any Python lockfile entry installed from a local directory or file; any
+  name mapped onto a named index that is not PyPI or that no file
+  declares; any name the judged side's own index declarations skip; and a
+  lockfile name recorded from an index other than PyPI.
+- **Withheld is unchecked, never cleared.** Every online step that would
+  have sent the name (unknown-package resolution, PyPI existence, the
+  typosquat asymmetry step, registered-squat, publish-age) records it
+  through the one sink with the reason `local-name` and raises
+  `online-local-name-not-sent` naming it (`withholdLocalName`). The
+  offline findings about it are untouched: an npm unknown-package finding
+  keeps its offline severity, with `details.onlineResolution`
+  `local-name`. On a `--base` or `--trust-base` run the name is a
+  could-not-run (exit 2) unless `onlineUnchecked` is `"note"`, and the
+  could-not-run message says what does remedy it, since no budget or retry
+  can. A PyPI name withheld is counted in
+  `run.ecosystems.pypi.notChecked.localName`. Plain and audit runs report
+  it, as for every other unchecked name.
+- **Per name, not per anchor.** One local anchor withholds a Python name
+  for every anchor it has, since the request would carry the same name.
+- **Cost, accepted.** A public package that shares a local name (a fixture
+  package.json named after a real package, a vendored wheel) is withheld
+  too and is unchecked online. No file says which of the two a name is,
+  and sending on a guess costs a private name whenever the guess is wrong.
+- **Not covered.** `dep-guard check <name>` has no repository side
+  (`checkSingle` builds no judged side), so a name typed there is sent as
+  before.
+
+Tests (`online-local-names.test.ts`): `L1 audit: the sibling name is sent
+nowhere, and is unchecked with the reason local-name`, `L2 pull request:
+the sibling is not sent and the run does not pass (exit 2)`, `L3 a name
+only a package.json outside any workspace defines is withheld too`, `L4
+control: a sibling a read npm lockfile confirms is exempt, sent nowhere
+and not counted`, `L5 a uv path source whose target this side cannot
+confirm is not sent to PyPI`, `L6 a uv workspace source whose member is not
+covered is not sent to PyPI`, `L7 a project name a pyproject.toml in the
+repository declares is not sent from another manifest`, `L8 a lockfile
+name recorded from an index no manifest declares is not sent to PyPI`, `L9
+a per-name mapping onto an index no file declares is not sent to PyPI`,
+`L10 an index only the head declares, --trust-base: not sent, and the run
+does not pass`, `L11 control: an ordinary PyPI name is still looked up and
+a 404 is still a critical`. Changed by this rule (`scan-pypi.test.ts`):
+every test that asserted such a name was looked up now asserts it was not
+sent and is unchecked with `local-name`, and the exemption tests still
+assert the name stays a candidate.
+
+Mutation, applied alone and reverted: `npmLocalReason` and
+`pypiLocalReason` returning null (the pre-fix behaviour) turns L1 to L3
+and L5 to L10 red, every one on the name reaching a client mock.
 
 ## A target under node_modules is read (0.17.0)
 
