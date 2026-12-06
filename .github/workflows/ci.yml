@@ -115,9 +115,9 @@ jobs:
 
     - name: Run the guardrail gates
       id: conductor
-      uses: vaultcompasshq/conductor@9a41d094d1a1bfe479d2795e0b24f2ea56865637 # v0.19.1
+      uses: vaultcompasshq/conductor@4dc12804fd6fdab797da63755fc3abfadfe8f885 # v0.19.2
       with:
-        dep-guard-version: 0.20.1
+        dep-guard-version: 0.21.0
         output: conductor.sarif
 
     - name: Upload the SARIF log
