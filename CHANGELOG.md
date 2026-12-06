@@ -10,6 +10,23 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-06
+
+This is a minor release, not a patch, because it adds unchecked reasons
+(`local-name`, `local-name-unconfirmed`), a `run.couldNotRun` code
+(`online-local-name-unconfirmed`), a diagnostic code
+(`online-local-name-not-sent`) and a JSON field
+(`run.ecosystems.pypi.notChecked.localName`), and changes verdicts on
+pull-request runs: a name withheld only because of the change's own data now
+exits 2, and `onlineUnchecked: "note"` cannot downgrade it. It fixes
+GHSA-259h-6jc3-q897, which is published with this release. No finding's
+fingerprint input changed (`fingerprint.ts` is untouched, and no finding's
+`ruleId`, package name, manifest path or `details.signal` changed), so no
+recorded baseline needs regenerating; a withheld name keeps its offline
+finding and severity, and only gains `details.onlineResolution`
+`local-name`. The JSON output shape gains the optional field above, the new
+reasons and codes; no existing field changed.
+
 ### Security
 
 - `--online` no longer sends a name the repository defines itself to a public registry. Before, an npm workspace sibling with no npm lockfile to confirm the link was sent to registry.npmjs.org (unknown-package resolution and registered-squat), and pypi.org was sent a Python name that a `[tool.uv.sources]` path, editable or workspace source names when the target could not be confirmed, a project name of a `pyproject.toml` in the repository depended on from another manifest, a lockfile name recorded from an index no trusted declaration covers, a name mapped onto an index no file declares, and on a `--trust-base` run every name under an index only the head declares. A private repository's internal package names reached a public service. Now the `name` of any `package.json` the run read, any Python project name, any uv path, editable or workspace source name, any Python lockfile entry installed from a local directory, and any name mapped onto or recorded from an index other than PyPI are never sent by any online step. They are not exempt either: the exemptions still need a read npm lockfile that links the sibling, a confirmed uv source, or a trusted index declaration, so a manifest that only claims a name is local cannot dodge the checks. Such a name is reported unchecked online with the new reason `local-name` and a new `online-local-name-not-sent` diagnostic naming it, its offline findings are left as the offline checks made them (an npm unknown-package finding keeps its `high` severity, with `details.onlineResolution` `local-name`), and a `--base` or `--trust-base` run exits 2 (`online-names-unchecked`) unless `onlineUnchecked` is `"note"`. A public package that shares a local name, such as a fixture `package.json` named after it, is withheld too. The JSON output gains `run.ecosystems.pypi.notChecked.localName`, and `run.online.unchecked.names[].reason` can be `local-name`. `dep-guard check <name>` has no repository to read and is unchanged.
