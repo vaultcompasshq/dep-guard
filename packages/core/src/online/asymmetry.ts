@@ -31,7 +31,7 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
-import { npmLocalReason, withholdLocalName } from './local-names.js';
+import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
 import type { Diagnostic, Finding } from '../types.js';
@@ -73,8 +73,8 @@ export function asymmetryCandidateNames(findings: readonly Omit<Finding, 'finger
 export function asymmetryLocalNames(
   findings: readonly Omit<Finding, 'fingerprint'>[],
   ctx: CheckContext
-): Array<{ name: string; why: string }> {
-  const local = new Map<string, string>();
+): Array<{ name: string; why: string; npmLink: boolean }> {
+  const local = new Map<string, { why: string; npmLink: boolean }>();
   for (const finding of findings) {
     if (finding.ruleId !== 'typosquat' || finding.severity !== 'low' || isPythonFinding(finding)) {
       continue;
@@ -86,11 +86,15 @@ export function asymmetryLocalNames(
       continue;
     }
     const why = npmLocalReason(ctx, finding.packageName);
-    if (why !== null && !local.has(finding.packageName)) {
-      local.set(finding.packageName, why);
+    if (why === null) {
+      continue;
     }
+    // Confirmed only when every line naming it is.
+    const npmLink = npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName);
+    const earlier = local.get(finding.packageName);
+    local.set(finding.packageName, { why: earlier?.why ?? why, npmLink: (earlier?.npmLink ?? true) && npmLink });
   }
-  return [...local].map(([name, why]) => ({ name, why }));
+  return [...local].map(([name, entry]) => ({ name, ...entry }));
 }
 
 export async function applyTyposquatAsymmetry(
@@ -129,7 +133,9 @@ export async function applyTyposquatAsymmetry(
     // the finding keeps its offline severity.
     const local = npmLocalReason(ctx, finding.packageName);
     if (local !== null) {
-      withholdLocalName(ctx, finding.packageName, 'npm', 'asymmetry', local, diagnostics, unchecked);
+      withholdLocalName(ctx, finding.packageName, 'npm', 'asymmetry', local, diagnostics, unchecked, {
+        npmLink: npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName),
+      });
       continue;
     }
     candidates.push(finding);

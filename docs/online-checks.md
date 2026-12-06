@@ -57,6 +57,20 @@ checks into a note. Resolve it by committing the npm lockfile that links
 the workspace package, or by landing the package, its `[tool.uv.sources]`
 entry or its index declaration on the base branch first.
 
+Confirmation is narrow. An npm lockfile link counts only in the lockfile
+directory of the line it covers. A Python lockfile entry counts only when
+that lockfile governs the manifest the name comes from (same directory;
+`uv.lock`, `poetry.lock` and `pdm.lock` govern `pyproject.toml`,
+`Pipfile.lock` governs `Pipfile`; a requirements file never), its local
+directory or file is inside the repository, and the reference side's copy
+of the lockfile records the same entry. The reference side is the trust
+base whenever `--trust-base` is given, the `--base` side on a `--base`
+run, and never HEAD on a `--staged` run. What is withheld is wide: names
+come from every `package.json` and `pyproject.toml` in the repository's
+tracked listing, outside the scan prefix and under skipped directory names
+such as `vendor/` and `build/` included (`node_modules` excepted); those
+files are read for names only and never confirm one.
+
 - **Unknown package resolution.** The offline unknown-package rule answers
   from a corpus built on one dated registry walk, so every package
   published after that walk reads as unknown to that release, forever.

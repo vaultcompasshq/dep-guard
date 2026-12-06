@@ -135,6 +135,11 @@ function isNonPublicResolution(ctx: CheckContext, name: string, resolvedUrl: str
   return isNonPublicName(ctx, name);
 }
 
+function lockfileDir(lockfilePath: string): string {
+  const slash = lockfilePath.lastIndexOf('/');
+  return slash === -1 ? '' : lockfilePath.slice(0, slash);
+}
+
 function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], unchecked: UncheckedSink): Candidate[] {
   const seen = new Set<string>();
   const candidates: Candidate[] = [];
@@ -147,12 +152,29 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
       continue;
     }
     const name = entryChange.packageName;
-    if (ctx.delta.workspaceLocalNames.has(name)) {
-      // Belt and suspenders: lockfiles/npm.ts never puts a workspace-local
-      // entry in `entries` in the first place, so lockEntryChanges should
-      // never carry one, but a workspace sibling is never a registry
-      // install regardless of which parser produced the delta, and this is
-      // the same guard candidates.ts applies for the name-based checks.
+    // lockfiles/npm.ts never puts a workspace-local entry in `entries`, so
+    // an entry under a name a read lockfile links is a registry install of
+    // that name. It is withheld, never silently skipped, and only a link in
+    // this entry's OWN lockfile directory counts (the per-directory rule
+    // candidates.ts isWorkspaceLocal applies): the union of every
+    // directory's links let a head-added link in one directory downgrade a
+    // registry install in another.
+    const byDir = ctx.delta.workspaceLocalNamesByDir;
+    const linkedHere =
+      byDir === undefined
+        ? ctx.delta.workspaceLocalNames.has(name)
+        : byDir.get(lockfileDir(entryChange.lockfilePath))?.has(name) === true;
+    if (linkedHere) {
+      withholdLocalName(
+        ctx,
+        name,
+        'npm',
+        'publish-age',
+        npmLocalReason(ctx, name) ?? `linked as a workspace package by ${entryChange.lockfilePath}`,
+        diagnostics,
+        unchecked,
+        { npmLink: true }
+      );
       continue;
     }
     if (isInternalName(name, ctx.config.internalScopes, ctx.config.internalPrefixes)) {

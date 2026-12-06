@@ -41,6 +41,7 @@ import {
   probeManifestOnDisk,
   projectManifestForLockfile,
   projectReasonText,
+  listLocalNameManifests,
   reconfirmWorkspaceLocalNames,
   relativeScanPrefix,
   resolveScanRoot,
@@ -965,8 +966,8 @@ async function enrichOnline(
     for (const name of asymmetryCandidateNames(resolved, ctx)) {
       sink({ name, ecosystem: 'npm', step: 'asymmetry', reason: 'budget' });
     }
-    for (const { name, why } of asymmetryLocalNames(resolved, ctx)) {
-      withholdLocalName(ctx, name, 'npm', 'asymmetry', why, ctx.diagnostics, sink);
+    for (const { name, why, npmLink } of asymmetryLocalNames(resolved, ctx)) {
+      withholdLocalName(ctx, name, 'npm', 'asymmetry', why, ctx.diagnostics, sink, { npmLink });
     }
   } else {
     await applyTyposquatAsymmetry(
@@ -2068,15 +2069,31 @@ export async function scan(opts: {
   // than seconds when either is present. controls !== null is exactly
   // "opts.trustBase was given".
   const isPullRequestRun = controls !== null || opts.mode.kind === 'base';
-  // The side a name withheld as local is confirmed against: the trust base,
-  // else the --base side (online/local-names.ts, localNameReason). Never
-  // the tree being judged.
+  // The side a name withheld as local is confirmed against
+  // (online/local-names.ts, localNameReason): the trust base whenever its
+  // controls are in force (read here even on a --staged run, where the
+  // lockfile rules leave trustState null), else the --base side on a
+  // --base run. Never the tree being judged, and never HEAD on a --staged
+  // run: with no trusted side the reference is empty, so every head-only
+  // claim stays unconfirmed.
   if (isPullRequestRun) {
-    const reference = trustState ?? statePair.before;
+    const reference =
+      controls !== null
+        ? trustState ?? (await loadRefState(root, controls.ref, [], prefix, isIgnoredPath))
+        : opts.mode.kind === 'base'
+          ? statePair.before
+          : null;
     ctx.localReference = {
       manifests: reference?.manifests ?? [],
       pythonLockfiles: reference?.pythonLockfiles ?? [],
     };
+  }
+  // Names the repository defines anywhere in its tracked listing, outside
+  // the scan prefix and under skipped directory names included, so the
+  // online steps never send one (names only, never judged, never a
+  // confirmation). Read only when the online steps can run.
+  if (resolveOnline(config, opts.online) || (isPullRequestRun && config.online)) {
+    ctx.localListing = await listLocalNameManifests(root);
   }
   let rawFindings: Omit<Finding, 'fingerprint'>[];
   let online: OnlineRunSummary;

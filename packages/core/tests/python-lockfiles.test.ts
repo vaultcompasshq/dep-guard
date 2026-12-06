@@ -90,7 +90,7 @@ describe('poetry.lock', () => {
         ['requests', '2.31.0', { kind: 'pypi' }],
         ['corp-lib', '1.0.0', { kind: 'index', origin: 'https://private.example/simple' }],
         ['gitdep', '0.1.0', { kind: 'excluded', cls: 'vcs' }],
-        ['localdep', '0.1.0', { kind: 'excluded', cls: 'editable' }],
+        ['localdep', '0.1.0', { kind: 'excluded', cls: 'editable', localTarget: 'libs/localdep' }],
       ],
     });
   });
@@ -145,12 +145,12 @@ describe('uv.lock', () => {
     ]);
     expect(summary('uv.lock', content).entries).toEqual([
       ['blinker', '1.8.2', { kind: 'pypi' }],
-      ['flask', '3.1.0.dev0', { kind: 'excluded', cls: 'path' }],
+      ['flask', '3.1.0.dev0', { kind: 'excluded', cls: 'path', localTarget: '.' }],
       ['corp', '1.0', { kind: 'index', origin: 'https://private.example/simple' }],
-      ['member', '0.1', { kind: 'excluded', cls: 'path' }],
+      ['member', '0.1', { kind: 'excluded', cls: 'path', localTarget: 'packages/member' }],
       ['g', '0.1', { kind: 'excluded', cls: 'vcs' }],
       ['u', '0.1', { kind: 'excluded', cls: 'url' }],
-      ['d', '0.1', { kind: 'excluded', cls: 'path' }],
+      ['d', '0.1', { kind: 'excluded', cls: 'path', localTarget: 'libs/d' }],
     ]);
   });
 
@@ -202,7 +202,7 @@ describe('pdm.lock', () => {
     expect(summary('pdm.lock', content).entries).toEqual([
       ['requests', '2.31.0', { kind: 'pypi' }],
       ['vcsdep', '0.1', { kind: 'excluded', cls: 'vcs' }],
-      ['localdep', '0.1', { kind: 'excluded', cls: 'editable' }],
+      ['localdep', '0.1', { kind: 'excluded', cls: 'editable', localTarget: './libs/localdep' }],
     ]);
   });
 
@@ -232,7 +232,7 @@ describe('Pipfile.lock', () => {
       ['requests', '2.31.0', { kind: 'pypi' }],
       ['corp-lib', '1.0', { kind: 'index', origin: 'https://private.example/simple' }],
       ['gitdep', null, { kind: 'excluded', cls: 'vcs' }],
-      ['localdep', null, { kind: 'excluded', cls: 'editable' }],
+      ['localdep', null, { kind: 'excluded', cls: 'editable', localTarget: '.' }],
     ]);
   });
 

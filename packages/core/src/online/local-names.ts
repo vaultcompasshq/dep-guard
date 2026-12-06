@@ -55,6 +55,7 @@
 // private name whenever the guess was wrong, and no file in the repository
 // says which of the two a name is.
 
+import path from 'node:path';
 import type { PypiCandidate } from '../checks/candidates.js';
 import type { CheckContext } from '../checks/types.js';
 import type { ParsedManifest } from '../manifest.js';
@@ -71,16 +72,28 @@ interface LocalNames {
   npm: Map<string, string>;
   // normalised Python name -> why it is local.
   pypi: Map<string, string>;
-  // The judged side's own index rule, or null with no Python manifest.
-  judgedIndex: PythonIndexRule | null;
 }
 
-const cache = new WeakMap<readonly ParsedManifest[], LocalNames>();
+const cache = new WeakMap<object, LocalNames>();
+const judgedIndexCache = new WeakMap<object, PythonIndexRule | null>();
 const EMPTY: readonly ParsedManifest[] = [];
-const EMPTY_LOCKS: readonly PythonLockfile[] = [];
 
 function lower(text: string): string {
   return text.toLowerCase();
+}
+
+function dirOf(filePath: string): string {
+  const slash = filePath.lastIndexOf('/');
+  return slash === -1 ? '' : filePath.slice(0, slash);
+}
+
+function baseOf(filePath: string): string {
+  const slash = filePath.lastIndexOf('/');
+  return slash === -1 ? filePath : filePath.slice(slash + 1);
+}
+
+function byPath(left: { path: string }, right: { path: string }): number {
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
 }
 
 function remember(map: Map<string, string>, name: string, why: string): void {
@@ -89,19 +102,14 @@ function remember(map: Map<string, string>, name: string, why: string): void {
   }
 }
 
-function localNamesOf(ctx: CheckContext): LocalNames {
-  return localNamesFor(ctx.judged?.manifests ?? EMPTY, ctx.judged?.pythonLockfiles ?? EMPTY_LOCKS);
-}
-
-function localNamesFor(manifests: readonly ParsedManifest[], pythonLockfiles: readonly PythonLockfile[]): LocalNames {
-  const cached = cache.get(manifests);
-  if (cached !== undefined) {
-    return cached;
-  }
+// The names some manifests (and, for the judged side, Python lockfiles)
+// define locally. Manifest data only for the reference side: a lockfile
+// entry confirms through pythonLockfileConfirms alone.
+function namesFrom(manifests: readonly ParsedManifest[], pythonLockfiles: readonly PythonLockfile[]): LocalNames {
   const npm = new Map<string, string>();
   const pypi = new Map<string, string>();
-  const sorted = [...manifests].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  // Every named index any judged file declares, by lower-cased name, so a
+  const sorted = [...manifests].sort(byPath);
+  // Every named index any file declares, by lower-cased name, so a
   // per-name mapping can be resolved across a workspace.
   const namedOrigins = new Map<string, string[]>();
   for (const manifest of sorted) {
@@ -144,13 +152,54 @@ function localNamesFor(manifests: readonly ParsedManifest[], pythonLockfiles: re
       }
     }
   }
-  const hasPython = sorted.some((manifest) => manifest.python !== undefined);
-  const result: LocalNames = {
-    npm,
-    pypi,
-    judgedIndex: hasPython ? new PythonIndexRule(sorted, judgedPythonControls(sorted)) : null,
-  };
-  cache.set(manifests, result);
+  return { npm, pypi };
+}
+
+// What the judged side defines: the manifests the scan read, every
+// package.json and pyproject.toml in the repository's tracked listing
+// whatever the scan prefix and skip list (CheckContext.localListing; names
+// only, never judged), and the judged Python lockfiles. Used to WITHHOLD
+// only: nothing here confirms a name local.
+function localNamesOf(ctx: CheckContext): LocalNames {
+  const key: object = ctx.localListing ?? ctx.judged?.manifests ?? EMPTY;
+  const cached = cache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const result = namesFrom(
+    [...(ctx.judged?.manifests ?? []), ...(ctx.localListing ?? [])],
+    ctx.judged?.pythonLockfiles ?? []
+  );
+  cache.set(key, result);
+  return result;
+}
+
+// The judged side's own index rule, over the manifests the scan read.
+function judgedIndexOf(ctx: CheckContext): PythonIndexRule | null {
+  const manifests = ctx.judged?.manifests ?? EMPTY;
+  if (judgedIndexCache.has(manifests)) {
+    return judgedIndexCache.get(manifests) ?? null;
+  }
+  const sorted = [...manifests].sort(byPath);
+  const rule = sorted.some((manifest) => manifest.python !== undefined)
+    ? new PythonIndexRule(sorted, judgedPythonControls(sorted))
+    : null;
+  judgedIndexCache.set(manifests, rule);
+  return rule;
+}
+
+// What the trusted reference side defines, from its manifests alone.
+function referenceNamesOf(ctx: CheckContext): LocalNames | null {
+  const reference = ctx.localReference;
+  if (reference === undefined) {
+    return null;
+  }
+  const cached = cache.get(reference.manifests);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const result = namesFrom(reference.manifests, []);
+  cache.set(reference.manifests, result);
   return result;
 }
 
@@ -160,26 +209,43 @@ export function npmLocalReason(ctx: CheckContext, name: string): string | null {
 }
 
 /**
+ * Whether a read npm lockfile confirms `name` as a workspace link for the
+ * manifest line at `manifestPath`, in the directory of that line's own
+ * lockfile, the way checks/candidates.ts isWorkspaceLocal decides. A name
+ * linked by a lockfile in another directory confirms nothing here. A name
+ * only a lockfile entry records (manifestPath is then the lockfile) is a
+ * registry install and is never confirmed.
+ */
+export function npmLinkConfirmed(ctx: CheckContext, manifestPath: string, name: string): boolean {
+  const byDir = ctx.delta.workspaceLocalNamesByDir;
+  for (const change of ctx.delta.changes) {
+    if (change.manifestPath !== manifestPath || change.registryName.trim() !== name || change.lockfilePath === undefined) {
+      continue;
+    }
+    if (byDir === undefined ? ctx.delta.workspaceLocalNames.has(name) : byDir.get(dirOf(change.lockfilePath))?.has(name) === true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Why a Python candidate is defined in this repository, or null. Asked only
  * after the trusted index rule declined to skip it.
  */
 export function pypiLocalReason(ctx: CheckContext, candidate: PypiCandidate): string | null {
-  const local = localNamesOf(ctx);
-  const known = local.pypi.get(candidate.name);
+  const known = localNamesOf(ctx).pypi.get(candidate.name);
   if (known !== undefined) {
     return known;
   }
   if (candidate.recordedOrigin !== null && !isPypiOrigin(candidate.recordedOrigin)) {
     return `recorded from ${candidate.recordedOrigin} by ${candidate.lockfilePath ?? candidate.anchorPath}`;
   }
-  const rule = local.judgedIndex;
+  const rule = judgedIndexOf(ctx);
   if (rule === null) {
     return null;
   }
-  const skip =
-    candidate.source === 'manifest'
-      ? rule.skipFor(candidate.anchorPath, candidate.name)
-      : null;
+  const skip = candidate.source === 'manifest' ? rule.skipFor(candidate.anchorPath, candidate.name) : null;
   if (skip !== null) {
     return `${skip.declaredIn} declares the package index ${skip.origin} (${skip.option})`;
   }
@@ -188,49 +254,109 @@ export function pypiLocalReason(ctx: CheckContext, candidate: PypiCandidate): st
 
 const TARGET: Record<'npm' | 'pypi', string> = { npm: 'the npm registry', pypi: 'PyPI' };
 
-// Python names a judged lockfile entry resolves to a local directory or
-// file: the lockfile, not a manifest claim, says so.
-function pythonLockfileLocal(ctx: CheckContext, name: string): boolean {
-  return (ctx.judged?.pythonLockfiles ?? []).some((lockfile) =>
-    lockfile.entries.some(
-      (entry) =>
-        entry.name === name &&
-        entry.source.kind === 'excluded' &&
-        (entry.source.cls === 'path' || entry.source.cls === 'editable')
-    )
-  );
+// The manifest a Python lockfile governs, by file name, in its directory.
+const GOVERNED: Record<string, string> = {
+  'uv.lock': 'pyproject.toml',
+  'poetry.lock': 'pyproject.toml',
+  'pdm.lock': 'pyproject.toml',
+  'Pipfile.lock': 'Pipfile',
+};
+
+function insideRepository(lockfilePath: string, target: string): boolean {
+  const base = dirOf(lockfilePath);
+  const joined = path.posix.normalize(base === '' ? target : `${base}/${target}`);
+  return !path.posix.isAbsolute(joined) && joined !== '..' && !joined.startsWith('../');
+}
+
+function localEntry(lockfile: PythonLockfile, name: string): string | null {
+  for (const entry of lockfile.entries) {
+    if (
+      entry.name === name &&
+      entry.source.kind === 'excluded' &&
+      (entry.source.cls === 'path' || entry.source.cls === 'editable') &&
+      entry.source.localTarget !== undefined
+    ) {
+      return entry.source.localTarget;
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a Python lockfile confirms a candidate local on a pull-request
+ * run. All three must hold: the lockfile governs the candidate's anchor
+ * (the same directory, and the anchor is the lockfile itself or the
+ * manifest that lockfile's tool installs from: a requirements file is
+ * installed by pip, which reads no lockfile); its entry for the name
+ * resolves to a directory or file inside the repository; and the reference
+ * side's copy of the same lockfile records the same local entry.
+ */
+function pythonLockfileConfirms(ctx: CheckContext, candidate: PypiCandidate): boolean {
+  const reference = ctx.localReference;
+  if (reference === undefined) {
+    return false;
+  }
+  for (const lockfile of ctx.judged?.pythonLockfiles ?? []) {
+    if (dirOf(lockfile.path) !== dirOf(candidate.anchorPath)) {
+      continue;
+    }
+    const governs =
+      candidate.anchorPath === lockfile.path || GOVERNED[baseOf(lockfile.path)] === baseOf(candidate.anchorPath);
+    if (!governs) {
+      continue;
+    }
+    const target = localEntry(lockfile, candidate.name);
+    if (target === null || !insideRepository(lockfile.path, target)) {
+      continue;
+    }
+    const trusted = reference.pythonLockfiles.find((entry) => entry.path === lockfile.path);
+    if (trusted !== undefined && localEntry(trusted, candidate.name) === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// What trusted data says about a withheld name, from the step that holds it.
+export interface LocalConfirmation {
+  // npm: a read lockfile confirms the workspace link for this line
+  // (npmLinkConfirmed).
+  npmLink?: boolean;
+  // Python: every candidate the name is withheld for.
+  pypiCandidates?: readonly PypiCandidate[];
 }
 
 /**
  * The reason a withheld name is recorded with: local-name on a plain run or
  * when trusted data confirms it local, local-name-unconfirmed when only the
- * head says so on a --base or --trust-base run.
+ * head says so on a --base or --trust-base run. npm registered-squat and
+ * publish-age accept the lockfile link alone.
  */
 export function localNameReason(
   ctx: CheckContext,
   name: string,
   ecosystem: 'npm' | 'pypi',
-  step: OnlineStep
+  step: OnlineStep,
+  confirmation: LocalConfirmation = {}
 ): UncheckedReason {
-  const reference = ctx.localReference;
-  if (reference === undefined) {
+  const reference = referenceNamesOf(ctx);
+  if (reference === null) {
     return 'local-name';
   }
   if (ecosystem === 'npm') {
-    if (ctx.delta.workspaceLocalNames.has(name)) {
+    if (confirmation.npmLink === true) {
       return 'local-name';
     }
     if (step === 'registered-squat' || step === 'publish-age') {
       return 'local-name-unconfirmed';
     }
-    return localNamesFor(reference.manifests, reference.pythonLockfiles).npm.has(name)
-      ? 'local-name'
-      : 'local-name-unconfirmed';
+    return reference.npm.has(name) ? 'local-name' : 'local-name-unconfirmed';
   }
-  if (pythonLockfileLocal(ctx, name)) {
+  if (reference.pypi.has(name)) {
     return 'local-name';
   }
-  return localNamesFor(reference.manifests, reference.pythonLockfiles).pypi.has(name)
+  const candidates = confirmation.pypiCandidates ?? [];
+  return candidates.length > 0 && candidates.every((candidate) => pythonLockfileConfirms(ctx, candidate))
     ? 'local-name'
     : 'local-name-unconfirmed';
 }
@@ -246,9 +372,10 @@ export function withholdLocalName(
   step: OnlineStep,
   why: string,
   diagnostics: Diagnostic[],
-  unchecked: UncheckedSink
+  unchecked: UncheckedSink,
+  confirmation: LocalConfirmation = {}
 ): void {
-  const reason = localNameReason(ctx, name, ecosystem, step);
+  const reason = localNameReason(ctx, name, ecosystem, step, confirmation);
   unchecked({ name, ecosystem, step, reason });
   const trust =
     reason === 'local-name-unconfirmed'

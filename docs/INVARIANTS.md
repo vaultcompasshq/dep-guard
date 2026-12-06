@@ -4742,6 +4742,26 @@ A private monorepo's package names are confidential.
   `online-local-name-unconfirmed` and `unconfirmedLocalMessage`, before and
   regardless of `onlineUnchecked`. Plain runs never set `localReference`,
   so every withheld name there is `local-name`.
+- **What confirms, narrowly (round 3).** `npmLinkConfirmed` finds the
+  manifest line's own lockfile and asks `workspaceLocalNamesByDir` for that
+  directory only, as `isWorkspaceLocal` does; a lockfile-only name is never
+  confirmed. publish-age withholds a name linked in the entry's own
+  lockfile directory (no longer a silent skip on the union).
+  `pythonLockfileConfirms` needs a lockfile in the anchor's directory that
+  governs it (`GOVERNED`: uv, poetry and pdm locks for `pyproject.toml`,
+  `Pipfile.lock` for `Pipfile`, or the anchor is the lockfile), an entry
+  whose `localTarget` stays inside the repository, and the same entry in
+  the reference side's copy of that lockfile. The reference side's own
+  lockfiles add no names to the reference map. `localReference` is the
+  trust base whenever controls are in force (`loadRefState` on a
+  `--staged` run, where `trustState` is null), else the `--base` side on a
+  `--base` run, else empty.
+- **What withholds, widely (round 3).** `listLocalNameManifests` in
+  `git-source.ts` reads every tracked `package.json` and `pyproject.toml`
+  at the git root, whatever the scan prefix and `SKIP_DIR_NAMES`
+  (`node_modules` excepted), into `CheckContext.localListing`. It feeds
+  `localNamesOf` only: never a check, never the reference side, never a
+  confirmation.
 - **Per name, not per anchor.** One local anchor withholds a Python name
   for every anchor it has, since the request would carry the same name.
 - **Cost, accepted.** A public package that shares a local name (a fixture
@@ -4783,6 +4803,26 @@ Mutation, applied alone and reverted: `npmLocalReason` and
 and L5 to L10 red, every one on the name reaching a client mock. Making
 the hard stop downgradable (the `unconfirmed` test in
 `settleOnlineUnchecked` forced false) turns L2 and R1 to R6 red.
+
+Round 3 tests (describe `round 3: what may confirm a local name, and what
+is read to withhold one`): `F1 a head-added uv.lock in another directory,
+pointing outside the repository, does not confirm a requirements line`,
+`F1b a governing uv.lock directory entry only the head adds does not
+confirm`, `F1 control: without the uv.lock the 404 is a critical, exit 1`,
+`F2 a head-forged workspace link in another directory does not downgrade
+publish-age`, `F2 control: with no local claim, publish-age looks dayjs up
+and flags the fresh version`, `S1 --staged with --trust-base: a project
+HEAD defines but the trust base does not confirms nothing`, `A1 a scan of
+one workspace package does not send a sibling defined outside the scan
+prefix`, `A2 names defined under vendor/ and build/ (directories the scan
+skips) are not sent`, `A3 a name only the tracked listing defines never
+confirms: exit 2 under "note"`. Changed: C3 is now a governing, in-repo,
+base-recorded uv.lock entry (still `local-name`, exit 0), and C4 asserts
+that a link in another directory confirms nothing (exit 2). Mutations,
+each alone and reverted: any judged lockfile entry confirming turns F1 and
+F1b red; the union of links turns C4 and F2 red; the reference side falling
+back to HEAD on `--staged` turns S1 red; no tracked listing turns A1 to A3
+red.
 
 ## A target under node_modules is read (0.17.0)
 

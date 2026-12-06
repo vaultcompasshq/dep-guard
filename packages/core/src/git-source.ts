@@ -4181,3 +4181,64 @@ export async function loadStates(
   settleParseFailures([after, before], prefix, diagnostics);
   return { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
 }
+
+const LOCAL_NAME_FILES: ReadonlySet<string> = new Set(['package.json', 'pyproject.toml']);
+const MAX_LOCAL_NAME_FILE_BYTES = 1024 * 1024;
+
+/**
+ * Every package.json and pyproject.toml in the repository's tracked
+ * listing (`git ls-files --cached` at the git root), whatever the scan
+ * prefix and the skip list, read from the working tree for the names it
+ * defines and nothing else: a package.json contributes its "name", a
+ * pyproject.toml whatever parsePythonManifest records (project name,
+ * [tool.uv.sources], index mappings). online/local-names.ts reads these to
+ * keep a name the repository defines off public registries; they are never
+ * judged and never confirm anything. Only node_modules is left out, since
+ * a tracked dependency copy names a public package rather than one of the
+ * repository's own. A file that is not a regular file, is over 1 MiB, or
+ * does not parse contributes nothing. A failed listing returns nothing.
+ */
+export async function listLocalNameManifests(root: string): Promise<ParsedManifest[]> {
+  const listed = await runGit(root, ['ls-files', '-z', '--cached']);
+  if (!listed.ok) {
+    return [];
+  }
+  const manifests: ParsedManifest[] = [];
+  for (const relPath of listed.stdout.split('\0').sort()) {
+    if (relPath === '' || !LOCAL_NAME_FILES.has(baseName(relPath))) {
+      continue;
+    }
+    if (relPath.split('/').includes(NEVER_A_PACKAGE_DIR)) {
+      continue;
+    }
+    const absolute = path.join(root, relPath);
+    let text: string;
+    try {
+      const info = await lstat(absolute);
+      if (!info.isFile() || info.size > MAX_LOCAL_NAME_FILE_BYTES) {
+        continue;
+      }
+      text = await readFile(absolute, 'utf8');
+    } catch {
+      continue;
+    }
+    if (baseName(relPath) === 'package.json') {
+      try {
+        const parsed: unknown = JSON.parse(withoutByteOrderMark(text));
+        const name = (parsed as { name?: unknown } | null)?.name;
+        if (typeof name === 'string' && name.trim().length > 0) {
+          manifests.push({ path: relPath, name: name.trim(), deps: [], pnpmOnlyBuilt: [] });
+        }
+      } catch {
+        // Not JSON: no name to withhold.
+      }
+      continue;
+    }
+    try {
+      manifests.push(parsePythonManifest(relPath, text));
+    } catch {
+      // Does not parse: no name to withhold.
+    }
+  }
+  return manifests;
+}

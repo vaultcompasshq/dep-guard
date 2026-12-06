@@ -144,6 +144,11 @@ export interface CheckContext {
   // tell a name the base already defines locally from one only the head
   // claims. Absent on a plain run, which has no side to trust over the tree.
   localReference?: { manifests: readonly ParsedManifest[]; pythonLockfiles: readonly PythonLockfile[] };
+  // Every package.json and pyproject.toml in the repository's tracked
+  // listing, whatever the scan prefix and skip list, parsed for names only
+  // (git-source.ts, listLocalNameManifests). online/local-names.ts reads it
+  // to WITHHOLD names; it never confirms a name and is never judged.
+  localListing?: readonly ParsedManifest[];
   diagnostics: Diagnostic[];
   // A second write-only sink, alongside `diagnostics`. A check that drops a
   // would-be finding because an `allow` entry covers the package pushes the

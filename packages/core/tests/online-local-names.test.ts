@@ -455,18 +455,15 @@ describe('a head-only local claim cannot downgrade an online check', () => {
     expect(result.run.couldNotRun?.code).toBe('online-names-unchecked');
   });
 
-  test('C3 control: a Python name a lockfile entry resolves to a local directory keeps local-name', async () => {
+  test('C3 control: a uv.lock directory entry that governs the pyproject, stays inside the repository and is on the base keeps local-name', async () => {
     const dir = initRepo();
     write(dir, '.dep-guard.json', NOTE);
+    const lock = ['version = 1', '[[package]]', 'name = "corp-tool"', 'version = "1.0"', 'source = { directory = "tools/corp-tool" }', ''].join('\n');
     write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    write(dir, 'uv.lock', lock);
     commit(dir, 'base');
     tag(dir, 'base');
-    write(dir, 'requirements.txt', 'corp-tool\n');
-    write(
-      dir,
-      'uv.lock',
-      ['version = 1', '[[package]]', 'name = "corp-tool"', 'version = "1.0"', 'source = { directory = "tools/corp-tool" }', ''].join('\n')
-    );
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\ndependencies = ["corp-tool"]\n');
     commit(dir, 'head');
 
     const result = await pullRequest(dir);
@@ -476,7 +473,10 @@ describe('a head-only local claim cannot downgrade an online check', () => {
     expect(result.exitCode).toBe(0);
   });
 
-  test('C4 control: an npm sibling a read lockfile confirms keeps local-name in every step, and "note" downgrades it', async () => {
+  test('C4 an npm sibling linked by a lockfile in ANOTHER directory confirms nothing: exit 2 under "note"', async () => {
+    // Was a control asserting local-name. The link is per directory
+    // (checks/candidates.ts isWorkspaceLocal): the root lockfile links the
+    // sibling, tools/script installs through its own lockfile.
     const dir = initRepo();
     write(dir, '.dep-guard.json', NOTE);
     const root = JSON.stringify({ name: 'corp-root', private: true, workspaces: ['packages/*'] });
@@ -505,17 +505,261 @@ describe('a head-only local claim cannot downgrade an online check', () => {
     write(dir, 'tools/script/package-lock.json', toolLock);
     commit(dir, 'base');
     tag(dir, 'base');
-    // A project with its own lockfile, which does not link the sibling, so
-    // the name is not exempt there; the root lockfile confirms it local.
     write(dir, 'tools/script/package.json', tool({ [SIBLING]: '^1.0.0' }));
     commit(dir, 'head');
 
     const result = await pullRequest(dir);
 
+    expectHardStop(result, SIBLING);
+    expect(localEntries(result).find((entry) => entry.step === 'registered-squat')?.reason).toBe('local-name-unconfirmed');
+  });
+});
+
+// Round 3: trust-boundary holes found in review.
+describe('round 3: what may confirm a local name, and what is read to withhold one', () => {
+  const NOTE = JSON.stringify({ onlineUnchecked: 'note' });
+  const FRESH = new Date(Date.now() - 2 * 86400000).toISOString();
+  const OLD = new Date(Date.now() - 900 * 86400000).toISOString();
+
+  function expectHardStop(result: Awaited<ReturnType<typeof ScanFn>>, name: string): void {
+    expect(sentNames()).not.toContain(name);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
+    expect(localEntries(result).some((entry) => entry.name === name && entry.reason === 'local-name-unconfirmed')).toBe(true);
+  }
+
+  test('F1 a head-added uv.lock in another directory, pointing outside the repository, does not confirm a requirements line', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', 'flask\nevil-py\n');
+    write(dir, 'other/pyproject.toml', '[project]\nname = "other"\n');
+    write(
+      dir,
+      'other/uv.lock',
+      ['version = 1', '[[package]]', 'name = "Evil_Py"', 'version = "1.0"', 'source = { directory = "../../../../tmp/nowhere" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('F1b a governing uv.lock directory entry only the head adds does not confirm', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\ndependencies = ["evil-py"]\n');
+    write(
+      dir,
+      'uv.lock',
+      ['version = 1', '[[package]]', 'name = "evil-py"', 'version = "1.0"', 'source = { directory = "tools/evil" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('F1 control: without the uv.lock the 404 is a critical, exit 1', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', 'flask\nevil-py\n');
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.findings).toEqual([
+      expect.objectContaining({ packageName: 'evil-py', ruleId: 'unknown-package', severity: 'critical' }),
+    ]);
+  });
+
+  function npmBase(dir: string): void {
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'package.json', JSON.stringify({ name: 'corp-root', private: true, workspaces: ['packages/*'] }));
+    write(dir, 'packages/real/package.json', JSON.stringify({ name: 'corp-real', version: '1.0.0' }));
+    write(
+      dir,
+      'package-lock.json',
+      JSON.stringify({
+        name: 'corp-root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-root', workspaces: ['packages/*'] },
+          'packages/real': { name: 'corp-real', version: '1.0.0' },
+          'node_modules/corp-real': { resolved: 'packages/real', link: true },
+        },
+      })
+    );
+    write(dir, 'tools/script/package.json', JSON.stringify({ name: 'corp-tool', version: '1.0.0', dependencies: {} }));
+    write(
+      dir,
+      'tools/script/package-lock.json',
+      JSON.stringify({ name: 'corp-tool', lockfileVersion: 3, requires: true, packages: { '': { name: 'corp-tool', version: '1.0.0' } } })
+    );
+  }
+
+  function npmHeadDep(dir: string): void {
+    write(dir, 'tools/script/package.json', JSON.stringify({ name: 'corp-tool', version: '1.0.0', dependencies: { dayjs: '9.9.9' } }));
+    write(
+      dir,
+      'tools/script/package-lock.json',
+      JSON.stringify({
+        name: 'corp-tool',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-tool', version: '1.0.0', dependencies: { dayjs: '9.9.9' } },
+          'node_modules/dayjs': {
+            version: '9.9.9',
+            resolved: 'https://registry.npmjs.org/dayjs/-/dayjs-9.9.9.tgz',
+            integrity: 'sha512-AAAA',
+          },
+        },
+      })
+    );
+  }
+
+  function dayjsRegistry(): void {
+    fetchPackumentMock.mockImplementation(async (name: string) =>
+      name === 'dayjs'
+        ? ({
+            createdAt: OLD,
+            latestVersion: '9.9.9',
+            latestPublishedAt: FRESH,
+            deprecated: false,
+            unpublished: false,
+            securityHolder: false,
+            versionTimes: { '1.0.0': OLD, '9.9.9': FRESH },
+          } as never)
+        : null
+    );
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['dayjs', 9000000]]), noRecord: new Set() });
+  }
+
+  test('F2 a head-forged workspace link in another directory does not downgrade publish-age', async () => {
+    dayjsRegistry();
+    const dir = initRepo();
+    npmBase(dir);
+    commit(dir, 'base');
+    tag(dir, 'base');
+    npmHeadDep(dir);
+    write(dir, 'packages/dj/package.json', JSON.stringify({ name: 'dayjs', version: '1.0.0' }));
+    write(
+      dir,
+      'package-lock.json',
+      JSON.stringify({
+        name: 'corp-root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-root', workspaces: ['packages/*'] },
+          'packages/dj': { name: 'dayjs', version: '1.0.0' },
+          'node_modules/dayjs': { resolved: 'packages/dj', link: true },
+          'packages/real': { name: 'corp-real', version: '1.0.0' },
+          'node_modules/corp-real': { resolved: 'packages/real', link: true },
+        },
+      })
+    );
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expectHardStop(result, 'dayjs');
+    expect(localEntries(result).filter((entry) => entry.name === 'dayjs').map((entry) => entry.reason)).not.toContain('local-name');
+  });
+
+  test('F2 control: with no local claim, publish-age looks dayjs up and flags the fresh version', async () => {
+    dayjsRegistry();
+    const dir = initRepo();
+    npmBase(dir);
+    write(dir, '.dep-guard.json', JSON.stringify({ onlineUnchecked: 'note', minAgeDays: 7 }));
+    commit(dir, 'base');
+    tag(dir, 'base');
+    npmHeadDep(dir);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).toContain('dayjs');
+    expect(localEntries(result)).toEqual([]);
+  });
+
+  test('S1 --staged with --trust-base: a project HEAD defines but the trust base does not confirms nothing', async () => {
+    // HEAD is not trusted on a --staged run: only the trust base is. A
+    // Python name, because PyPI existence is the step whose confirmation
+    // reads the reference side.
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'tools/x/pyproject.toml', '[project]\nname = "evil-py"\n');
+    commit(dir, 'head defines it');
+    write(dir, 'requirements.txt', 'flask\nevil-py\n');
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'staged' },
+      trustBase: 'base',
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+
+    expectHardStop(result, 'evil-py');
+  });
+
+  test('A1 a scan of one workspace package does not send a sibling defined outside the scan prefix', async () => {
+    const dir = initRepo();
+    npmWorkspace(dir, { [SIBLING]: '^1.0.0' });
+    commit(dir);
+
+    const result = await scan({
+      repoRoot: path.join(dir, 'packages/app'),
+      mode: { kind: 'audit' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+
     expect(sentNames()).not.toContain(SIBLING);
-    const entries = localEntries(result);
-    expect(entries.length).toBeGreaterThan(0);
-    expect(entries.every((entry) => entry.reason === 'local-name')).toBe(true);
-    expect(result.run.couldNotRun?.code).not.toBe('online-local-name-unconfirmed');
+    expect(localEntries(result).map((entry) => entry.name)).toContain(SIBLING);
+  });
+
+  test('A2 names defined under vendor/ and build/ (directories the scan skips) are not sent', async () => {
+    const dir = initRepo();
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { 'corp-buildtool': '^1.0.0' } }));
+    write(dir, 'vendor/corp-buildtool/package.json', JSON.stringify({ name: 'corp-buildtool', version: '1.0.0' }));
+    write(dir, 'pyproject.toml', '[project]\nname = "svc"\ndependencies = ["corp-pylib"]\n');
+    write(dir, 'build/corp-pylib/pyproject.toml', '[project]\nname = "corp-pylib"\n');
+    commit(dir);
+
+    const result = await audit(dir);
+
+    expect(sentNames()).not.toContain('corp-buildtool');
+    expect(sentNames()).not.toContain('corp-pylib');
+    expect(localEntries(result).map((entry) => entry.name).sort()).toEqual(
+      expect.arrayContaining(['corp-buildtool', 'corp-pylib'])
+    );
+  });
+
+  test('A3 a name only the tracked listing defines never confirms: exit 2 under "note"', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: {} }));
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { 'evil-dep': '^1.0.0' } }));
+    write(dir, 'vendor/evil-dep/package.json', JSON.stringify({ name: 'evil-dep', version: '1.0.0' }));
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-dep');
   });
 });

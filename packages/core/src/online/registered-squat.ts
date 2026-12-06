@@ -23,7 +23,7 @@ import type { DownloadCountsResult } from './registry-client.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
-import { npmLocalReason, withholdLocalName } from './local-names.js';
+import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
@@ -91,7 +91,7 @@ export async function findRegisteredSquats(
   // putting them all on the wire would spend the online budget, which on a
   // pull-request run turns into online-names-unchecked. A lockfile-only
   // name a change adds to an existing lockfile is sent (NewName.freshLockfile).
-  const candidates = newRegistryNames(ctx).filter(({ registryName, freshLockfile }) => {
+  const candidates = newRegistryNames(ctx).filter(({ change, registryName, freshLockfile, source }) => {
     if (freshLockfile === true) {
       return false;
     }
@@ -111,7 +111,9 @@ export async function findRegisteredSquats(
     // Never sent, and unchecked rather than cleared (online/local-names.ts).
     const local = npmLocalReason(ctx, registryName);
     if (local !== null) {
-      withholdLocalName(ctx, registryName, 'npm', 'registered-squat', local, diagnostics, unchecked);
+      withholdLocalName(ctx, registryName, 'npm', 'registered-squat', local, diagnostics, unchecked, {
+        npmLink: source !== 'lockfile' && npmLinkConfirmed(ctx, change.manifestPath, registryName),
+      });
       return false;
     }
     return true;

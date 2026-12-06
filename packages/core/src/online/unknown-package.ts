@@ -87,7 +87,7 @@ import { isInternalName } from '../checks/allow.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
-import { npmLocalReason, withholdLocalName } from './local-names.js';
+import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
@@ -247,7 +247,9 @@ export async function resolveUnknownPackages(
     // unchecked with the reason local-name.
     const local = npmLocalReason(ctx, finding.packageName);
     if (local !== null) {
-      withholdLocalName(ctx, finding.packageName, 'npm', 'unknown-package', local, diagnostics, unchecked);
+      withholdLocalName(ctx, finding.packageName, 'npm', 'unknown-package', local, diagnostics, unchecked, {
+        npmLink: npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName),
+      });
       recordResolution(
         finding,
         'local-name',
