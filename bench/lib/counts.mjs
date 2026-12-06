@@ -86,6 +86,10 @@ export const DIAGNOSTIC_CODES = Object.freeze([
   'npmrc-pin-unparseable',
   'online-check-unreachable',
   'online-deadline-exceeded',
+  'online-local-name-not-sent',
+  // Not a diagnostic: the run.couldNotRun code of a pull-request run that
+  // withheld a name only the change's own data says is local (0.21.0).
+  'online-local-name-unconfirmed',
   // Not a diagnostic: the run.couldNotRun code of a pull-request run that
   // left a candidate name unchecked online (0.16.0). Named because the
   // source scan above cannot tell the two apart, and a stale entry is free.
