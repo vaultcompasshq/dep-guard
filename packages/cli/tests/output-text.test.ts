@@ -14,7 +14,7 @@ function ecosystems(): EcosystemsSummary {
       candidates: 0,
       existenceChecked: 0,
       resemblanceChecked: 0,
-      notChecked: { offline: 0, budget: 0, unreachable: 0, privateIndex: 0, internal: 0, lockfileUnreadable: 0 },
+      notChecked: { offline: 0, budget: 0, unreachable: 0, privateIndex: 0, internal: 0, localName: 0, lockfileUnreadable: 0 },
       excluded: { url: 0, vcs: 0, path: 0, editable: 0, constraint: 0, self: 0, invalidName: 0, unrecognised: 0 },
     },
   };

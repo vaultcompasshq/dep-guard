@@ -136,7 +136,10 @@ export type PythonLockSource =
   // A registry origin other than PyPI, recorded by the lockfile itself.
   // Never exempts on its own (python-index.ts, lockfileSkip).
   | { kind: 'index'; origin: string }
-  | { kind: 'excluded'; cls: PythonExclusionClass };
+  // `localTarget` is the directory or file a local (path or editable)
+  // entry names, as written, when the lockfile records one. Read only by
+  // online/local-names.ts to confirm a name local; never an exemption.
+  | { kind: 'excluded'; cls: PythonExclusionClass; localTarget?: string };
 
 export interface PythonLockEntry {
   written: string;

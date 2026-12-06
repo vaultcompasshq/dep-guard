@@ -31,6 +31,7 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
+import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
 import type { Diagnostic, Finding } from '../types.js';
@@ -57,12 +58,43 @@ export function asymmetryCandidateNames(findings: readonly Omit<Finding, 'finger
       finding.severity === 'low' &&
       !isPythonFinding(finding) &&
       !isInternalName(finding.packageName, ctx.config.internalScopes, ctx.config.internalPrefixes) &&
-      !isNonPublicName(ctx, finding.packageName)
+      !isNonPublicName(ctx, finding.packageName) &&
+      npmLocalReason(ctx, finding.packageName) === null
     ) {
       names.add(finding.packageName);
     }
   }
   return [...names];
+}
+
+// The low npm typosquat findings whose name the repository defines itself,
+// with why: never sent, so on a spent budget scan.ts reports them with the
+// reason local-name rather than budget.
+export function asymmetryLocalNames(
+  findings: readonly Omit<Finding, 'fingerprint'>[],
+  ctx: CheckContext
+): Array<{ name: string; why: string; npmLink: boolean }> {
+  const local = new Map<string, { why: string; npmLink: boolean }>();
+  for (const finding of findings) {
+    if (finding.ruleId !== 'typosquat' || finding.severity !== 'low' || isPythonFinding(finding)) {
+      continue;
+    }
+    if (isInternalName(finding.packageName, ctx.config.internalScopes, ctx.config.internalPrefixes)) {
+      continue;
+    }
+    if (isNonPublicName(ctx, finding.packageName)) {
+      continue;
+    }
+    const why = npmLocalReason(ctx, finding.packageName);
+    if (why === null) {
+      continue;
+    }
+    // Confirmed only when every line naming it is.
+    const npmLink = npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName);
+    const earlier = local.get(finding.packageName);
+    local.set(finding.packageName, { why: earlier?.why ?? why, npmLink: (earlier?.npmLink ?? true) && npmLink });
+  }
+  return [...local].map(([name, entry]) => ({ name, ...entry }));
 }
 
 export async function applyTyposquatAsymmetry(
@@ -94,6 +126,15 @@ export async function applyTyposquatAsymmetry(
           `typosquat popularity asymmetry: "${finding.packageName}" is declared private by the ` +
           "project's .npmrc (its scope is pinned to another registry, or the default registry is " +
           'private), so it was not sent to the downloads API',
+      });
+      continue;
+    }
+    // Never sent, and unchecked rather than cleared (online/local-names.ts):
+    // the finding keeps its offline severity.
+    const local = npmLocalReason(ctx, finding.packageName);
+    if (local !== null) {
+      withholdLocalName(ctx, finding.packageName, 'npm', 'asymmetry', local, diagnostics, unchecked, {
+        npmLink: npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName),
       });
       continue;
     }

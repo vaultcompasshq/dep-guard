@@ -20,6 +20,12 @@
 // or when the manifest they are declared in names a package index other
 // than PyPI (python-sources.ts, PythonIndexRule). A lockfile's recorded
 // source skips an entry only when it equals such a declaration.
+//
+// Nor is a name the repository defines itself (online/local-names.ts): a
+// project name, a uv path or workspace source, a name mapped onto or
+// recorded from an index other than PyPI, whether or not an exemption
+// covers it. Such a name is withheld for every anchor it has, and is
+// unchecked with the reason local-name rather than cleared.
 
 import { isPypiInternalName, pypiAllowClears } from '../checks/allow.js';
 import type { PypiCandidate } from '../checks/candidates.js';
@@ -29,6 +35,7 @@ import type { IndexSkip, PythonIndexRule } from '../python-sources.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
+import { pypiLocalReason, withholdLocalName } from './local-names.js';
 import type { PypiAnswer } from './pypi-client.js';
 import { unreachable as unreachableName, type UncheckedSink } from './unchecked.js';
 
@@ -46,6 +53,8 @@ export interface PypiExistenceStats {
   unreachable: number;
   privateIndex: number;
   internal: number;
+  // Names the repository defines itself, never sent (online/local-names.ts).
+  localName: number;
 }
 
 function compare(left: string, right: string): number {
@@ -112,7 +121,14 @@ export async function checkPypiExistence(
   deadline: OnlineDeadline,
   unchecked: UncheckedSink = () => {}
 ): Promise<{ findings: Omit<Finding, 'fingerprint'>[]; stats: PypiExistenceStats }> {
-  const stats: PypiExistenceStats = { existenceChecked: 0, budget: 0, unreachable: 0, privateIndex: 0, internal: 0 };
+  const stats: PypiExistenceStats = {
+    existenceChecked: 0,
+    budget: 0,
+    unreachable: 0,
+    privateIndex: 0,
+    internal: 0,
+    localName: 0,
+  };
   const findings: Omit<Finding, 'fingerprint'>[] = [];
 
   // One question per normalised name, in lookup order, with every anchor
@@ -154,6 +170,20 @@ export async function checkPypiExistence(
     if (sendable.length === 0) {
       stats.privateIndex += 1;
       fullySkipped.add(name);
+      continue;
+    }
+    // One local anchor withholds the name everywhere: the request would
+    // carry the same name whichever anchor asked.
+    let local: string | null = null;
+    for (const candidate of sendable) {
+      local = pypiLocalReason(ctx, candidate);
+      if (local !== null) {
+        break;
+      }
+    }
+    if (local !== null) {
+      stats.localName += 1;
+      withholdLocalName(ctx, name, 'pypi', 'pypi-existence', local, diagnostics, unchecked, { pypiCandidates: sendable });
       continue;
     }
     // Asked before every name, as resolveUnknownPackages asks it: one slow

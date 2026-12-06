@@ -37,6 +37,7 @@ import { originOf } from '../resolution.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
+import { npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName, PUBLIC_REGISTRY_ORIGIN } from './registry-scope.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
@@ -134,7 +135,12 @@ function isNonPublicResolution(ctx: CheckContext, name: string, resolvedUrl: str
   return isNonPublicName(ctx, name);
 }
 
-function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[]): Candidate[] {
+function lockfileDir(lockfilePath: string): string {
+  const slash = lockfilePath.lastIndexOf('/');
+  return slash === -1 ? '' : lockfilePath.slice(0, slash);
+}
+
+function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], unchecked: UncheckedSink): Candidate[] {
   const seen = new Set<string>();
   const candidates: Candidate[] = [];
   for (const entryChange of ctx.delta.lockEntryChanges) {
@@ -146,12 +152,35 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[]): Candid
       continue;
     }
     const name = entryChange.packageName;
-    if (ctx.delta.workspaceLocalNames.has(name)) {
-      // Belt and suspenders: lockfiles/npm.ts never puts a workspace-local
-      // entry in `entries` in the first place, so lockEntryChanges should
-      // never carry one, but a workspace sibling is never a registry
-      // install regardless of which parser produced the delta, and this is
-      // the same guard candidates.ts applies for the name-based checks.
+    // lockfiles/npm.ts never puts a workspace-local entry in `entries`, so
+    // an entry under a name a read lockfile links is a registry install of
+    // that name. It is withheld, never silently skipped, and only a link in
+    // this entry's OWN lockfile directory counts (the per-directory rule
+    // candidates.ts isWorkspaceLocal applies): the union of every
+    // directory's links let a head-added link in one directory downgrade a
+    // registry install in another. The entry is a registry install, so it
+    // is never itself evidence: on a pull-request run the name is
+    // confirmed only when the TRUSTED reference side already links it in
+    // the same lockfile directory; a link only the head adds, beside a
+    // registry-resolved entry of the same name, confirms nothing.
+    const byDir = ctx.delta.workspaceLocalNamesByDir;
+    const linkedHere =
+      byDir === undefined
+        ? ctx.delta.workspaceLocalNames.has(name)
+        : byDir.get(lockfileDir(entryChange.lockfilePath))?.has(name) === true;
+    if (linkedHere) {
+      const referenceLinked =
+        ctx.localReference?.npmLinksByDir?.get(lockfileDir(entryChange.lockfilePath))?.has(name) === true;
+      withholdLocalName(
+        ctx,
+        name,
+        'npm',
+        'publish-age',
+        npmLocalReason(ctx, name) ?? `linked as a workspace package by ${entryChange.lockfilePath}`,
+        diagnostics,
+        unchecked,
+        { npmLink: referenceLinked }
+      );
       continue;
     }
     if (isInternalName(name, ctx.config.internalScopes, ctx.config.internalPrefixes)) {
@@ -182,6 +211,13 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[]): Candid
     // on purpose: an entry whose declared name is internal or privately
     // pinned must not be sent to the wire under some OTHER name either.
     const lookupName = entryChange.after.lookupName ?? name;
+    // A name the repository defines itself is never sent, under either
+    // name, and is unchecked rather than cleared (online/local-names.ts).
+    const localName = [name, lookupName].find((candidateName) => npmLocalReason(ctx, candidateName) !== null);
+    if (localName !== undefined) {
+      withholdLocalName(ctx, name, 'npm', 'publish-age', npmLocalReason(ctx, localName) ?? '', diagnostics, unchecked);
+      continue;
+    }
     const candidate: Candidate = { name, lookupName, version, manifestPath: entryChange.manifestPath };
     const key = dedupeKey(candidate);
     if (seen.has(key)) {
@@ -241,7 +277,7 @@ export async function findPublishAgeFindings(
   now: () => number = Date.now,
   unchecked: UncheckedSink = () => {}
 ): Promise<Omit<Finding, 'fingerprint'>[]> {
-  const candidates = collectCandidates(ctx, diagnostics);
+  const candidates = collectCandidates(ctx, diagnostics, unchecked);
   if (candidates.length === 0) {
     return [];
   }

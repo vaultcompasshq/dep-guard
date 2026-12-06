@@ -41,6 +41,7 @@ import {
   probeManifestOnDisk,
   projectManifestForLockfile,
   projectReasonText,
+  listLocalNameManifests,
   reconfirmWorkspaceLocalNames,
   relativeScanPrefix,
   resolveScanRoot,
@@ -65,10 +66,13 @@ import {
 } from './state.js';
 import { DepGuardError } from './types.js';
 import type { Diagnostic, FailOn, Finding, Severity } from './types.js';
-import { applyTyposquatAsymmetry, asymmetryCandidateNames } from './online/asymmetry.js';
+import { applyTyposquatAsymmetry, asymmetryCandidateNames, asymmetryLocalNames } from './online/asymmetry.js';
+import { withholdLocalName } from './online/local-names.js';
 import { isAllowed, isInternalName, isPypiAllowed, isPypiInternalName } from './checks/allow.js';
 import {
   ONLINE_NAMES_UNCHECKED,
+  ONLINE_LOCAL_NAME_UNCONFIRMED,
+  unconfirmedLocalMessage,
   settleUnchecked,
   uncheckedMessage,
   type UncheckedName,
@@ -962,6 +966,9 @@ async function enrichOnline(
     for (const name of asymmetryCandidateNames(resolved, ctx)) {
       sink({ name, ecosystem: 'npm', step: 'asymmetry', reason: 'budget' });
     }
+    for (const { name, why, npmLink } of asymmetryLocalNames(resolved, ctx)) {
+      withholdLocalName(ctx, name, 'npm', 'asymmetry', why, ctx.diagnostics, sink, { npmLink });
+    }
   } else {
     await applyTyposquatAsymmetry(
       resolved,
@@ -1025,7 +1032,14 @@ async function onlineDisabledCandidates(
 ): Promise<UncheckedName[]> {
   const copy: CheckContext = { ...ctx, diagnostics: [], allowed: [] };
   const enriched = await enrichOnline(structuredClone([...rawFindings]), copy, 0);
-  return enriched.unchecked.map(({ name, ecosystem, step }) => ({ name, ecosystem, step, reason: 'online-disabled' }));
+  // A local name keeps its own reason: it would not have been sent with
+  // online lookups on either (online/local-names.ts).
+  return enriched.unchecked.map(({ name, ecosystem, step, reason }) => ({
+    name,
+    ecosystem,
+    step,
+    reason: reason === 'local-name' || reason === 'local-name-unconfirmed' ? reason : 'online-disabled',
+  }));
 }
 
 // Not candidates, never counted: a name an allow entry clears, a name
@@ -1084,6 +1098,16 @@ async function settleOnlineUnchecked(args: {
   }
   const names = countableUnchecked(entries, args.ctx);
   const online = { ...args.online, unchecked: { count: names.length, names } };
+  // A name only the head says is local is never downgraded by "note": a
+  // head-only claim must not turn a real online check off
+  // (online/local-names.ts, localNameReason).
+  const unconfirmed = args.isPullRequestRun && names.some((entry) => entry.reason === 'local-name-unconfirmed');
+  if (unconfirmed) {
+    return {
+      online,
+      couldNotRun: { code: ONLINE_LOCAL_NAME_UNCONFIRMED, message: unconfirmedLocalMessage(names) },
+    };
+  }
   const fails = args.isPullRequestRun && names.length > 0 && (args.config.onlineUnchecked ?? 'fail') !== 'note';
   return {
     online,
@@ -2045,6 +2069,33 @@ export async function scan(opts: {
   // than seconds when either is present. controls !== null is exactly
   // "opts.trustBase was given".
   const isPullRequestRun = controls !== null || opts.mode.kind === 'base';
+  // The side a name withheld as local is confirmed against
+  // (online/local-names.ts, localNameReason): the trust base whenever its
+  // controls are in force (read here even on a --staged run, where the
+  // lockfile rules leave trustState null), else the --base side on a
+  // --base run. Never the tree being judged, and never HEAD on a --staged
+  // run: with no trusted side the reference is empty, so every head-only
+  // claim stays unconfirmed.
+  if (isPullRequestRun) {
+    const reference =
+      controls !== null
+        ? trustState ?? (await loadRefState(root, controls.ref, [], prefix, isIgnoredPath))
+        : opts.mode.kind === 'base'
+          ? statePair.before
+          : null;
+    ctx.localReference = {
+      manifests: reference?.manifests ?? [],
+      pythonLockfiles: reference?.pythonLockfiles ?? [],
+      npmLinksByDir: reference?.workspaceLocalNamesByDir ?? new Map(),
+    };
+  }
+  // Names the repository defines anywhere in its tracked listing, outside
+  // the scan prefix and under skipped directory names included, so the
+  // online steps never send one (names only, never judged, never a
+  // confirmation). Read only when the online steps can run.
+  if (resolveOnline(config, opts.online) || (isPullRequestRun && config.online)) {
+    ctx.localListing = await listLocalNameManifests(root);
+  }
   let rawFindings: Omit<Finding, 'fingerprint'>[];
   let online: OnlineRunSummary;
   let pypiStats: PypiExistenceStats | null = null;

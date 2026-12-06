@@ -42,6 +42,9 @@ export interface PypiNotChecked {
   unreachable: number;
   privateIndex: number;
   internal: number;
+  // Names the repository defines itself, never sent to PyPI
+  // (online/local-names.ts).
+  localName: number;
   // Python lockfiles that could not be read for names. A count of files:
   // the names inside an unreadable file are unknown by definition.
   lockfileUnreadable: number;
@@ -146,7 +149,7 @@ export function summarizeEcosystems(
 
   const pypiNames = new Set(names.pypi.map((candidate) => candidate.name)).size;
   const python = ctx.delta.python;
-  const stats = pypiStats ?? { existenceChecked: 0, budget: 0, unreachable: 0, privateIndex: 0, internal: 0 };
+  const stats = pypiStats ?? { existenceChecked: 0, budget: 0, unreachable: 0, privateIndex: 0, internal: 0, localName: 0 };
   return {
     npm: {
       manifests: npmManifests,
@@ -168,6 +171,7 @@ export function summarizeEcosystems(
         unreachable: stats.unreachable,
         privateIndex: stats.privateIndex,
         internal: stats.internal,
+        localName: stats.localName,
         lockfileUnreadable: python?.unreadableLockfiles.length ?? 0,
       },
       excluded: { ...names.excluded },

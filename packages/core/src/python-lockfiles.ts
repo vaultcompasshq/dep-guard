@@ -109,7 +109,11 @@ function poetrySource(entry: Record<string, unknown>): PythonLockSource {
       return { kind: 'excluded', cls: 'vcs' };
     case 'directory':
     case 'file':
-      return { kind: 'excluded', cls: entry.develop === true ? 'editable' : 'path' };
+      return {
+        kind: 'excluded',
+        cls: entry.develop === true ? 'editable' : 'path',
+        ...(typeof source.url === 'string' ? { localTarget: source.url } : {}),
+      };
     case 'url':
       return { kind: 'excluded', cls: 'url' };
     case 'legacy':
@@ -127,13 +131,11 @@ function uvSource(entry: Record<string, unknown>): PythonLockSource {
   if (typeof source.registry === 'string') {
     return registrySource(source.registry);
   }
-  if (
-    typeof source.virtual === 'string' ||
-    typeof source.editable === 'string' ||
-    typeof source.path === 'string' ||
-    typeof source.directory === 'string'
-  ) {
-    return { kind: 'excluded', cls: 'path' };
+  for (const key of ['virtual', 'editable', 'path', 'directory']) {
+    const value = source[key];
+    if (typeof value === 'string') {
+      return { kind: 'excluded', cls: 'path', localTarget: value };
+    }
   }
   if (typeof source.git === 'string') {
     return { kind: 'excluded', cls: 'vcs' };
@@ -149,10 +151,14 @@ function pdmSource(entry: Record<string, unknown>): PythonLockSource {
     return { kind: 'excluded', cls: 'vcs' };
   }
   if (entry.editable === true) {
-    return { kind: 'excluded', cls: 'editable' };
+    return {
+      kind: 'excluded',
+      cls: 'editable',
+      ...(typeof entry.path === 'string' ? { localTarget: entry.path } : {}),
+    };
   }
   if (typeof entry.path === 'string') {
-    return { kind: 'excluded', cls: 'path' };
+    return { kind: 'excluded', cls: 'path', localTarget: entry.path };
   }
   if (typeof entry.url === 'string') {
     return { kind: 'excluded', cls: 'url' };
@@ -211,12 +217,17 @@ function pipenvEntries(content: string): Array<{ written: string; version: strin
         out.push({ written, version: null, source: { kind: 'excluded', cls: entry.editable === true ? 'editable' : 'vcs' } });
         continue;
       }
+      const target = typeof entry.path === 'string' ? entry.path : typeof entry.file === 'string' ? entry.file : null;
       if (entry.editable === true) {
-        out.push({ written, version: null, source: { kind: 'excluded', cls: 'editable' } });
+        out.push({
+          written,
+          version: null,
+          source: { kind: 'excluded', cls: 'editable', ...(target === null ? {} : { localTarget: target }) },
+        });
         continue;
       }
-      if (typeof entry.path === 'string' || typeof entry.file === 'string') {
-        out.push({ written, version: null, source: { kind: 'excluded', cls: 'path' } });
+      if (target !== null) {
+        out.push({ written, version: null, source: { kind: 'excluded', cls: 'path', localTarget: target } });
         continue;
       }
       if (typeof entry.version !== 'string') {

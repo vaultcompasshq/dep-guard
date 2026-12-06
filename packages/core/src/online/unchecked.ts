@@ -9,13 +9,24 @@
 //     4xx except 404, and on PyPI only a 3xx or a 2xx naming another
 //     project), with the HTTP status where one is known;
 //   - online-disabled: online lookups were turned off on the command line
-//     while the config that governs the run requires them.
+//     while the config that governs the run requires them;
+//   - local-name: the repository defines the name itself (a package.json
+//     "name", a Python project name, a uv path or workspace source, a name
+//     from an index no trusted declaration covers), so it is never sent to
+//     a public registry, and no exemption covered it either
+//     (online/local-names.ts);
+//   - local-name-unconfirmed: the same, on a --base or --trust-base run,
+//     where only the head says the name is local: nothing the run trusts
+//     (the reference side, a read lockfile that confirms the workspace link,
+//     a lockfile entry that resolves to a local directory) confirms it.
+//     onlineUnchecked "note" does not cover it, since otherwise a head-only
+//     claim would turn a real online check into a note.
 //
 // On a --base or --trust-base run any such name is a could-not-run (exit
 // 2) unless the governing config sets "onlineUnchecked": "note". On a plain
 // or audit run the names are reported and nothing else changes.
 
-export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled';
+export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled' | 'local-name' | 'local-name-unconfirmed';
 
 export type OnlineStep = 'unknown-package' | 'pypi-existence' | 'asymmetry' | 'registered-squat' | 'publish-age';
 
@@ -30,6 +41,7 @@ export interface UncheckedName {
 export type UncheckedSink = (entry: UncheckedName) => void;
 
 export const ONLINE_NAMES_UNCHECKED = 'online-names-unchecked';
+export const ONLINE_LOCAL_NAME_UNCONFIRMED = 'online-local-name-unconfirmed';
 
 const MAX_LISTED = 10;
 
@@ -78,6 +90,12 @@ function reasonText(entry: UncheckedName): string {
   if (entry.reason === 'online-disabled') {
     return 'online lookups disabled on the command line while the base config requires them';
   }
+  if (entry.reason === 'local-name') {
+    return `defined in this repository, so not sent to a public registry (${entry.step})`;
+  }
+  if (entry.reason === 'local-name-unconfirmed') {
+    return `defined in this repository, not sent to a public registry, and nothing the run trusts confirms it local (${entry.step})`;
+  }
   return `registry unreachable${entry.status === undefined ? '' : `, HTTP ${entry.status}`} (${entry.step})`;
 }
 
@@ -86,6 +104,38 @@ function reasonText(entry: UncheckedName): string {
 // run.couldNotRun.message. It counts distinct names (one name two steps
 // left unchecked is one name), each with every step's reason; ten names at
 // most, then a count. The per-step entries are run.online.unchecked.names.
+function groupedList(entries: readonly UncheckedName[]): { count: number; list: string } {
+  const byName = new Map<string, { name: string; reasons: string[] }>();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.ecosystem, entry.name]);
+    const grouped = byName.get(key) ?? { name: entry.name, reasons: [] };
+    grouped.reasons.push(reasonText(entry));
+    byName.set(key, grouped);
+  }
+  const names = [...byName.values()];
+  const shown = names
+    .slice(0, MAX_LISTED)
+    .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
+  const rest = names.length - shown.length;
+  return { count: names.length, list: rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ') };
+}
+
+// The could-not-run line for names only the head says are local. Never
+// downgraded by onlineUnchecked "note" (scan.ts, settleOnlineUnchecked).
+export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): string {
+  const { count, list } = groupedList(entries.filter((entry) => entry.reason === 'local-name-unconfirmed'));
+  return (
+    `could not run: ${count} candidate name(s) were withheld from public registries because the repository ` +
+    `defines them, and nothing the run trusts confirms them local for the check that needed them (${list}). ` +
+    'A pull request cannot turn an online check off by claiming a name is local, and "onlineUnchecked": ' +
+    '"note" does not cover this. For a real workspace package, commit the npm lockfile that links it in ' +
+    'the same directory, or land the package, its [tool.uv.sources] entry or its package index declaration ' +
+    'on the base branch first. If the name only collides with a package.json or pyproject.toml that is not ' +
+    'a package you install (a test fixture, say), rename that file\'s package name, or keep it under a ' +
+    'node_modules directory, the only path the repository-wide name listing skips'
+  );
+}
+
 export function uncheckedMessage(entries: readonly UncheckedName[]): string {
   const byName = new Map<string, { name: string; reasons: string[] }>();
   for (const entry of entries) {
@@ -100,9 +150,16 @@ export function uncheckedMessage(entries: readonly UncheckedName[]): string {
     .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
   const rest = names.length - shown.length;
   const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
+  // A local name is never sent, so neither a bigger budget nor a retry
+  // changes it: say what does.
+  const local = entries.some((entry) => entry.reason === 'local-name')
+    ? '. A name this repository defines itself is never sent to a public registry: commit the npm ' +
+      'lockfile that links a workspace package, confirm a Python one with a [tool.uv.sources] path or ' +
+      'workspace source, or declare its index on the base branch'
+    : '';
   return (
     `could not run: ${names.length} candidate name(s) were not checked online (${list}). ` +
     'A pull-request run does not pass a name it could not check: raise onlineBudgetMs, re-run once ' +
-    'the registry answers, or set "onlineUnchecked": "note" on the base branch'
+    `the registry answers, or set "onlineUnchecked": "note" on the base branch${local}`
   );
 }

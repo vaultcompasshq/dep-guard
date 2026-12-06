@@ -27,6 +27,59 @@ naming the package; an `internalScopes`/`internalPrefixes` skip is silent
 by design, not diagnosed -- a name your own committed config already lists
 needs no reminder that it was excluded.
 
+No online check sends a name the repository defines itself, npm or
+Python: the `name` of any `package.json` the run read (a workspace sibling
+with no npm lockfile to confirm the link included), the project name of
+any `pyproject.toml`, a name a `[tool.uv.sources]` path, editable or
+workspace source names, a Python lockfile entry installed from a local
+directory, and a name mapped onto or recorded from an index other than
+PyPI that no trusted declaration covers. Such a name is not exempt either:
+an exemption still needs the npm lockfile link or a confirmed uv source or
+trusted index declaration. It is reported unchecked with the reason
+`local-name` and an `online-local-name-not-sent` diagnostic naming it, its
+offline findings stay as they were, and on a `--base` or `--trust-base`
+run it exits 2 unless `onlineUnchecked` is `"note"`. A public package that
+happens to share a local name (a fixture `package.json` named after it) is
+withheld too.
+
+On a `--base` or `--trust-base` run, who says the name is local matters. A
+name confirmed by data the run trusts keeps the reason `local-name`: a read
+npm lockfile that confirms the workspace link, a Python lockfile entry that
+resolves to a local directory or file, or the reference side (the trust
+base, else the `--base` side) defining it locally by the same rules. npm
+registered-squat and publish-age accept only the lockfile confirmation. A
+name only the head says is local gets the reason `local-name-unconfirmed`,
+and the run exits 2 with `run.couldNotRun` code
+`online-local-name-unconfirmed`, which `"onlineUnchecked": "note"` does not
+downgrade: otherwise a pull request could add a `package.json` named after
+a malicious dependency, or an index mapping for it, and turn its online
+checks into a note. Resolve it by committing the npm lockfile that links
+the workspace package, or by landing the package, its `[tool.uv.sources]`
+entry or its index declaration on the base branch first.
+
+Confirmation is narrow. An npm lockfile link counts only in the lockfile
+directory of the line it covers. A Python lockfile entry counts only when
+that lockfile governs the manifest the name comes from (same directory;
+`uv.lock`, `poetry.lock` and `pdm.lock` govern `pyproject.toml`,
+`Pipfile.lock` governs `Pipfile`; a requirements file never), its local
+directory or file is inside the repository, and the reference side's copy
+of the lockfile records the same entry. The reference side is the trust
+base whenever `--trust-base` is given, the `--base` side on a `--base`
+run, and never HEAD on a `--staged` run. What is withheld is wide: names
+come from every `package.json` and `pyproject.toml` in the repository's
+tracked listing, outside the scan prefix and under skipped directory names
+such as `vendor/` and `build/` included (`node_modules` excepted); those
+files are read for names only and never confirm one. publish-age confirms
+a name only when the trusted reference side already links it in the same
+lockfile directory; a registry-resolved entry is never evidence by itself.
+
+The trade-off is fail-closed, on purpose: on a `--base` or `--trust-base`
+run, a new npm dependency whose name equals the `name` of any tracked
+`package.json`, a test fixture included, exits 2 even under
+`"onlineUnchecked": "note"`. There is no config escape. If the colliding
+file is not a package you install, rename its package name, or keep it
+under a `node_modules` directory, the only path the name listing skips.
+
 - **Unknown package resolution.** The offline unknown-package rule answers
   from a corpus built on one dated registry walk, so every package
   published after that walk reads as unknown to that release, forever.
@@ -232,7 +285,8 @@ checks report `enabled: false` and every number at zero, never an absent
 field. Since 0.16.0 it also carries `unchecked`, `{ count, names: [{ name,
 ecosystem, step, reason, status? }] }` (sorted, uncapped), whenever online
 checks ran or the online-disabled rule above applied, at count zero too;
-`reason` is `budget`, `unreachable` or `online-disabled`.
+`reason` is `budget`, `unreachable`, `online-disabled`, `local-name` or
+`local-name-unconfirmed`.
 
 `lookupsAttempted` and `cacheHits` count the name lookups the online steps
 made: `lookupsAttempted` counts those sent to the registry, `cacheHits`

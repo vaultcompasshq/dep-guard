@@ -87,6 +87,7 @@ import { isInternalName } from '../checks/allow.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
+import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
@@ -133,6 +134,9 @@ type OnlineResolution =
   | 'registry-absent'
   | 'unreachable'
   | 'deadline-exceeded'
+  // The repository defines the name itself, so it was never sent
+  // (online/local-names.ts). The finding keeps its offline severity.
+  | 'local-name'
   // The three "200, but not a usable package" answers. Each keeps the
   // finding exactly as the offline check made it, and each says which
   // kind of 200 it was, because they mean different things to a reader:
@@ -236,6 +240,21 @@ export async function resolveUnknownPackages(
           '(its scope is pinned to another registry, or the default registry is private), so it ' +
           'was not sent to the registry for resolution',
       });
+      continue;
+    }
+    // A name the repository defines itself is never sent, and never passes
+    // as checked: the finding keeps its offline severity and the name is
+    // unchecked with the reason local-name.
+    const local = npmLocalReason(ctx, finding.packageName);
+    if (local !== null) {
+      withholdLocalName(ctx, finding.packageName, 'npm', 'unknown-package', local, diagnostics, unchecked, {
+        npmLink: npmLinkConfirmed(ctx, finding.manifestPath, finding.packageName),
+      });
+      recordResolution(
+        finding,
+        'local-name',
+        `this repository defines the name (${local}), so it was not sent to the registry`
+      );
       continue;
     }
     candidates.push(finding);

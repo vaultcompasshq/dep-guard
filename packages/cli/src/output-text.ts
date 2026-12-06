@@ -59,6 +59,7 @@ const NOT_CHECKED_REASONS: Array<[keyof ScanResult['run']['ecosystems']['pypi'][
   ['unreachable', 'PyPI unreachable'],
   ['privateIndex', 'private index'],
   ['internal', 'internal name'],
+  ['localName', 'defined in this repository'],
 ];
 
 /**
