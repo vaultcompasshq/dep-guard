@@ -158,13 +158,19 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
     // this entry's OWN lockfile directory counts (the per-directory rule
     // candidates.ts isWorkspaceLocal applies): the union of every
     // directory's links let a head-added link in one directory downgrade a
-    // registry install in another.
+    // registry install in another. The entry is a registry install, so it
+    // is never itself evidence: on a pull-request run the name is
+    // confirmed only when the TRUSTED reference side already links it in
+    // the same lockfile directory; a link only the head adds, beside a
+    // registry-resolved entry of the same name, confirms nothing.
     const byDir = ctx.delta.workspaceLocalNamesByDir;
     const linkedHere =
       byDir === undefined
         ? ctx.delta.workspaceLocalNames.has(name)
         : byDir.get(lockfileDir(entryChange.lockfilePath))?.has(name) === true;
     if (linkedHere) {
+      const referenceLinked =
+        ctx.localReference?.npmLinksByDir?.get(lockfileDir(entryChange.lockfilePath))?.has(name) === true;
       withholdLocalName(
         ctx,
         name,
@@ -173,7 +179,7 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
         npmLocalReason(ctx, name) ?? `linked as a workspace package by ${entryChange.lockfilePath}`,
         diagnostics,
         unchecked,
-        { npmLink: true }
+        { npmLink: referenceLinked }
       );
       continue;
     }

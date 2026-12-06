@@ -2086,6 +2086,7 @@ export async function scan(opts: {
     ctx.localReference = {
       manifests: reference?.manifests ?? [],
       pythonLockfiles: reference?.pythonLockfiles ?? [],
+      npmLinksByDir: reference?.workspaceLocalNamesByDir ?? new Map(),
     };
   }
   // Names the repository defines anywhere in its tracked listing, outside

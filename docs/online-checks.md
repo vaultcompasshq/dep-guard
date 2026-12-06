@@ -69,7 +69,16 @@ run, and never HEAD on a `--staged` run. What is withheld is wide: names
 come from every `package.json` and `pyproject.toml` in the repository's
 tracked listing, outside the scan prefix and under skipped directory names
 such as `vendor/` and `build/` included (`node_modules` excepted); those
-files are read for names only and never confirm one.
+files are read for names only and never confirm one. publish-age confirms
+a name only when the trusted reference side already links it in the same
+lockfile directory; a registry-resolved entry is never evidence by itself.
+
+The trade-off is fail-closed, on purpose: on a `--base` or `--trust-base`
+run, a new npm dependency whose name equals the `name` of any tracked
+`package.json`, a test fixture included, exits 2 even under
+`"onlineUnchecked": "note"`. There is no config escape. If the colliding
+file is not a package you install, rename its package name, or keep it
+under a `node_modules` directory, the only path the name listing skips.
 
 - **Unknown package resolution.** The offline unknown-package rule answers
   from a corpus built on one dated registry walk, so every package

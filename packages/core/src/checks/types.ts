@@ -143,7 +143,13 @@ export interface CheckContext {
   // or empty when that side has none. online/local-names.ts reads it to
   // tell a name the base already defines locally from one only the head
   // claims. Absent on a plain run, which has no side to trust over the tree.
-  localReference?: { manifests: readonly ParsedManifest[]; pythonLockfiles: readonly PythonLockfile[] };
+  // npmLinksByDir is that side's confirmed npm workspace links, keyed by
+  // lockfile directory (RepoState.workspaceLocalNamesByDir).
+  localReference?: {
+    manifests: readonly ParsedManifest[];
+    pythonLockfiles: readonly PythonLockfile[];
+    npmLinksByDir?: ReadonlyMap<string, ReadonlySet<string>>;
+  };
   // Every package.json and pyproject.toml in the repository's tracked
   // listing, whatever the scan prefix and skip list, parsed for names only
   // (git-source.ts, listLocalNameManifests). online/local-names.ts reads it

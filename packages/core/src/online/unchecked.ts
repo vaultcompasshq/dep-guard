@@ -94,7 +94,7 @@ function reasonText(entry: UncheckedName): string {
     return `defined in this repository, so not sent to a public registry (${entry.step})`;
   }
   if (entry.reason === 'local-name-unconfirmed') {
-    return `only this change says it is local, so not sent to a public registry and not checked (${entry.step})`;
+    return `defined in this repository, not sent to a public registry, and nothing the run trusts confirms it local (${entry.step})`;
   }
   return `registry unreachable${entry.status === undefined ? '' : `, HTTP ${entry.status}`} (${entry.step})`;
 }
@@ -125,11 +125,14 @@ function groupedList(entries: readonly UncheckedName[]): { count: number; list: 
 export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): string {
   const { count, list } = groupedList(entries.filter((entry) => entry.reason === 'local-name-unconfirmed'));
   return (
-    `could not run: ${count} candidate name(s) were withheld from public registries because only this ` +
-    `change says the repository defines them (${list}). A pull request cannot turn an online check off by ` +
-    'claiming a name is local, and "onlineUnchecked": "note" does not cover this: commit the npm lockfile ' +
-    'that links the workspace package, or land the package, its [tool.uv.sources] entry or its package ' +
-    'index declaration on the base branch first'
+    `could not run: ${count} candidate name(s) were withheld from public registries because the repository ` +
+    `defines them, and nothing the run trusts confirms them local for the check that needed them (${list}). ` +
+    'A pull request cannot turn an online check off by claiming a name is local, and "onlineUnchecked": ' +
+    '"note" does not cover this. For a real workspace package, commit the npm lockfile that links it in ' +
+    'the same directory, or land the package, its [tool.uv.sources] entry or its package index declaration ' +
+    'on the base branch first. If the name only collides with a package.json or pyproject.toml that is not ' +
+    'a package you install (a test fixture, say), rename that file\'s package name, or keep it under a ' +
+    'node_modules directory, the only path the repository-wide name listing skips'
   );
 }
 

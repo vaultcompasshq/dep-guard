@@ -379,7 +379,7 @@ export function withholdLocalName(
   unchecked({ name, ecosystem, step, reason });
   const trust =
     reason === 'local-name-unconfirmed'
-      ? '; only this change says so, nothing the run trusts confirms it, so the run cannot pass'
+      ? '; nothing the run trusts confirms it local for this check, so the run cannot pass'
       : '';
   const message =
     `${step}: "${name}" is defined in this repository (${why}), so it was not sent to ${TARGET[ecosystem]}; ` +

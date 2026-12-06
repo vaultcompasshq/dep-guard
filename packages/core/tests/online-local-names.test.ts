@@ -762,4 +762,151 @@ describe('round 3: what may confirm a local name, and what is read to withhold o
 
     expectHardStop(await pullRequest(dir), 'evil-dep');
   });
+
+  // N1: a registry-resolved lock entry is never itself evidence that its
+  // name is local. publish-age confirms only a link the trusted reference
+  // side already has in the same lockfile directory.
+  function n1Head(dir: string, extraPackages: Record<string, unknown> = {}): void {
+    write(dir, 'packages/dj/package.json', JSON.stringify({ name: 'dayjs', version: '1.0.0' }));
+    write(
+      dir,
+      'package-lock.json',
+      JSON.stringify({
+        name: 'corp-root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-root', workspaces: ['packages/*'], dependencies: { chalk: '^5.0.0' } },
+          'packages/dj': { name: 'dayjs', version: '1.0.0' },
+          'node_modules/dayjs': { resolved: 'packages/dj', link: true },
+          'node_modules/chalk': {
+            version: '5.0.0',
+            resolved: 'https://registry.npmjs.org/chalk/-/chalk-5.0.0.tgz',
+            integrity: 'sha512-BBBB',
+          },
+          'node_modules/chalk/node_modules/dayjs': {
+            version: '9.9.9',
+            resolved: 'https://registry.npmjs.org/dayjs/-/dayjs-9.9.9.tgz',
+            integrity: 'sha512-AAAA',
+          },
+          ...extraPackages,
+        },
+      })
+    );
+  }
+
+  function n1Base(dir: string): void {
+    write(dir, '.dep-guard.json', JSON.stringify({ onlineUnchecked: 'note', minAgeDays: 7 }));
+    write(
+      dir,
+      'package.json',
+      JSON.stringify({ name: 'corp-root', private: true, workspaces: ['packages/*'], dependencies: { chalk: '^5.0.0' } })
+    );
+  }
+
+  function publishAgeReasons(result: Awaited<ReturnType<typeof ScanFn>>): string[] {
+    return localEntries(result)
+      .filter((entry) => entry.name === 'dayjs' && entry.step === 'publish-age')
+      .map((entry) => entry.reason);
+  }
+
+  test('N1 a head-forged link beside a registry-resolved nested entry does not confirm publish-age (base has no lockfile)', async () => {
+    dayjsRegistry();
+    const dir = initRepo();
+    n1Base(dir);
+    commit(dir, 'base');
+    tag(dir, 'base');
+    n1Head(dir);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain('dayjs');
+    expect(publishAgeReasons(result)).toEqual(['local-name-unconfirmed']);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
+  });
+
+  test('N1b the same when the base already has the lockfile without that link', async () => {
+    dayjsRegistry();
+    const dir = initRepo();
+    n1Base(dir);
+    write(
+      dir,
+      'package-lock.json',
+      JSON.stringify({
+        name: 'corp-root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-root', workspaces: ['packages/*'], dependencies: { chalk: '^5.0.0' } },
+          'node_modules/chalk': {
+            version: '5.0.0',
+            resolved: 'https://registry.npmjs.org/chalk/-/chalk-5.0.0.tgz',
+            integrity: 'sha512-BBBB',
+          },
+        },
+      })
+    );
+    commit(dir, 'base');
+    tag(dir, 'base');
+    n1Head(dir);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain('dayjs');
+    expect(publishAgeReasons(result)).toEqual(['local-name-unconfirmed']);
+    expect(result.exitCode).toBe(2);
+  });
+
+  test('N1 control: a link the trusted base already has in that directory keeps publish-age local-name', async () => {
+    dayjsRegistry();
+    const dir = initRepo();
+    n1Base(dir);
+    write(dir, 'packages/dj/package.json', JSON.stringify({ name: 'dayjs', version: '1.0.0' }));
+    write(
+      dir,
+      'package-lock.json',
+      JSON.stringify({
+        name: 'corp-root',
+        lockfileVersion: 3,
+        requires: true,
+        packages: {
+          '': { name: 'corp-root', workspaces: ['packages/*'] },
+          'packages/dj': { name: 'dayjs', version: '1.0.0' },
+          'node_modules/dayjs': { resolved: 'packages/dj', link: true },
+        },
+      })
+    );
+    commit(dir, 'base');
+    tag(dir, 'base');
+    n1Head(dir);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain('dayjs');
+    expect(publishAgeReasons(result)).toEqual(['local-name']);
+  });
+
+  test('L1 the could-not-run message does not claim only the change defines a name the base already has', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: {} }));
+    write(dir, 'test/fixtures/left-pad/package.json', JSON.stringify({ name: 'left-pad', version: '0.0.0' }));
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0' } }));
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expectHardStop(result, 'left-pad');
+    const message = result.run.couldNotRun?.message ?? '';
+    expect(message).not.toContain('only this change');
+    expect(message).toContain('nothing the run trusts confirms');
+    expect(message).toContain('rename');
+    expect(message).toContain('node_modules');
+  });
 });

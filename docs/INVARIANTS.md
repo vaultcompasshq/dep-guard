@@ -4746,7 +4746,11 @@ A private monorepo's package names are confidential.
   manifest line's own lockfile and asks `workspaceLocalNamesByDir` for that
   directory only, as `isWorkspaceLocal` does; a lockfile-only name is never
   confirmed. publish-age withholds a name linked in the entry's own
-  lockfile directory (no longer a silent skip on the union).
+  lockfile directory (no longer a silent skip on the union), and confirms
+  it only when the reference side's `npmLinksByDir`
+  (`RepoState.workspaceLocalNamesByDir` of the trusted side) already links
+  it in that directory: the entry is a registry install and is never
+  evidence by itself (N1).
   `pythonLockfileConfirms` needs a lockfile in the anchor's directory that
   governs it (`GOVERNED`: uv, poetry and pdm locks for `pyproject.toml`,
   `Pipfile.lock` for `Pipfile`, or the anchor is the lockfile), an entry
@@ -4822,7 +4826,13 @@ that a link in another directory confirms nothing (exit 2). Mutations,
 each alone and reverted: any judged lockfile entry confirming turns F1 and
 F1b red; the union of links turns C4 and F2 red; the reference side falling
 back to HEAD on `--staged` turns S1 red; no tracked listing turns A1 to A3
-red.
+red. N1 tests: `N1 a head-forged link beside a registry-resolved nested
+entry does not confirm publish-age (base has no lockfile)`, `N1b the same
+when the base already has the lockfile without that link`, `N1 control: a
+link the trusted base already has in that directory keeps publish-age
+local-name`, and `L1 the could-not-run message does not claim only the
+change defines a name the base already has`. Mutation: publish-age passing
+the link as confirmed again turns N1 and N1b red.
 
 ## A target under node_modules is read (0.17.0)
 
