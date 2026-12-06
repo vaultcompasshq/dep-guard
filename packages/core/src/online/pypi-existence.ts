@@ -183,7 +183,7 @@ export async function checkPypiExistence(
     }
     if (local !== null) {
       stats.localName += 1;
-      withholdLocalName(name, 'pypi', 'pypi-existence', local, diagnostics, unchecked);
+      withholdLocalName(ctx, name, 'pypi', 'pypi-existence', local, diagnostics, unchecked);
       continue;
     }
     // Asked before every name, as resolveUnknownPackages asks it: one slow

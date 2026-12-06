@@ -187,7 +187,7 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
     // name, and is unchecked rather than cleared (online/local-names.ts).
     const localName = [name, lookupName].find((candidateName) => npmLocalReason(ctx, candidateName) !== null);
     if (localName !== undefined) {
-      withholdLocalName(name, 'npm', 'publish-age', npmLocalReason(ctx, localName) ?? '', diagnostics, unchecked);
+      withholdLocalName(ctx, name, 'npm', 'publish-age', npmLocalReason(ctx, localName) ?? '', diagnostics, unchecked);
       continue;
     }
     const candidate: Candidate = { name, lookupName, version, manifestPath: entryChange.manifestPath };

@@ -111,7 +111,7 @@ export async function findRegisteredSquats(
     // Never sent, and unchecked rather than cleared (online/local-names.ts).
     const local = npmLocalReason(ctx, registryName);
     if (local !== null) {
-      withholdLocalName(registryName, 'npm', 'registered-squat', local, diagnostics, unchecked);
+      withholdLocalName(ctx, registryName, 'npm', 'registered-squat', local, diagnostics, unchecked);
       return false;
     }
     return true;

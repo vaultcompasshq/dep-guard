@@ -42,6 +42,21 @@ run it exits 2 unless `onlineUnchecked` is `"note"`. A public package that
 happens to share a local name (a fixture `package.json` named after it) is
 withheld too.
 
+On a `--base` or `--trust-base` run, who says the name is local matters. A
+name confirmed by data the run trusts keeps the reason `local-name`: a read
+npm lockfile that confirms the workspace link, a Python lockfile entry that
+resolves to a local directory or file, or the reference side (the trust
+base, else the `--base` side) defining it locally by the same rules. npm
+registered-squat and publish-age accept only the lockfile confirmation. A
+name only the head says is local gets the reason `local-name-unconfirmed`,
+and the run exits 2 with `run.couldNotRun` code
+`online-local-name-unconfirmed`, which `"onlineUnchecked": "note"` does not
+downgrade: otherwise a pull request could add a `package.json` named after
+a malicious dependency, or an index mapping for it, and turn its online
+checks into a note. Resolve it by committing the npm lockfile that links
+the workspace package, or by landing the package, its `[tool.uv.sources]`
+entry or its index declaration on the base branch first.
+
 - **Unknown package resolution.** The offline unknown-package rule answers
   from a corpus built on one dated registry walk, so every package
   published after that walk reads as unknown to that release, forever.
@@ -247,7 +262,8 @@ checks report `enabled: false` and every number at zero, never an absent
 field. Since 0.16.0 it also carries `unchecked`, `{ count, names: [{ name,
 ecosystem, step, reason, status? }] }` (sorted, uncapped), whenever online
 checks ran or the online-disabled rule above applied, at count zero too;
-`reason` is `budget`, `unreachable`, `online-disabled` or `local-name`.
+`reason` is `budget`, `unreachable`, `online-disabled`, `local-name` or
+`local-name-unconfirmed`.
 
 `lookupsAttempted` and `cacheHits` count the name lookups the online steps
 made: `lookupsAttempted` counts those sent to the registry, `cacheHits`

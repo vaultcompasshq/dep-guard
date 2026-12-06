@@ -129,7 +129,7 @@ export async function applyTyposquatAsymmetry(
     // the finding keeps its offline severity.
     const local = npmLocalReason(ctx, finding.packageName);
     if (local !== null) {
-      withholdLocalName(finding.packageName, 'npm', 'asymmetry', local, diagnostics, unchecked);
+      withholdLocalName(ctx, finding.packageName, 'npm', 'asymmetry', local, diagnostics, unchecked);
       continue;
     }
     candidates.push(finding);

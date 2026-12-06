@@ -93,7 +93,9 @@ function pullRequest(dir: string, extra: Partial<Parameters<typeof ScanFn>[0]> =
 }
 
 function localEntries(result: Awaited<ReturnType<typeof ScanFn>>) {
-  return (result.run.online.unchecked?.names ?? []).filter((entry) => entry.reason === 'local-name');
+  return (result.run.online.unchecked?.names ?? []).filter(
+    (entry) => entry.reason === 'local-name' || entry.reason === 'local-name-unconfirmed'
+  );
 }
 
 beforeEach(async () => {
@@ -144,6 +146,8 @@ describe('npm: a workspace sibling with no lockfile', () => {
   });
 
   test('L2 pull request: the sibling is not sent and the run does not pass (exit 2)', async () => {
+    // The base defines the sibling, but no read lockfile confirms the link,
+    // and registered-squat needs the lockfile: the hard stop.
     const dir = initRepo();
     npmWorkspace(dir, {});
     commit(dir, 'base');
@@ -155,8 +159,11 @@ describe('npm: a workspace sibling with no lockfile', () => {
 
     expect(sentNames()).not.toContain(SIBLING);
     expect(result.exitCode).toBe(2);
-    expect(result.run.couldNotRun?.code).toBe('online-names-unchecked');
-    expect(result.run.couldNotRun?.message).toContain(`${SIBLING}: defined in this repository, so not sent`);
+    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
+    expect(localEntries(result).map((entry) => [entry.step, entry.reason])).toEqual([
+      ['registered-squat', 'local-name-unconfirmed'],
+      ['unknown-package', 'local-name'],
+    ]);
   });
 
   test('L3 a name only a package.json outside any workspace defines is withheld too', async () => {
@@ -310,5 +317,205 @@ describe('Python: names the repository defines locally', () => {
     expect(result.findings).toEqual([
       expect.objectContaining({ packageName: 'depguard-planted-absent', ruleId: 'unknown-package', severity: 'critical' }),
     ]);
+  });
+});
+
+// Round 2: a name withheld only because of head-side data must not let a
+// pull request turn an online check into a note. On --base/--trust-base it
+// is local-name-unconfirmed, a could-not-run "onlineUnchecked": "note"
+// cannot downgrade. A name trusted data confirms keeps local-name.
+describe('a head-only local claim cannot downgrade an online check', () => {
+  const NOTE = JSON.stringify({ onlineUnchecked: 'note' });
+
+  function expectHardStop(result: Awaited<ReturnType<typeof ScanFn>>, name: string): void {
+    expect(sentNames()).not.toContain(name);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
+    expect(result.run.couldNotRun?.message).toContain(name);
+    expect(result.run.couldNotRun?.message).toContain('"onlineUnchecked": "note" does not cover this');
+    expect(localEntries(result).some((entry) => entry.name === name && entry.reason === 'local-name-unconfirmed')).toBe(true);
+  }
+
+  test('R1 npm: a package.json the head adds under the name of a dependency it adds', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: {} }));
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { 'evil-dep': '^1.0.0' } }));
+    write(dir, 'tools/evil-dep/package.json', JSON.stringify({ name: 'evil-dep', version: '1.0.0' }));
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-dep');
+  });
+
+  test('R2 Python: a pyproject.toml the head adds under the name of a requirement it adds', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'flask\nevil-py\n');
+    write(dir, 'tools/x/pyproject.toml', '[project]\nname = "evil-py"\n');
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('R3 Python: a uv path source the head adds that this side cannot confirm', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(
+      dir,
+      'pyproject.toml',
+      ['[project]', 'name = "app"', 'dependencies = ["evil-py"]', '[tool.uv.sources]', 'evil-py = { path = "../elsewhere" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('R4 Python: a head mapping onto an index no file declares', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(
+      dir,
+      'pyproject.toml',
+      ['[project]', 'name = "app"', 'dependencies = ["evil-py"]', '[tool.uv.sources]', 'evil-py = { index = "corp" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('R5 Python: an index only the head declares', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', '--extra-index-url https://pypi.corp.example/simple\nflask\nevil-py\n');
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('R6 Python: a lockfile name recorded from an index no trusted declaration covers', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(
+      dir,
+      'uv.lock',
+      ['version = 1', '[[package]]', 'name = "evil-py"', 'version = "1.0"', 'source = { registry = "https://pypi.corp.example/simple" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('C1 control: a Python project the base already defines is withheld, and "note" downgrades it', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'libs/corp-lib/pyproject.toml', '[project]\nname = "corp-lib"\n');
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', 'flask\ncorp-lib==1.0\n');
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain('corp-lib');
+    expect(localEntries(result).map((entry) => [entry.name, entry.reason])).toEqual([['corp-lib', 'local-name']]);
+    expect(result.run.couldNotRun ?? null).toBeNull();
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('C2 control: the same, without "note", is the ordinary downgradable online-names-unchecked', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/corp-lib/pyproject.toml', '[project]\nname = "corp-lib"\n');
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', 'flask\ncorp-lib==1.0\n');
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-names-unchecked');
+  });
+
+  test('C3 control: a Python name a lockfile entry resolves to a local directory keeps local-name', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'pyproject.toml', '[project]\nname = "app"\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'corp-tool\n');
+    write(
+      dir,
+      'uv.lock',
+      ['version = 1', '[[package]]', 'name = "corp-tool"', 'version = "1.0"', 'source = { directory = "tools/corp-tool" }', ''].join('\n')
+    );
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain('corp-tool');
+    expect(localEntries(result).map((entry) => [entry.name, entry.reason])).toEqual([['corp-tool', 'local-name']]);
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('C4 control: an npm sibling a read lockfile confirms keeps local-name in every step, and "note" downgrades it', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    const root = JSON.stringify({ name: 'corp-root', private: true, workspaces: ['packages/*'] });
+    const lock = JSON.stringify({
+      name: 'corp-root',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'corp-root', workspaces: ['packages/*'] },
+        'packages/billing': { name: SIBLING, version: '1.0.0' },
+        [`node_modules/${SIBLING}`]: { resolved: 'packages/billing', link: true },
+      },
+    });
+    const tool = (deps: Record<string, string>): string =>
+      JSON.stringify({ name: 'corp-tool', version: '1.0.0', dependencies: deps });
+    const toolLock = JSON.stringify({
+      name: 'corp-tool',
+      lockfileVersion: 3,
+      requires: true,
+      packages: { '': { name: 'corp-tool', version: '1.0.0' } },
+    });
+    write(dir, 'package.json', root);
+    write(dir, 'package-lock.json', lock);
+    write(dir, 'packages/billing/package.json', JSON.stringify({ name: SIBLING, version: '1.0.0' }));
+    write(dir, 'tools/script/package.json', tool({}));
+    write(dir, 'tools/script/package-lock.json', toolLock);
+    commit(dir, 'base');
+    tag(dir, 'base');
+    // A project with its own lockfile, which does not link the sibling, so
+    // the name is not exempt there; the root lockfile confirms it local.
+    write(dir, 'tools/script/package.json', tool({ [SIBLING]: '^1.0.0' }));
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain(SIBLING);
+    const entries = localEntries(result);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.every((entry) => entry.reason === 'local-name')).toBe(true);
+    expect(result.run.couldNotRun?.code).not.toBe('online-local-name-unconfirmed');
   });
 });

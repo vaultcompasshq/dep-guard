@@ -138,6 +138,12 @@ export interface CheckContext {
   // scan.ts from the side under judgment; absent on a hand-built context,
   // and the deny check then reports nothing.
   judged?: JudgedSide;
+  // Set on a --base or --trust-base run only: the trusted reference side's
+  // manifests and Python lockfiles (the trust base, else the --base side),
+  // or empty when that side has none. online/local-names.ts reads it to
+  // tell a name the base already defines locally from one only the head
+  // claims. Absent on a plain run, which has no side to trust over the tree.
+  localReference?: { manifests: readonly ParsedManifest[]; pythonLockfiles: readonly PythonLockfile[] };
   diagnostics: Diagnostic[];
   // A second write-only sink, alongside `diagnostics`. A check that drops a
   // would-be finding because an `allow` entry covers the package pushes the

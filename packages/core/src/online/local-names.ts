@@ -37,6 +37,18 @@
 //   declaration withholds without exempting); and a lockfile name recorded
 //   from an index other than PyPI that no trusted declaration covers.
 //
+// On a --base or --trust-base run a withheld name is also sorted by who
+// says it is local. Confirmed: a read npm lockfile confirms the workspace
+// link (RepoState.workspaceLocalNames), a Python lockfile entry resolves it
+// to a local directory or file, or (for every step except npm
+// registered-squat and publish-age, which need the lockfile) the reference
+// side defines it locally by the same rules. That keeps the reason
+// local-name. Anything else is a claim only the head makes, and gets the
+// reason local-name-unconfirmed, which a pull-request run never passes:
+// otherwise adding a package.json named after a malicious dependency, a uv
+// path source or an index mapping would turn that dependency's online
+// checks into a note under "onlineUnchecked": "note".
+//
 // A public package that happens to share a local name (a fixture
 // package.json named after a real package, a vendored wheel) is withheld
 // too. That costs an online answer for that name; sending it would cost a
@@ -46,10 +58,11 @@
 import type { PypiCandidate } from '../checks/candidates.js';
 import type { CheckContext } from '../checks/types.js';
 import type { ParsedManifest } from '../manifest.js';
+import type { PythonLockfile } from '../python-types.js';
 import { isPypiOrigin } from '../python-index.js';
 import { judgedPythonControls, PythonIndexRule } from '../python-sources.js';
 import type { Diagnostic } from '../types.js';
-import type { OnlineStep, UncheckedSink } from './unchecked.js';
+import type { OnlineStep, UncheckedReason, UncheckedSink } from './unchecked.js';
 
 export const ONLINE_LOCAL_NAME_NOT_SENT = 'online-local-name-not-sent';
 
@@ -64,6 +77,7 @@ interface LocalNames {
 
 const cache = new WeakMap<readonly ParsedManifest[], LocalNames>();
 const EMPTY: readonly ParsedManifest[] = [];
+const EMPTY_LOCKS: readonly PythonLockfile[] = [];
 
 function lower(text: string): string {
   return text.toLowerCase();
@@ -76,7 +90,10 @@ function remember(map: Map<string, string>, name: string, why: string): void {
 }
 
 function localNamesOf(ctx: CheckContext): LocalNames {
-  const manifests = ctx.judged?.manifests ?? EMPTY;
+  return localNamesFor(ctx.judged?.manifests ?? EMPTY, ctx.judged?.pythonLockfiles ?? EMPTY_LOCKS);
+}
+
+function localNamesFor(manifests: readonly ParsedManifest[], pythonLockfiles: readonly PythonLockfile[]): LocalNames {
   const cached = cache.get(manifests);
   if (cached !== undefined) {
     return cached;
@@ -120,7 +137,7 @@ function localNamesOf(ctx: CheckContext): LocalNames {
       }
     }
   }
-  for (const lockfile of ctx.judged?.pythonLockfiles ?? []) {
+  for (const lockfile of pythonLockfiles) {
     for (const entry of lockfile.entries) {
       if (entry.source.kind === 'excluded' && (entry.source.cls === 'path' || entry.source.cls === 'editable')) {
         remember(pypi, entry.name, `installed from a local directory or file by ${lockfile.path}`);
@@ -171,11 +188,59 @@ export function pypiLocalReason(ctx: CheckContext, candidate: PypiCandidate): st
 
 const TARGET: Record<'npm' | 'pypi', string> = { npm: 'the npm registry', pypi: 'PyPI' };
 
+// Python names a judged lockfile entry resolves to a local directory or
+// file: the lockfile, not a manifest claim, says so.
+function pythonLockfileLocal(ctx: CheckContext, name: string): boolean {
+  return (ctx.judged?.pythonLockfiles ?? []).some((lockfile) =>
+    lockfile.entries.some(
+      (entry) =>
+        entry.name === name &&
+        entry.source.kind === 'excluded' &&
+        (entry.source.cls === 'path' || entry.source.cls === 'editable')
+    )
+  );
+}
+
+/**
+ * The reason a withheld name is recorded with: local-name on a plain run or
+ * when trusted data confirms it local, local-name-unconfirmed when only the
+ * head says so on a --base or --trust-base run.
+ */
+export function localNameReason(
+  ctx: CheckContext,
+  name: string,
+  ecosystem: 'npm' | 'pypi',
+  step: OnlineStep
+): UncheckedReason {
+  const reference = ctx.localReference;
+  if (reference === undefined) {
+    return 'local-name';
+  }
+  if (ecosystem === 'npm') {
+    if (ctx.delta.workspaceLocalNames.has(name)) {
+      return 'local-name';
+    }
+    if (step === 'registered-squat' || step === 'publish-age') {
+      return 'local-name-unconfirmed';
+    }
+    return localNamesFor(reference.manifests, reference.pythonLockfiles).npm.has(name)
+      ? 'local-name'
+      : 'local-name-unconfirmed';
+  }
+  if (pythonLockfileLocal(ctx, name)) {
+    return 'local-name';
+  }
+  return localNamesFor(reference.manifests, reference.pythonLockfiles).pypi.has(name)
+    ? 'local-name'
+    : 'local-name-unconfirmed';
+}
+
 /**
  * Records one withheld name: an unchecked entry with the reason local-name,
  * and one diagnostic naming it (once per name, step and reason).
  */
 export function withholdLocalName(
+  ctx: CheckContext,
   name: string,
   ecosystem: 'npm' | 'pypi',
   step: OnlineStep,
@@ -183,10 +248,15 @@ export function withholdLocalName(
   diagnostics: Diagnostic[],
   unchecked: UncheckedSink
 ): void {
-  unchecked({ name, ecosystem, step, reason: 'local-name' });
+  const reason = localNameReason(ctx, name, ecosystem, step);
+  unchecked({ name, ecosystem, step, reason });
+  const trust =
+    reason === 'local-name-unconfirmed'
+      ? '; only this change says so, nothing the run trusts confirms it, so the run cannot pass'
+      : '';
   const message =
     `${step}: "${name}" is defined in this repository (${why}), so it was not sent to ${TARGET[ecosystem]}; ` +
-    'it was not checked online';
+    `it was not checked online${trust}`;
   if (diagnostics.some((entry) => entry.code === ONLINE_LOCAL_NAME_NOT_SENT && entry.message === message)) {
     return;
   }

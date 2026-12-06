@@ -70,6 +70,8 @@ import { withholdLocalName } from './online/local-names.js';
 import { isAllowed, isInternalName, isPypiAllowed, isPypiInternalName } from './checks/allow.js';
 import {
   ONLINE_NAMES_UNCHECKED,
+  ONLINE_LOCAL_NAME_UNCONFIRMED,
+  unconfirmedLocalMessage,
   settleUnchecked,
   uncheckedMessage,
   type UncheckedName,
@@ -964,7 +966,7 @@ async function enrichOnline(
       sink({ name, ecosystem: 'npm', step: 'asymmetry', reason: 'budget' });
     }
     for (const { name, why } of asymmetryLocalNames(resolved, ctx)) {
-      withholdLocalName(name, 'npm', 'asymmetry', why, ctx.diagnostics, sink);
+      withholdLocalName(ctx, name, 'npm', 'asymmetry', why, ctx.diagnostics, sink);
     }
   } else {
     await applyTyposquatAsymmetry(
@@ -1035,7 +1037,7 @@ async function onlineDisabledCandidates(
     name,
     ecosystem,
     step,
-    reason: reason === 'local-name' ? 'local-name' : 'online-disabled',
+    reason: reason === 'local-name' || reason === 'local-name-unconfirmed' ? reason : 'online-disabled',
   }));
 }
 
@@ -1095,6 +1097,16 @@ async function settleOnlineUnchecked(args: {
   }
   const names = countableUnchecked(entries, args.ctx);
   const online = { ...args.online, unchecked: { count: names.length, names } };
+  // A name only the head says is local is never downgraded by "note": a
+  // head-only claim must not turn a real online check off
+  // (online/local-names.ts, localNameReason).
+  const unconfirmed = args.isPullRequestRun && names.some((entry) => entry.reason === 'local-name-unconfirmed');
+  if (unconfirmed) {
+    return {
+      online,
+      couldNotRun: { code: ONLINE_LOCAL_NAME_UNCONFIRMED, message: unconfirmedLocalMessage(names) },
+    };
+  }
   const fails = args.isPullRequestRun && names.length > 0 && (args.config.onlineUnchecked ?? 'fail') !== 'note';
   return {
     online,
@@ -2056,6 +2068,16 @@ export async function scan(opts: {
   // than seconds when either is present. controls !== null is exactly
   // "opts.trustBase was given".
   const isPullRequestRun = controls !== null || opts.mode.kind === 'base';
+  // The side a name withheld as local is confirmed against: the trust base,
+  // else the --base side (online/local-names.ts, localNameReason). Never
+  // the tree being judged.
+  if (isPullRequestRun) {
+    const reference = trustState ?? statePair.before;
+    ctx.localReference = {
+      manifests: reference?.manifests ?? [],
+      pythonLockfiles: reference?.pythonLockfiles ?? [],
+    };
+  }
   let rawFindings: Omit<Finding, 'fingerprint'>[];
   let online: OnlineRunSummary;
   let pypiStats: PypiExistenceStats | null = null;

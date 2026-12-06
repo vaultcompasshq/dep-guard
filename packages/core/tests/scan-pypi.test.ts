@@ -82,7 +82,7 @@ function withheld(result: Awaited<ReturnType<typeof ScanFn>>): string[] {
   return [
     ...new Set(
       (result.run.online.unchecked?.names ?? [])
-        .filter((entry) => entry.reason === 'local-name')
+        .filter((entry) => entry.reason === 'local-name' || entry.reason === 'local-name-unconfirmed')
         .map((entry) => entry.name)
     ),
   ].sort();

@@ -247,7 +247,7 @@ export async function resolveUnknownPackages(
     // unchecked with the reason local-name.
     const local = npmLocalReason(ctx, finding.packageName);
     if (local !== null) {
-      withholdLocalName(finding.packageName, 'npm', 'unknown-package', local, diagnostics, unchecked);
+      withholdLocalName(ctx, finding.packageName, 'npm', 'unknown-package', local, diagnostics, unchecked);
       recordResolution(
         finding,
         'local-name',

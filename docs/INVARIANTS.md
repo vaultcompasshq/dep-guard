@@ -4729,6 +4729,19 @@ A private monorepo's package names are confidential.
   can. A PyPI name withheld is counted in
   `run.ecosystems.pypi.notChecked.localName`. Plain and audit runs report
   it, as for every other unchecked name.
+- **A head-only claim cannot downgrade a check (round 2).** On a `--base`
+  or `--trust-base` run `localNameReason` sorts a withheld name: confirmed
+  by trusted data (a read npm lockfile that confirms the workspace link,
+  `RepoState.workspaceLocalNames`; a Python lockfile entry resolving to a
+  local directory or file; or the reference side, `CheckContext.
+  localReference`, the trust base else the `--base` side, defining it by
+  the same rules) it stays `local-name`; otherwise it is
+  `local-name-unconfirmed`. npm registered-squat and publish-age accept the
+  lockfile confirmation only. `settleOnlineUnchecked` makes any
+  `local-name-unconfirmed` entry a could-not-run with code
+  `online-local-name-unconfirmed` and `unconfirmedLocalMessage`, before and
+  regardless of `onlineUnchecked`. Plain runs never set `localReference`,
+  so every withheld name there is `local-name`.
 - **Per name, not per anchor.** One local anchor withholds a Python name
   for every anchor it has, since the request would carry the same name.
 - **Cost, accepted.** A public package that shares a local name (a fixture
@@ -4752,14 +4765,24 @@ name recorded from an index no manifest declares is not sent to PyPI`, `L9
 a per-name mapping onto an index no file declares is not sent to PyPI`,
 `L10 an index only the head declares, --trust-base: not sent, and the run
 does not pass`, `L11 control: an ordinary PyPI name is still looked up and
-a 404 is still a critical`. Changed by this rule (`scan-pypi.test.ts`):
+a 404 is still a critical`, and (describe `a head-only local claim cannot
+downgrade an online check`) `R1` to `R6`, one per head-claim path (npm
+package.json, pyproject name, unconfirmed uv path source, undeclared index
+mapping, head-only index declaration, undeclared lockfile origin), each
+exit 2 with `online-local-name-unconfirmed` under a base
+`"onlineUnchecked": "note"`, and controls `C1` to `C4` (a base-defined
+Python project, the same without "note", a Python lockfile directory
+entry, a lockfile-confirmed npm sibling) that keep `local-name` and stay
+downgradable. Changed by this rule (`scan-pypi.test.ts`):
 every test that asserted such a name was looked up now asserts it was not
 sent and is unchecked with `local-name`, and the exemption tests still
 assert the name stays a candidate.
 
 Mutation, applied alone and reverted: `npmLocalReason` and
 `pypiLocalReason` returning null (the pre-fix behaviour) turns L1 to L3
-and L5 to L10 red, every one on the name reaching a client mock.
+and L5 to L10 red, every one on the name reaching a client mock. Making
+the hard stop downgradable (the `unconfirmed` test in
+`settleOnlineUnchecked` forced false) turns L2 and R1 to R6 red.
 
 ## A target under node_modules is read (0.17.0)
 

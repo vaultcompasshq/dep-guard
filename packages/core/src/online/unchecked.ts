@@ -14,13 +14,19 @@
 //     "name", a Python project name, a uv path or workspace source, a name
 //     from an index no trusted declaration covers), so it is never sent to
 //     a public registry, and no exemption covered it either
-//     (online/local-names.ts).
+//     (online/local-names.ts);
+//   - local-name-unconfirmed: the same, on a --base or --trust-base run,
+//     where only the head says the name is local: nothing the run trusts
+//     (the reference side, a read lockfile that confirms the workspace link,
+//     a lockfile entry that resolves to a local directory) confirms it.
+//     onlineUnchecked "note" does not cover it, since otherwise a head-only
+//     claim would turn a real online check into a note.
 //
 // On a --base or --trust-base run any such name is a could-not-run (exit
 // 2) unless the governing config sets "onlineUnchecked": "note". On a plain
 // or audit run the names are reported and nothing else changes.
 
-export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled' | 'local-name';
+export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled' | 'local-name' | 'local-name-unconfirmed';
 
 export type OnlineStep = 'unknown-package' | 'pypi-existence' | 'asymmetry' | 'registered-squat' | 'publish-age';
 
@@ -35,6 +41,7 @@ export interface UncheckedName {
 export type UncheckedSink = (entry: UncheckedName) => void;
 
 export const ONLINE_NAMES_UNCHECKED = 'online-names-unchecked';
+export const ONLINE_LOCAL_NAME_UNCONFIRMED = 'online-local-name-unconfirmed';
 
 const MAX_LISTED = 10;
 
@@ -86,6 +93,9 @@ function reasonText(entry: UncheckedName): string {
   if (entry.reason === 'local-name') {
     return `defined in this repository, so not sent to a public registry (${entry.step})`;
   }
+  if (entry.reason === 'local-name-unconfirmed') {
+    return `only this change says it is local, so not sent to a public registry and not checked (${entry.step})`;
+  }
   return `registry unreachable${entry.status === undefined ? '' : `, HTTP ${entry.status}`} (${entry.step})`;
 }
 
@@ -94,6 +104,35 @@ function reasonText(entry: UncheckedName): string {
 // run.couldNotRun.message. It counts distinct names (one name two steps
 // left unchecked is one name), each with every step's reason; ten names at
 // most, then a count. The per-step entries are run.online.unchecked.names.
+function groupedList(entries: readonly UncheckedName[]): { count: number; list: string } {
+  const byName = new Map<string, { name: string; reasons: string[] }>();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.ecosystem, entry.name]);
+    const grouped = byName.get(key) ?? { name: entry.name, reasons: [] };
+    grouped.reasons.push(reasonText(entry));
+    byName.set(key, grouped);
+  }
+  const names = [...byName.values()];
+  const shown = names
+    .slice(0, MAX_LISTED)
+    .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
+  const rest = names.length - shown.length;
+  return { count: names.length, list: rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ') };
+}
+
+// The could-not-run line for names only the head says are local. Never
+// downgraded by onlineUnchecked "note" (scan.ts, settleOnlineUnchecked).
+export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): string {
+  const { count, list } = groupedList(entries.filter((entry) => entry.reason === 'local-name-unconfirmed'));
+  return (
+    `could not run: ${count} candidate name(s) were withheld from public registries because only this ` +
+    `change says the repository defines them (${list}). A pull request cannot turn an online check off by ` +
+    'claiming a name is local, and "onlineUnchecked": "note" does not cover this: commit the npm lockfile ' +
+    'that links the workspace package, or land the package, its [tool.uv.sources] entry or its package ' +
+    'index declaration on the base branch first'
+  );
+}
+
 export function uncheckedMessage(entries: readonly UncheckedName[]): string {
   const byName = new Map<string, { name: string; reasons: string[] }>();
   for (const entry of entries) {
