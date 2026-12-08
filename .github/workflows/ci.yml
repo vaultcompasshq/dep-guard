@@ -117,7 +117,7 @@ jobs:
       id: conductor
       uses: vaultcompasshq/conductor@4dc12804fd6fdab797da63755fc3abfadfe8f885 # v0.19.2
       with:
-        dep-guard-version: 0.21.0
+        dep-guard-version: 0.22.0
         output: conductor.sarif
 
     - name: Upload the SARIF log
