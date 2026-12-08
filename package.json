@@ -29,7 +29,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^22.19.0",
     "@vaultcompass/conductor": "0.19.2",
-    "@vaultcompass/dep-guard": "0.22.0",
+    "@vaultcompass/dep-guard": "0.22.1",
     "@vaultcompass/intent-guard": "1.10.6",
     "@vaultcompass/vault-guard": "1.13.6",
     "jest": "^30.5.2",

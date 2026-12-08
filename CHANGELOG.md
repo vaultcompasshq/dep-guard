@@ -10,6 +10,10 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+### Changed
+
+- The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.1. The conductor, vault-guard and intent-guard pins are unchanged.
+
 ## [0.22.1] - 2026-12-08
 
 This is a patch release, and it leads with a fix to what `--online` sends. A
