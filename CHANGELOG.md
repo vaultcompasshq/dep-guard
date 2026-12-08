@@ -10,10 +10,17 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
-The next release is a minor, not a patch, because the first entry under
-Changed moves a verdict: a run that passed can now exit 1. No finding's
-fingerprint input changed, so no recorded baseline needs regenerating, and a
-baseline that already accepted such a finding at low still suppresses it.
+## [0.22.0] - 2026-12-07
+
+This is a minor release, not a patch, because the first entry under
+Changed moves a verdict: a run that passed can now exit 1. A newly added npm
+name that is two neighbouring characters swapped, or one letter typed twice,
+against one of the 500 most downloaded names is reported at medium, which the
+default fail-on blocks (`loadsh` for `lodash`). No finding's fingerprint input
+changed, so no recorded baseline needs regenerating, and a baseline that
+already accepted such a finding at low still suppresses it. The JSON output
+gains the optional `details.slip` on those findings; no existing field
+changed.
 
 ### Security
 
