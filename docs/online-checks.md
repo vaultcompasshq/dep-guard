@@ -142,7 +142,8 @@ under a `node_modules` directory, the only path the name listing skips.
   to this check; list such private names under `internalPrefixes` with the
   `pypi:` prefix.
 - **Typosquat popularity asymmetry.** Escalates a non-alias-list typosquat
-  match from `low` to `high` when the candidate's own weekly downloads sit
+  match from `low`, or from the `medium` an offline top-name slip reports,
+  to `high` when the candidate's own weekly downloads sit
   below a measured floor of two thousand downloads in the last week --
   confirming the match is not just a name that resembles something popular,
   but a package genuinely nobody uses.

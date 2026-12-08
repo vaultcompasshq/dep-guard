@@ -30,16 +30,17 @@
     },
     {
       "ruleId": "typosquat",
-      "severity": "low",
+      "severity": "medium",
       "packageName": "raect",
-      "message": "\"raect\" transposes two characters of \"react\" (rank 1). Confirm the name is the package you meant to install.",
+      "message": "\"raect\" transposes two characters of \"react\" (rank 1). That is one slipped keystroke from one of the 500 most downloaded names, so it is reported at medium. Confirm the name is the package you meant to install.",
       "manifestPath": "package.json",
       "details": {
         "matchedBy": "character-transposition",
         "target": "react",
         "targetRank": 1,
         "specifier": "^1.0.0",
-        "depType": "dependencies"
+        "depType": "dependencies",
+        "slip": "transposition"
       },
       "fingerprint": "5d79d445d06b04bf82d3ad74229af0528269b7c008a8535b33bf4b2d90cc7d41"
     }
@@ -53,7 +54,7 @@
   "run": {
     "mode": "base",
     "failOn": "medium",
-    "blockingMatches": 2,
+    "blockingMatches": 3,
     "durationMs": 0,
     "corpusBuiltAt": "2026-08-01",
     "lockfileFormat": "none",

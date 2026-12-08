@@ -16,13 +16,16 @@ import type { Check, CheckContext } from './types.js';
 //   2. membership in the popularity list itself -- a package that IS
 //      popular is never a squat of another popular package, which is what
 //      keeps 'vuex' from being reported as 'vue';
-//   3. transform rules, which have better precision than distance:
+//   3. the top-name slip: one slipped keystroke away from a name near the
+//      top of the list ('loadsh' for 'lodash'). The one resemblance that
+//      reports medium; see slipMatch;
+//   4. transform rules, which have better precision than distance:
 //      separator swap, scope flattening, repeated character, adjacent
 //      transposition, neighbouring key;
-//   4. banded edit distance, tight for short names where one edit is a
+//   5. banded edit distance, tight for short names where one edit is a
 //      large fraction of the name.
 //
-// Rules 3 and 4 differ in how they search. A transform generates the few
+// Rules 4 and 5 differ in how they search. A transform generates the few
 // candidate strings it implies and looks each up by rank, which is O(name
 // length); distance has to walk the popularity list, which is why the
 // Corpus exposes it. Everything is loop-based with no regular expressions:
@@ -40,6 +43,60 @@ const SHORT_NAME_MAX_LENGTH = 6;
 // by the same-scope tail comparison below.
 export const MIN_RESEMBLANCE_TARGET_LENGTH = 3;
 
+// The top-name slip (issue 176). Every resemblance below the alias list
+// reports low, out of the default gate, because resemblance alone cannot
+// tell a sibling from a squat. That left the textbook case passing: "loadsh"
+// for "lodash" was low. One narrow class is raised to medium, which the
+// default failOn blocks: a new name that is exactly one slipped keystroke
+// from a name near the top of the popularity list. A slip is one of
+//
+//   - two adjacent characters swapped          ("loadsh"  for "lodash")
+//   - one letter typed twice                   ("lodassh" for "lodash")
+//
+// and nothing else: a letter left out ("lodas"), a substituted letter, an
+// inserted different letter ("preact" beside "react") and anything two edits
+// away stay low, reported by the older rules exactly as they were.
+//
+// Why a missing letter is not raised, though a hand does that too: a name
+// one letter short of a popular one is very often a real package of its
+// own. A registry sweep of every generated slip of the top 500 names found
+// 266 registered packages off the popularity list, 27 of them with two
+// thousand or more downloads a week, nearly all of them omissions
+// ("inherit" beside "inherits", "schedule" beside "scheduler", "accept"
+// beside "accepts"). Blocking those is a false block, so omission waits
+// until a list refresh can exempt them.
+//
+// A swap is a swap whatever the two characters are: a letter traded with
+// the hyphen, digit or scope slash beside it ("reac-tdom", "es-6promise",
+// "@babelc/ore") is the same keystroke slip and is raised. No listed name
+// is such a swap of a top-500 name.
+//
+// What bounds it, each measured rather than guessed (docs/INVARIANTS.md,
+// "One slipped keystroke from a top name is medium"):
+//
+//   - The target sits in the first TOP_NAME_SLIP_MAX_RANK names of the
+//     shipped list, which is ordered by measured weekly downloads. The
+//     further down the list, the less a look-alike is worth to an attacker
+//     and the more real packages sit one edit away.
+//   - The target is at least MIN_TOP_NAME_SLIP_TARGET_LENGTH characters,
+//     scope included. Short names are packed: among the listed names
+//     themselves, real packages one slip from a four-character top name are
+//     common ("uid" and "uuid", "opn" and "open", "npm" and "pnpm").
+//   - A doubled character is a letter a-z. A doubled separator or digit
+//     ("is--stream", "json55") is not raised.
+//   - Never under the target's own scope: only the scope's owner can publish
+//     there, so "@types/noed" is not somebody else's squat of "@types/node".
+//     It stays what it was (low when unpublished, nothing when published).
+//   - Never a name that is itself on the popularity list, and never past an
+//     alias or an allow entry: matchName and typosquatCheck apply those
+//     around this rule exactly as around every other. The list exemption is
+//     load-bearing: "ttypescript" is a real, listed package one doubled
+//     letter from "typescript", and is silent only because it is listed.
+export const TOP_NAME_SLIP_MAX_RANK = 500;
+export const MIN_TOP_NAME_SLIP_TARGET_LENGTH = 5;
+
+export type TopNameSlip = 'transposition' | 'duplication';
+
 type MatchRule =
   | 'alias-list'
   | 'separator-swap'
@@ -54,6 +111,8 @@ interface Match {
   target: string;
   targetRank: number | null;
   distance?: number;
+  // Set only by slipMatch, and the one thing that makes a match medium.
+  slip?: TopNameSlip;
 }
 
 // Derived views of the popularity list, built once per check run.
@@ -201,6 +260,81 @@ function probe(name: string, candidate: string, rule: MatchRule, corpus: Corpus)
     return null;
   }
   return { rule, target: candidate, targetRank };
+}
+
+function isLowercaseLetter(unit: number): boolean {
+  return unit >= 97 && unit <= 122; // a-z
+}
+
+// Which single slip turns `target` into `name`, or null when none does.
+// Two shapes, told apart by length alone, each one linear scan with no
+// candidate strings built: the first position where the two disagree is
+// where the slip has to be, and the rest has to line up behind it. A name
+// one shorter than the target (an omission) is never a slip here.
+// Exported for the tests of the shapes themselves.
+export function topNameSlip(name: string, target: string): TopNameSlip | null {
+  const gap = name.length - target.length;
+  if (gap < 0 || gap > 1 || name === target) {
+    return null;
+  }
+  let at = 0;
+  while (at < target.length && name.charCodeAt(at) === target.charCodeAt(at)) {
+    at += 1;
+  }
+
+  if (gap === 0) {
+    // Same length: the two characters at the first disagreement are swapped
+    // and everything after them is identical.
+    if (
+      at + 1 < name.length &&
+      name.charCodeAt(at) === target.charCodeAt(at + 1) &&
+      name.charCodeAt(at + 1) === target.charCodeAt(at) &&
+      name.slice(at + 2) === target.slice(at + 2)
+    ) {
+      return 'transposition';
+    }
+    return null;
+  }
+
+  // One longer: name[at] is extra, and it is a slip only when it repeats the
+  // character before it. Any other extra character is an insertion.
+  if (
+    at > 0 &&
+    name.charCodeAt(at) === name.charCodeAt(at - 1) &&
+    isLowercaseLetter(name.charCodeAt(at)) &&
+    name.slice(at + 1) === target.slice(at)
+  ) {
+    return 'duplication';
+  }
+  return null;
+}
+
+// The top-name slip, searched by walking the head of the list, which is
+// short. Rank order, so the most popular target wins. The match keeps the rule name the same edit has always been reported
+// under, so `details.matchedBy` does not gain a value; `details.slip` is
+// what says it was raised.
+function slipMatch(name: string, corpus: Corpus): Match | null {
+  const top = corpus.topNames;
+  const limit = top.length < TOP_NAME_SLIP_MAX_RANK ? top.length : TOP_NAME_SLIP_MAX_RANK;
+  for (let index = 0; index < limit; index += 1) {
+    const target = top[index];
+    if (target.length < MIN_TOP_NAME_SLIP_TARGET_LENGTH) {
+      continue;
+    }
+    const gap = name.length - target.length;
+    if (gap < 0 || gap > 1) {
+      continue;
+    }
+    const slip = topNameSlip(name, target);
+    if (slip === null || sameScopeTails(name, target) !== null) {
+      continue;
+    }
+    const targetRank = index + 1;
+    return slip === 'transposition'
+      ? { rule: 'character-transposition', target, targetRank, slip }
+      : { rule: 'character-repetition', target, targetRank, slip };
+  }
+  return null;
 }
 
 function aliasMatch(name: string, ctx: CheckContext): Match | null {
@@ -422,7 +556,13 @@ function matchName(name: string, ctx: CheckContext, index: TopIndex): Match | nu
   // still worth saying. Each rule is tried in turn, so a sibling skipped
   // here can still match an unscoped target through a later rule.
   const known = ctx.corpus.hasName(name);
+  //
+  // The slip is tried first: it is the only rule that changes a severity,
+  // so a name it covers must not be reported by a later rule against some
+  // other target and stay low. It never returns a same-scope pair, so the
+  // sibling skip below cannot apply to it.
   const rules: Array<() => Match | null> = [
+    () => slipMatch(name, ctx.corpus),
     () => separatorMatch(name, ctx.corpus, index),
     () => scopeMatch(name, ctx.corpus, index),
     () => repetitionMatch(name, ctx.corpus, index),
@@ -454,8 +594,16 @@ function matchName(name: string, ctx: CheckContext, index: TopIndex): Match | nu
 // of the default gate. See the README for how this is expected to change
 // once popularity asymmetry data lets a resemblance rule tell "unpopular"
 // from "merely absent from the list" (0.2.0).
+//
+// The one exception is the top-name slip (0.22.0, issue 176; see the
+// constants at the top of this file): medium, which the default failOn
+// blocks. It was measured the same way before it was allowed to block, and
+// the number is in docs/INVARIANTS.md.
 function severityFor(match: Match): Severity {
-  return match.rule === 'alias-list' ? 'critical' : 'low';
+  if (match.rule === 'alias-list') {
+    return 'critical';
+  }
+  return match.slip === undefined ? 'low' : 'medium';
 }
 
 function describe(rule: MatchRule): string {
@@ -513,6 +661,14 @@ export const typosquatCheck: Check = (ctx) => {
     if (match.distance !== undefined) {
       details.distance = match.distance;
     }
+    if (match.slip !== undefined) {
+      details.slip = match.slip;
+    }
+    const raised =
+      match.slip === undefined
+        ? ''
+        : `That is one slipped keystroke from one of the ${TOP_NAME_SLIP_MAX_RANK} most downloaded ` +
+          'names, so it is reported at medium. ';
 
     findings.push({
       ruleId: 'typosquat',
@@ -520,6 +676,7 @@ export const typosquatCheck: Check = (ctx) => {
       packageName: registryName,
       message:
         `"${registryName}"${via} ${describe(match.rule)} "${match.target}"${rankNote}. ` +
+        raised +
         'Confirm the name is the package you meant to install.',
       manifestPath: change.manifestPath,
       details,

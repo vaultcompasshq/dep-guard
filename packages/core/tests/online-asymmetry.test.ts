@@ -1,4 +1,9 @@
-import { applyTyposquatAsymmetry, ASYMMETRY_DOWNLOAD_FLOOR } from '../src/online/asymmetry.js';
+import {
+  applyTyposquatAsymmetry,
+  asymmetryCandidateNames,
+  asymmetryLocalNames,
+  ASYMMETRY_DOWNLOAD_FLOOR,
+} from '../src/online/asymmetry.js';
 import type { CheckContext, ResolvedConfig } from '../src/checks/types.js';
 import type { Corpus } from '../src/corpus.js';
 import type { Diagnostic, Finding } from '../src/types.js';
@@ -100,6 +105,59 @@ describe('applyTyposquatAsymmetry', () => {
     );
     expect(findings[0].severity).toBe('high');
     expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 4 });
+  });
+
+  // The top-name slip (checks/typosquat.ts) reports medium offline. It is
+  // still a resemblance the network can price, so it escalates like a low.
+  test('escalates a medium top-name slip below the floor to high', async () => {
+    const findings = [
+      typosquatFinding({
+        packageName: 'loadsh',
+        severity: 'medium',
+        details: { matchedBy: 'character-transposition', target: 'lodash', slip: 'transposition' },
+      }),
+    ];
+    const deps = fakeDeps({ loadsh: 12 });
+    await applyTyposquatAsymmetry(findings, makeContext(), deps, []);
+    expect(deps.asked).toEqual([['loadsh']]);
+    expect(findings[0].severity).toBe('high');
+    expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 12, slip: 'transposition' });
+  });
+
+  test('leaves a medium top-name slip at or above the floor as medium, never lower', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'medium' })];
+    await applyTyposquatAsymmetry(
+      findings,
+      makeContext(),
+      fakeDeps({ loadsh: ASYMMETRY_DOWNLOAD_FLOOR }),
+      []
+    );
+    expect(findings[0].severity).toBe('medium');
+  });
+
+  test('a medium top-name slip keeps its severity when the downloads API is unreachable', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'medium' })];
+    const diagnostics: Diagnostic[] = [];
+    await applyTyposquatAsymmetry(
+      findings,
+      makeContext(),
+      {
+        fetchWeeklyDownloads: async () => {
+          throw new Error('offline');
+        },
+      },
+      diagnostics
+    );
+    expect(findings[0].severity).toBe('medium');
+    expect(diagnostics.map((d) => d.code)).toEqual(['online-check-unreachable']);
+  });
+
+  test('never touches a finding already high', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'high' })];
+    const deps = fakeDeps({ loadsh: 0 });
+    await applyTyposquatAsymmetry(findings, makeContext(), deps, []);
+    expect(deps.asked).toEqual([]);
+    expect(findings[0].details).not.toHaveProperty('onlineWeeklyDownloads');
   });
 
   test('leaves a finding at or above the floor as low', async () => {
@@ -252,6 +310,63 @@ describe('applyTyposquatAsymmetry', () => {
     expect(
       diagnostics.some((d) => d.code === 'typosquat-asymmetry-private-origin-skipped')
     ).toBe(false);
+  });
+
+  // The same three withholdings for a medium top-name slip: being raised
+  // offline must not be what gets a private or local name sent.
+  test('a medium finding under a privately pinned scope is not sent and stays medium', async () => {
+    const ctx = makeContext();
+    ctx.npmrcRegistryPins.set('@acme', 'https://npm.acme.example/');
+    const findings = [typosquatFinding({ packageName: '@acme/loadsh', severity: 'medium' })];
+    const diagnostics: Diagnostic[] = [];
+    const deps = fakeDeps({ '@acme/loadsh': 0 });
+
+    await applyTyposquatAsymmetry(findings, ctx, deps, diagnostics);
+
+    expect(deps.asked).toEqual([]);
+    expect(findings[0].severity).toBe('medium');
+    expect(diagnostics.map((d) => d.code)).toEqual(['typosquat-asymmetry-private-origin-skipped']);
+    expect(asymmetryCandidateNames(findings, ctx)).toEqual([]);
+  });
+
+  test('a medium finding under a configured internal prefix is not sent and stays medium', async () => {
+    const ctx = makeContext({ internalPrefixes: ['acme-'] });
+    const findings = [typosquatFinding({ packageName: 'acme-loadsh', severity: 'medium' })];
+    const diagnostics: Diagnostic[] = [];
+    const deps = fakeDeps({ 'acme-loadsh': 0 });
+
+    await applyTyposquatAsymmetry(findings, ctx, deps, diagnostics);
+
+    expect(deps.asked).toEqual([]);
+    expect(findings[0].severity).toBe('medium');
+    expect(diagnostics).toEqual([]);
+    expect(asymmetryCandidateNames(findings, ctx)).toEqual([]);
+  });
+
+  test('a medium finding whose name the repository defines is not sent, stays medium, and is reported unchecked', async () => {
+    const ctx = makeContext();
+    ctx.localListing = [{ path: 'fixtures/package.json', name: 'loadsh' }] as unknown as CheckContext['localListing'];
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'medium' })];
+    const diagnostics: Diagnostic[] = [];
+    const deps = fakeDeps({ loadsh: 0 });
+    const unchecked: Array<{ name: string; step: string; reason: string }> = [];
+
+    await applyTyposquatAsymmetry(findings, ctx, deps, diagnostics, (entry) => unchecked.push(entry));
+
+    expect(deps.asked).toEqual([]);
+    expect(findings[0].severity).toBe('medium');
+    expect(unchecked.map((entry) => [entry.name, entry.step])).toEqual([['loadsh', 'asymmetry']]);
+    expect(asymmetryCandidateNames(findings, ctx)).toEqual([]);
+    expect(asymmetryLocalNames(findings, ctx).map((entry) => entry.name)).toEqual(['loadsh']);
+  });
+
+  test('the names the budget gate would list include a medium finding beside a low one', () => {
+    const findings = [
+      typosquatFinding({ packageName: 'loadsh', severity: 'medium' }),
+      typosquatFinding({ packageName: 'lodas', severity: 'low' }),
+      typosquatFinding({ packageName: 'already-high', severity: 'high' }),
+    ];
+    expect(asymmetryCandidateNames(findings, makeContext())).toEqual(['loadsh', 'lodas']);
   });
 
   test('a public name with no npmrc pin still reaches the downloads API, alongside a pinned sibling that does not', async () => {

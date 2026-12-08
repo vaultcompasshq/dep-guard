@@ -82,14 +82,23 @@ because the finding is about where the bytes come from.
 
 One limit worth knowing before you wire this into CI. Typosquat matches
 against the curated confusion pairs block at the default threshold, as they
-always have, but everything else the rule reports -- separator swaps, scope
-flattening, transposed characters, keyboard adjacency, plain edit distance
--- is resemblance rather than a known confusion, and measuring it against
-nine well maintained public repositories produced three findings, all false
-positives, and no true positives. Those matches report at `low` for now:
-visible at `--fail-on low`, out of the default gate. Turning `--online` on
-escalates one back to `high` when the candidate's own download numbers
-confirm nobody uses it.
+always have. So does one narrow kind of resemblance, at `medium` (since
+0.22.0): a new name that is one slipped keystroke -- two neighbouring
+characters swapped, or one letter typed twice -- from one of the 500 most
+downloaded names on the shipped list, where that name has at least five
+characters (`loadsh` for `lodash`). A name on the popularity list itself,
+and a name under the same scope as its target, are never raised; a real
+package that is not on the list and is one such slip from a top name is
+blocked until you `allow` it. A letter left out (`lodas`) is not raised: a
+registry sweep found real, downloaded packages one letter short of a top
+name (`inherit` beside `inherits`). Everything else the rule reports --
+separator swaps, scope flattening, keyboard adjacency, plain edit distance,
+a slip against a shorter or less downloaded name -- is resemblance rather than a known
+confusion, and measuring it against nine well maintained public
+repositories produced three findings, all false positives, and no true
+positives. Those matches report at `low`: visible at `--fail-on low`, out of
+the default gate. Turning `--online` on escalates a `low` or `medium` match
+to `high` when the candidate's own download numbers confirm nobody uses it.
 
 Findings carry a severity and a stable fingerprint. A fingerprint is a hash
 over the rule id, the package name, the manifest path, and the finding's
@@ -180,7 +189,7 @@ rather than blocking.
   `critical` unknown-package finding. A name that cannot be checked is
   reported as unchecked, never as a finding.
 - Typosquat popularity asymmetry (npm): escalates a typosquat match from
-  `low` to `high` once the candidate's own weekly downloads confirm it is a
+  `low` or `medium` to `high` once the candidate's own weekly downloads confirm it is a
   package nobody uses, not merely a smaller one with a similar name.
 - Registered squat (npm): reports, at `medium`, a package published in the
   last thirty days with almost no downloads. This is the case a corpus

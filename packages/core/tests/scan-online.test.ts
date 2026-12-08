@@ -162,7 +162,9 @@ describe('scan(): online enrichment', () => {
     const result = await scan({ repoRoot: dir, mode: { kind: 'base', ref: 'HEAD~1' }, corpusDir: FIXTURE_CORPUS });
     expect(fetchWeeklyDownloadsMock).not.toHaveBeenCalled();
     const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
-    expect(typosquat?.severity).toBe('low');
+    // "raect" is one transposition from "react", a top name: medium offline
+    // since 0.22.0 (the top-name slip in checks/typosquat.ts).
+    expect(typosquat?.severity).toBe('medium');
   });
 
   test('--online escalates a confirmed-unpopular typosquat match to high', async () => {
@@ -179,6 +181,50 @@ describe('scan(): online enrichment', () => {
     });
     const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
     expect(typosquat?.severity).toBe('high');
+  });
+
+  // "raect" above is a top-name slip and starts at medium. "rect", one
+  // letter short of "react", is not, and starts at low: the same step has to
+  // carry a low finding through the real wiring too.
+  test('--online escalates a confirmed-unpopular low typosquat match to high', async () => {
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['rect', 4]]), noRecord: new Set() });
+    const dir = initRepo();
+    commitManifest(dir, {});
+    commitManifest(dir, { rect: '^1.0.0' });
+
+    const offline = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: false,
+    });
+    expect(offline.findings.find((f) => f.ruleId === 'typosquat')?.severity).toBe('low');
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+    const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
+    expect(typosquat?.severity).toBe('high');
+    expect(typosquat?.details).toMatchObject({ onlineWeeklyDownloads: 4 });
+    expect(typosquat?.details).not.toHaveProperty('slip');
+  });
+
+  test('--online leaves a low typosquat match with real downloads at low', async () => {
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['rect', 999_999]]), noRecord: new Set() });
+    const dir = initRepo();
+    commitManifest(dir, {});
+    commitManifest(dir, { rect: '^1.0.0' });
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+    expect(result.findings.find((f) => f.ruleId === 'typosquat')?.severity).toBe('low');
   });
 
   test('--online adds a registered-squat finding for a young, unpopular new dependency', async () => {
@@ -430,7 +476,9 @@ describe('scan(): online enrichment', () => {
     });
     expect(fetchWeeklyDownloadsMock).not.toHaveBeenCalled();
     const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
-    expect(typosquat?.severity).toBe('low');
+    // "raect" is one transposition from "react", a top name: medium offline
+    // since 0.22.0 (the top-name slip in checks/typosquat.ts).
+    expect(typosquat?.severity).toBe('medium');
   });
 
   test('checkSingle honors --online the same way scan() does', async () => {
@@ -480,7 +528,8 @@ describe('scan(): online enrichment', () => {
     });
 
     const typosquat = onlineResult.findings.find((f) => f.ruleId === 'typosquat');
-    expect(typosquat?.severity).toBe('low');
+    // Its offline severity: "raect" is a top-name slip, medium since 0.22.0.
+    expect(typosquat?.severity).toBe('medium');
     expect(onlineResult.run.diagnostics.some((d) => d.code === 'online-check-unreachable')).toBe(true);
     expect(onlineResult.findings.length).toBe(offlineResult.findings.length);
     expect(offlineResult.exitCode).toBe(1);
@@ -685,7 +734,8 @@ describe('scan(): --online resolves unknown-package against the registry', () =>
     expect(result.findings.find((f) => f.ruleId === 'unknown-package')?.severity).toBe('low');
     const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
     expect(typosquat).toBeDefined();
-    expect(typosquat?.severity).toBe('low');
+    // Its offline severity: "raect" is a top-name slip, medium since 0.22.0.
+    expect(typosquat?.severity).toBe('medium');
   });
 
   test('a 404 escalates unknown-package to critical, and the gate follows', async () => {
@@ -826,6 +876,12 @@ describe('scan(): --online resolves unknown-package against the registry', () =>
     // `second`) because it still catches a different bug class: nondeterminism
     // that a golden fixture alone would not surface (two calls disagreeing
     // with each other even if neither matches the fixture).
+    //
+    // 0.22.0: the golden's typosquat finding is now medium, with
+    // details.slip and the longer message, and blockingMatches is 3: "raect"
+    // is one transposition from "react", which the top-name slip raises. The
+    // fixture was edited to say so; it still pins the severity field, in the
+    // other direction.
     const dir = initRepo();
     commitManifest(dir, {});
     commitManifest(dir, { raect: '^1.0.0', 'some-unknown-thing': '^1.0.0' });

@@ -407,6 +407,13 @@ describe('typosquatCheck: scoped names compare on the differing tail', () => {
 // is resemblance, measured against nine well maintained public
 // repositories at three false positives and zero true positives, so it
 // reports low -- visible to an auditor, out of the default gate.
+//
+// One exception, with its own file (typosquat-top-name-slip.test.ts): one
+// slipped keystroke (a swap of neighbours or a doubled letter) from a name
+// of five or more characters in the first 500 of the list is medium. The
+// fifty-name fixture is all inside those ranks, so the names below are each
+// chosen to be something other than such a slip: two doubled letters, a
+// transposition of a four-character target, a substitution, an omission.
 describe('typosquatCheck: severity by confidence', () => {
   test('an alias-list match is critical', () => {
     expect(findingsFor('unused-imports')[0].severity).toBe('critical');
@@ -415,9 +422,10 @@ describe('typosquatCheck: severity by confidence', () => {
   test.each([
     ['separator-swap', 'react_dom'],
     ['scope-flattening', 'babel-core'],
-    ['character-repetition', 'reeact'],
-    ['character-transposition', 'raect'],
+    ['character-repetition', 'reeactt'],
+    ['character-transposition', 'jset'],
     ['keyboard-adjacency', 'reqct'],
+    ['edit-distance', 'repct'],
     ['edit-distance', 'rect'],
   ])('a %s match is low, however close the resemblance', (rule, name) => {
     const findings = findingsFor(name);
@@ -426,9 +434,19 @@ describe('typosquatCheck: severity by confidence', () => {
     expect(findings[0].severity).toBe('low');
   });
 
-  // Target rank still travels in details, unused by severity today, kept
-  // for the popularity-asymmetry work deferred to 0.2.0 (see INVARIANTS.md
-  // and TODO.local.md).
+  test.each([
+    ['character-repetition', 'reeact'],
+    ['character-transposition', 'raect'],
+  ])('a %s match that is one slip from a top name is medium', (rule, name) => {
+    const findings = findingsFor(name);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].details).toMatchObject({ matchedBy: rule, target: 'react' });
+    expect(findings[0].severity).toBe('medium');
+  });
+
+  // Target rank travels in details. The top-name slip is the one rule that
+  // reads it for severity (the first 500 ranks); a substitution against a
+  // top-500 target is still low.
   test('a match against a top-1000 target still records its rank', () => {
     const findings = findingsFor('pkg-0500x', { corpus: deepCorpus });
     expect(findings).toHaveLength(1);

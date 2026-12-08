@@ -1940,8 +1940,8 @@ one online step that lowers a severity is described in "Standing a
 finding down is a different act from suppressing one" below, and it is
 an exception to the second half of that sentence rather than a
 counter-example to it. The
-typosquat popularity-asymmetry check either escalates a low-severity
-resemblance match to high, when the network confirmed the candidate is
+typosquat popularity-asymmetry check either escalates a low or medium
+resemblance match (medium is the top-name slip, 0.22.0) to high, when the network confirmed the candidate is
 genuinely unpopular, or leaves it at the severity typosquatCheck already
 gave it offline; a network failure means it leaves every candidate exactly
 as it found them. The registered-squat check either adds a medium finding
@@ -2025,7 +2025,7 @@ genuinely fine; the cached 0 this fix writes for a confirmed no-record
 answer persists for the same 24 hours as any other cached count and is
 exactly as forgeable. What the online CACHE can never do, in either
 direction, is remove or downgrade a finding the offline checks already
-established. `applyTyposquatAsymmetry` only escalates a low to high or
+established. `applyTyposquatAsymmetry` only escalates a low or a medium to high or
 leaves it alone, `findRegisteredSquats` only adds a finding or adds
 nothing, and `resolveUnknownPackages` -- the one check whose answer CAN
 lower a severity -- is deliberately not allowed to read this cache at
@@ -4019,9 +4019,10 @@ as its own bullet states.
 - **A resemblance target is at least three characters.** The npm typosquat
   rules below the alias list and the Python check skip a target shorter than
   `MIN_RESEMBLANCE_TARGET_LENGTH`; the alias list is exempt. Every resemblance
-  finding is low, so the floor can change an exit only under `failOn: low`
-  (accepted: `wss` against `ws` is no longer reported there). Test:
-  `typosquat length floor`.
+  finding against a target that short is low (the medium top-name slip of
+  0.22.0 needs a target of five), so the floor can change an exit only under
+  `failOn: low` (accepted: `wss` against `ws` is no longer reported there).
+  Test: `typosquat length floor`.
 
 ## ignorePaths cannot cover a path the change wires into the install (0.16.0)
 
@@ -5793,3 +5794,124 @@ entries with a URL; nothing backs a pnpm entry with no tarball beyond its
 integrity hash, nor a Python lockfile's names. dep-guard reads files and does
 not run at install time. docs/deny-list.md, "What the deny list cannot see",
 has the limits per format.
+
+## One slipped keystroke from a top name is medium (0.22.0)
+
+Issue 176. Until 0.22.0 every resemblance below the alias list was low, so
+the textbook typosquat passed a default run: `loadsh` for `lodash` was
+reported and exit was 0. `slipMatch` in `checks/typosquat.ts` raises one
+narrow class to medium, which the default `failOn` blocks (`isBlocking` in
+`gate.ts`; nothing in the gate changed).
+
+- **The class.** A newly added npm name that `topNameSlip` says is exactly
+  one of two shapes: two adjacent characters swapped, or one letter typed
+  twice, measured against a name in the first `TOP_NAME_SLIP_MAX_RANK` (500)
+  entries of the shipped popularity list (`corpus.topNames`, the verified
+  weekly-download order of `scripts/data/top-packages.txt`). No new list
+  ships and nothing is read at run time beyond the corpus.
+- **A letter left out is not in the class.** `topNameSlip` returns null for
+  a name shorter than its target, so an omission falls through to the older
+  rules and is reported as it was before 0.22.0: same rule, same target,
+  low, no `details.slip`, the old message. The reason is the measurement
+  below. A substitution, an insertion of a different character and anything
+  two edits away are not slips either.
+- **The bounds.** The target is at least `MIN_TOP_NAME_SLIP_TARGET_LENGTH`
+  (5) characters, scope included. A doubled character is a lowercase letter,
+  so a doubled separator or digit (`json55`) is not a slip. A pair under one
+  scope (`sameScopeTails`) is never a slip, whether or not the corpus knows
+  the name. Each of these is a severity bound only: a name they exclude is
+  still matched by the older rules and reported low exactly as before.
+- **A swap has no character bound.** Any two adjacent, different characters
+  count, a letter traded with the hyphen, digit or scope slash beside it
+  included (`reac-tdom`, `es-6promise`, `@babelc/ore`): it is the same
+  keystroke slip, and no name on the popularity list is a swap of any kind
+  of a top-500 name, so the bound would buy nothing measured. Pinned by the
+  `the transposition %s of %s is medium` cases.
+- **Order.** The slip is the first rule after the alias list and the
+  popularity exemption, ahead of the transforms, because it is the only
+  rule that sets a severity: a name it covers must not be claimed by a
+  later rule against another target and stay low (test `the slip is
+  reported even where an earlier rule would have named another target`).
+  On the shipped list, of every generated swap and doubled letter of a
+  top-500 name, two change target this way: `kluer` was reported against
+  `kuler` and is now against `kleur`, and `cluii` was against `clui` and is
+  now against `cliui`. Within the rule the list is walked in rank order, so
+  the most popular target wins. An alias still wins and is critical, a
+  name on the popularity list is never matched at all, and `allowClears`
+  still runs after `matchName`, silencing and recording a raised finding
+  like any other.
+- **What the finding carries.** `details.matchedBy` keeps the value the
+  same edit always had (`character-transposition` or
+  `character-repetition`); `details.slip` is new and names the slip, and
+  the message says why it is medium. None of it enters the fingerprint, and
+  severity never has, so a baseline that accepted the finding at low still
+  suppresses it at medium.
+- **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
+  one statement of which typosquat severities the asymmetry step may raise
+  to high (low and medium), read by its three filters and by the budget gate
+  in `scan.ts`. Left as a comparison with low, the step would have stopped
+  escalating exactly the names this rule raises. The step still never
+  lowers a severity, and a medium finding whose name is internal, privately
+  pinned or defined by the repository is withheld from it like a low one.
+- **Python.** Unchanged: `checks/python-typosquat.ts` has no popularity
+  list to rank against and reports low.
+
+What was measured, on the shipped corpus of 0.21.0 (popularity list of 25509
+names) and the commits pinned in `bench/repos.public.json`:
+
+- **Real lockfiles raise nothing.** Every npm name in every `package.json`,
+  `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock` of the sixteen
+  pinned repositories that carry any, the three the scanner refuses
+  included, treated as though each were newly added: 7137 distinct names,
+  5918 on the popularity list and so exempt, 1219 not. Raised to medium:
+  none, with omission in the rule or out of it.
+- **The registry does not agree, for omission.** Lockfiles of well kept
+  repositories are the wrong sample for names nobody there uses. A sweep of
+  the registry over every slip that can be generated from the top 500
+  names, 11,227 unscoped candidates not on the list, across swap, doubled letter and missing letter,
+  found 266 that are registered packages off the popularity list, 27 of
+  them with two thousand or more downloads a week, nearly all a missing
+  letter: `inherit` beside `inherits` (about 67,000 a week), `schedule`
+  beside `scheduler`, `accept` beside `accepts`, `byte` beside `bytes`,
+  `exec` beside `execa`, `mkdir` beside `mkdirp`, `readdir` beside
+  `readdirp`, `mime-type` beside `mime-types`. A rule that blocks those is
+  wrong often enough to be overridden, so omission is not raised until a
+  list refresh can run that sweep and exempt what it finds.
+- **The list exemption is load-bearing, and a refresh can move a verdict.**
+  Generating every swap and every doubled letter of the 464 names in the
+  first 500 that have five or more characters gives 5616 swaps and 5439
+  doubled letters. None of the swaps is on the popularity list; one doubled
+  letter is, `ttypescript` beside `typescript`, a real package that is
+  silent only because it is listed. Were it dropped from the list it would
+  be blocked. With omission in the rule that count would have been sixteen
+  (`axios` beside `gaxios`, `xtend` beside `extend`, `global` beside
+  `globals` among them).
+- **What each bound is worth on the bench names.** With omission in the
+  rule, a floor of four or three characters raised one real package (`dep`,
+  one letter short of `depd`); with it out, the bench names give the floor
+  nothing to decide, and it rests on the popularity list's own short pairs
+  (`uid` beside `uuid`). Moving the rank to 1000 or 2000 raises nothing more
+  on these names.
+- Scanning the sixteen repositories the scanner does read, against the
+  fifty-name fixture corpus the recorded baseline uses, gives the severity
+  counts already in `bench/baseline.public.json`; the baseline is unchanged.
+
+What this does not establish. The bench is well maintained repositories, so
+it measures false positives only: it contains no squat, and the rule's true
+positives are the constructed names in its tests. A swap or a doubled letter
+of a top-500 name can be a real package that is not on the popularity list;
+it is blocked until it is added to `allow`, and the registry sweep, not the
+bench, is the measure of how often. The rank is by downloads, which
+transitive dependencies dominate, so names people type that sit below 500
+(`webpack`, `moment`, `mongoose` at the time of writing) are not covered and
+their slips stay low; `--online` is what prices those, and omissions.
+
+Tests: `packages/core/tests/typosquat-top-name-slip.test.ts` (the two
+slips, omission and the other edits that stay low, differing tails, the
+floor, the rank boundary, separators and digits, scopes, alias and allow),
+`typosquatCheck: severity by confidence` in `check-typosquat.test.ts`,
+`escalates a medium top-name slip below the floor to high` and the three
+withholding tests beside it in `online-asymmetry.test.ts`, `--online
+escalates a confirmed-unpopular low typosquat match to high` in
+`scan-online.test.ts`, and `U15` and `U15b` in `scan-pypi.test.ts` for the
+budget gate at low and at medium.
