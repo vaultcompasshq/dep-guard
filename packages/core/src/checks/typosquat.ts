@@ -67,7 +67,7 @@ export const MIN_RESEMBLANCE_TARGET_LENGTH = 3;
 // until a list refresh can exempt them.
 //
 // A swap is a swap whatever the two characters are: a letter traded with
-// the hyphen, digit or scope slash beside it ("reac-tdom", "es-6promise",
+// the hyphen, digit or scope slash beside it ("reac-tdom", "pars5e",
 // "@babelc/ore") is the same keystroke slip and is raised. No listed name
 // is such a swap of a top-500 name.
 //

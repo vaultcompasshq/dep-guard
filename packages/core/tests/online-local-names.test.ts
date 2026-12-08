@@ -19,7 +19,7 @@
 // assertion is about what the mocks were asked.
 import { jest } from '@jest/globals';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -908,5 +908,329 @@ describe('round 3: what may confirm a local name, and what is read to withhold o
     expect(message).toContain('nothing the run trusts confirms');
     expect(message).toContain('rename');
     expect(message).toContain('node_modules');
+  });
+});
+
+// Audit 2026-12-08, M1: a Python project can declare its name in a
+// setup.cfg or a setup.py instead of a pyproject.toml, and 0.21.0 and
+// 0.22.0 read neither, so such a name was still requested from pypi.org.
+describe('a Python project name declared in setup.cfg or setup.py', () => {
+  const NOTE = JSON.stringify({ onlineUnchecked: 'note' });
+  const NAME = 'acme-internal-auth';
+  const SHIM = 'from setuptools import setup\n\nsetup()\n';
+
+  function codes(result: Awaited<ReturnType<typeof ScanFn>>): string[] {
+    return result.run.diagnostics.map((entry) => entry.code);
+  }
+
+  function note(result: Awaited<ReturnType<typeof ScanFn>>, code: string): string {
+    return result.run.diagnostics.find((entry) => entry.code === code)?.message ?? '';
+  }
+
+  function expectHardStop(result: Awaited<ReturnType<typeof ScanFn>>, name: string): void {
+    expect(sentNames()).not.toContain(name);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
+    expect(localEntries(result).some((entry) => entry.name === name && entry.reason === 'local-name-unconfirmed')).toBe(true);
+  }
+
+  test('P1 a setup.cfg [metadata] name is not sent from a requirements file elsewhere', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\nversion = 1.2.0\n`);
+    write(dir, 'libs/acme_auth/setup.py', SHIM);
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nrequests==2.31.0\n`);
+    commit(dir);
+
+    const result = await audit(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(sentNames()).toContain('requests');
+    expect(localEntries(result).map((entry) => [entry.name, entry.reason])).toEqual([[NAME, 'local-name']]);
+    expect(note(result, 'online-local-name-not-sent')).toContain('the project name of libs/acme_auth/setup.cfg');
+    expect(result.run.ecosystems?.pypi?.notChecked?.localName).toBe(1);
+    // The setup() shim beside a setup.cfg that names the project is not a gap.
+    expect(codes(result)).not.toContain('local-name-file-unread');
+    expect(codes(result)).not.toContain('local-name-listing-unread');
+  });
+
+  test('P2 a setup.py string literal name is not sent, compared by its normalised form', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.py', "from setuptools import setup\n\nsetup(\n    name='Acme_Internal.Auth',\n    version='1.2.0',\n)\n");
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nrequests==2.31.0\n`);
+    commit(dir);
+
+    const result = await audit(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(sentNames()).not.toContain('Acme_Internal.Auth');
+    expect(sentNames()).toContain('requests');
+    expect(localEntries(result).map((entry) => entry.name)).toEqual([NAME]);
+    expect(codes(result)).not.toContain('local-name-file-unread');
+  });
+
+  test('P3 a setup.cfg outside the scan prefix and one under a skipped directory name still withhold', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\n`);
+    write(dir, 'vendor/acme_billing/setup.py', 'from setuptools import setup\nsetup(name="acme-internal-billing")\n');
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nacme-internal-billing\nrequests\n`);
+    commit(dir);
+
+    const result = await scan({
+      repoRoot: path.join(dir, 'services/api'),
+      mode: { kind: 'audit' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(sentNames()).not.toContain('acme-internal-billing');
+    expect(sentNames()).toContain('requests');
+    expect(localEntries(result).map((entry) => entry.name)).toEqual([NAME, 'acme-internal-billing']);
+  });
+
+  test('P4 a dynamic setup.py name is not guessed: nothing is withheld for it, and a diagnostic names the file', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.py', 'from setuptools import setup\nfrom acme_auth import NAME\n\nsetup(name=NAME)\n');
+    write(dir, 'services/api/requirements.txt', 'requests==2.31.0\n');
+    commit(dir);
+    fetchPypiProjectMock.mockResolvedValue('exists');
+
+    const result = await audit(dir);
+
+    expect(localEntries(result)).toEqual([]);
+    expect(note(result, 'local-name-file-unread')).toContain('libs/acme_auth/setup.py');
+    expect(note(result, 'local-name-file-unread')).toContain('not a string literal');
+    expect(note(result, 'local-name-file-unread')).toContain('internalPrefixes');
+    // A note, like every other diagnostic: it is not a could-not-run.
+    expect(result.run.couldNotRun ?? null).toBeNull();
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('P5 a setup.cfg attr: directive and a setup.py with no name beside nothing are each named once', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/a/setup.cfg', '[metadata]\nname = attr: a.__name__\n');
+    write(dir, 'libs/a/setup.py', SHIM);
+    write(dir, 'libs/b/setup.py', SHIM);
+    write(dir, 'services/api/requirements.txt', 'requests==2.31.0\n');
+    commit(dir);
+
+    const result = await audit(dir);
+
+    const message = note(result, 'local-name-file-unread');
+    expect(codes(result).filter((code) => code === 'local-name-file-unread')).toHaveLength(1);
+    expect(message).toContain('2 file(s)');
+    expect(message).toContain('libs/a/setup.cfg');
+    expect(message).toContain('attr:');
+    expect(message).toContain('libs/b/setup.py');
+    // The shim beside the unread setup.cfg is not reported a second time.
+    expect(message).not.toContain('libs/a/setup.py');
+    expect(result.run.couldNotRun ?? null).toBeNull();
+  });
+
+  test('P6 pull request, a setup.cfg only the head adds under the name of a requirement it adds: exit 2 under "note"', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'flask\nevil-py\n');
+    write(dir, 'tools/x/setup.cfg', '[metadata]\nname = evil-py\n');
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('P7 pull request, a setup.py only the head adds: exit 2 under "note"', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'flask\nevil-py\n');
+    write(dir, 'tools/x/setup.py', 'from setuptools import setup\nsetup(name="evil-py")\n');
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('P8 pull request, a base setup.cfg the head renames to a requirement it adds confirms nothing', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'requirements.txt', 'flask\n');
+    write(dir, 'tools/x/setup.cfg', '[metadata]\nname = corp-tool\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'flask\nevil-py\n');
+    write(dir, 'tools/x/setup.cfg', '[metadata]\nname = evil-py\n');
+    commit(dir, 'head');
+
+    expectHardStop(await pullRequest(dir), 'evil-py');
+  });
+
+  test('P9 control: a setup.cfg project the base already defines is withheld, and "note" downgrades it', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', NOTE);
+    write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\n`);
+    write(dir, 'libs/acme_auth/setup.py', SHIM);
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', `flask\n${NAME}==1.0\n`);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(localEntries(result).map((entry) => [entry.name, entry.reason])).toEqual([[NAME, 'local-name']]);
+    expect(result.run.couldNotRun ?? null).toBeNull();
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('P10 control: the same for a base setup.py, and without "note" it is the ordinary online-names-unchecked', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.py', `from setuptools import setup\nsetup(name="${NAME}")\n`);
+    write(dir, 'services/api/requirements.txt', 'flask\n');
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(dir, 'services/api/requirements.txt', `flask\n${NAME}==1.0\n`);
+    commit(dir, 'head');
+
+    const result = await pullRequest(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(localEntries(result).map((entry) => [entry.name, entry.reason])).toEqual([[NAME, 'local-name']]);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.couldNotRun?.code).toBe('online-names-unchecked');
+  });
+
+  test('P11 a tracked package.json that is not JSON is named instead of silently contributing nothing', async () => {
+    const dir = initRepo();
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lodash: '^4.17.21' } }));
+    write(dir, 'vendor/broken/package.json', '{ not json');
+    commit(dir);
+
+    const result = await audit(dir);
+
+    expect(note(result, 'local-name-file-unread')).toContain('vendor/broken/package.json');
+    expect(note(result, 'local-name-file-unread')).toContain('not valid JSON');
+    expect(result.run.couldNotRun ?? null).toBeNull();
+  });
+
+  test('P12 a directory that is not a repository: the name is withheld from a directory walk, with no listing note', async () => {
+    // No repository here, so `git ls-files` fails. That is an ordinary
+    // case, the walk is the complete answer, and there is no gap to report.
+    const dir = mkdtempSync(path.join(tmpdir(), 'depguard-local-names-nogit-'));
+    write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\n`);
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nrequests==2.31.0\n`);
+
+    const result = await audit(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(sentNames()).toContain('requests');
+    expect(localEntries(result).map((entry) => entry.name)).toEqual([NAME]);
+    expect(codes(result)).not.toContain('local-name-listing-unread');
+    expect(codes(result)).not.toContain('local-name-file-unread');
+    expect(result.run.couldNotRun ?? null).toBeNull();
+  });
+
+  test('P12b a repository whose tracked listing cannot be read says so, and still withholds what the walk finds', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\n`);
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nrequests==2.31.0\n`);
+    commit(dir);
+    // Still a repository (rev-parse answers), but `git ls-files` now fails.
+    writeFileSync(path.join(dir, '.git', 'index'), 'not an index');
+
+    const result = await audit(dir);
+
+    expect(note(result, 'local-name-listing-unread')).toContain("the repository's file listing could not be read");
+    expect(note(result, 'local-name-listing-unread')).toContain('directory walk');
+    expect(sentNames()).not.toContain(NAME);
+    expect(sentNames()).toContain('requests');
+    expect(result.run.couldNotRun ?? null).toBeNull();
+  });
+
+  // Root reads a mode-000 directory, so the walk would not fail there.
+  const unprivileged = typeof process.getuid === 'function' && process.getuid() !== 0;
+  (unprivileged ? test : test.skip)(
+    'P12c outside a repository, a directory the walk cannot read is a gap and is named',
+    async () => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'depguard-local-names-nogit-'));
+      write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${NAME}\n`);
+      write(dir, 'libs/locked/setup.cfg', '[metadata]\nname = acme-locked\n');
+      write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nrequests==2.31.0\n`);
+      chmodSync(path.join(dir, 'libs/locked'), 0o000);
+      try {
+        const result = await audit(dir);
+
+        const message = note(result, 'local-name-listing-unread');
+        expect(message).toContain('1 directory could not be read (libs/locked)');
+        expect(message).not.toContain("the repository's file listing");
+        expect(sentNames()).not.toContain(NAME);
+        expect(result.run.couldNotRun ?? null).toBeNull();
+      } finally {
+        chmodSync(path.join(dir, 'libs/locked'), 0o755);
+      }
+    }
+  );
+
+  test('P14 an untracked, not ignored setup.py is read like an untracked pyproject.toml: its name is withheld', async () => {
+    const dir = initRepo();
+    write(dir, '.gitignore', 'ignored/\n');
+    write(dir, 'services/api/requirements.txt', `${NAME}==1.2.0\nacme-ignored\nrequests==2.31.0\n`);
+    commit(dir);
+    // New files nobody has added yet.
+    write(dir, 'pkg/setup.py', `from setuptools import setup\nsetup(name="${NAME}")\n`);
+    write(dir, 'ignored/setup.py', 'from setuptools import setup\nsetup(name="acme-ignored")\n');
+
+    const result = await audit(dir);
+
+    expect(sentNames()).not.toContain(NAME);
+    expect(localEntries(result).map((entry) => entry.name)).toEqual([NAME]);
+    // What git ignores is not listed, as in the scan's own listing.
+    expect(sentNames()).toContain('acme-ignored');
+  });
+
+  test('P15 a tracked file deleted from the working tree defines nothing there and is not reported', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/gone/setup.cfg', '[metadata]\nname = acme-gone\n');
+    write(dir, 'services/api/requirements.txt', 'requests==2.31.0\n');
+    commit(dir);
+    rmSync(path.join(dir, 'libs/gone/setup.cfg'));
+
+    const result = await audit(dir);
+
+    expect(codes(result)).not.toContain('local-name-file-unread');
+  });
+
+  test('P16 a symlinked setup.cfg is reported as not a regular file inside a repository and outside one', async () => {
+    const inside = initRepo();
+    const outside = mkdtempSync(path.join(tmpdir(), 'depguard-local-names-nogit-'));
+    for (const dir of [inside, outside]) {
+      write(dir, 'real/project.cfg', `[metadata]\nname = ${NAME}\n`);
+      mkdirSync(path.join(dir, 'libs/acme_auth'), { recursive: true });
+      symlinkSync('../../real/project.cfg', path.join(dir, 'libs/acme_auth/setup.cfg'));
+      write(dir, 'services/api/requirements.txt', 'requests==2.31.0\n');
+    }
+    commit(inside);
+
+    for (const dir of [inside, outside]) {
+      const result = await audit(dir);
+      const message = note(result, 'local-name-file-unread');
+      expect(message).toContain('libs/acme_auth/setup.cfg: it is not a regular file');
+      expect(codes(result)).not.toContain('local-name-listing-unread');
+    }
+  });
+
+  test('P13 control: a repository with no such file raises neither diagnostic', async () => {
+    const dir = initRepo();
+    write(dir, 'libs/corp-lib/pyproject.toml', '[project]\nname = "corp-lib"\n');
+    write(dir, 'services/api/requirements.txt', 'corp-lib==1.0\nflask\n');
+    commit(dir);
+
+    const result = await audit(dir);
+
+    expect(codes(result)).not.toContain('local-name-file-unread');
+    expect(codes(result)).not.toContain('local-name-listing-unread');
   });
 });

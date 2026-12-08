@@ -65,6 +65,8 @@ export const DIAGNOSTIC_CODES = Object.freeze([
   'ignore-path-dropped',
   'ignore-path-project-kept',
   'ignore-path-unmatched',
+  'local-name-file-unread',
+  'local-name-listing-unread',
   'lockfile-binary-skipped',
   'lockfile-downgrade-acknowledged',
   'lockfile-format-manifest-only',

@@ -27,7 +27,11 @@
 //   not. A workspace sibling with no lockfile is the case that leaked; a
 //   package.json outside every workspace names a package of the repository
 //   just as much.
-// - Python: the project name of any pyproject.toml the run read; any name a
+// - Python: the project name of any pyproject.toml the run read; the
+//   [metadata] name of any listed setup.cfg and the string literal any
+//   listed setup.py passes as name= to setup() (python-setup-files.ts;
+//   neither file is run, and a name that cannot be read from the text is
+//   not guessed: git-source.ts raises local-name-file-unread); any name a
 //   [tool.uv.sources] path, editable or workspace source names, confirmed
 //   or not (a confirmed one never reaches the online step); the name of any
 //   Python lockfile entry installed from a local directory or file; any name
@@ -156,9 +160,11 @@ function namesFrom(manifests: readonly ParsedManifest[], pythonLockfiles: readon
 }
 
 // What the judged side defines: the manifests the scan read, every
-// package.json and pyproject.toml in the repository's tracked listing
-// whatever the scan prefix and skip list (CheckContext.localListing; names
-// only, never judged), and the judged Python lockfiles. Used to WITHHOLD
+// package.json, pyproject.toml, setup.cfg and setup.py in the repository's
+// working-tree listing (tracked, or untracked and not ignored) whatever
+// the scan prefix and skip list
+// (CheckContext.localListing; names only, never judged), and the judged
+// Python lockfiles. Used to WITHHOLD
 // only: nothing here confirms a name local.
 function localNamesOf(ctx: CheckContext): LocalNames {
   const key: object = ctx.localListing ?? ctx.judged?.manifests ?? EMPTY;
@@ -188,7 +194,9 @@ function judgedIndexOf(ctx: CheckContext): PythonIndexRule | null {
   return rule;
 }
 
-// What the trusted reference side defines, from its manifests alone.
+// What the trusted reference side defines, from its manifests alone: the
+// ones its state holds, and the setup.cfg and setup.py names scan.ts reads
+// from the same ref (git-source.ts, listSetupFileNamesAtRef).
 function referenceNamesOf(ctx: CheckContext): LocalNames | null {
   const reference = ctx.localReference;
   if (reference === undefined) {

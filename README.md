@@ -224,6 +224,18 @@ not merely smaller than an extremely popular target; see
 Online checks: see [docs/online-checks.md](docs/online-checks.md). Five
 optional checks, off by default.
 
+A name the repository defines itself is not sent to a public registry.
+The files read for those names are exactly four, anywhere in the
+repository's working tree that git does not ignore, tracked or not yet
+added (`node_modules` excepted): `package.json` (`name`), `pyproject.toml` (the project
+name), `setup.cfg` (the `[metadata]` `name`) and `setup.py` (a string
+literal passed as `name=` to `setup()`). Nothing is run to read them, so a
+name only running code can produce, such as `setup(name=NAME)` or a
+setup.cfg `attr:` directive, is not guessed: it is not withheld, a
+`local-name-file-unread` diagnostic names the file, and a `pypi:` entry in
+`internalPrefixes` is how to keep that name off the wire. 0.21.0 and 0.22.0
+read only the first two files.
+
 ## Installing the pre-commit hook (`dep-guard init`)
 
 ```
@@ -522,9 +534,14 @@ human-readable report.
 Exit codes are the contract: 0 clean, 1 findings at or above the threshold,
 2 something went wrong. A gate that cannot read its own
 inputs fails closed rather than reporting clean. Almost every exit 2 stops
-before a report exists. One does not: a `--base` or `--trust-base` run that
-left a candidate name unchecked online (see
-[Online checks](docs/online-checks.md)) prints its
+before a report exists. Three do not, each on a `--base` or `--trust-base`
+run: one that left a candidate name unchecked online
+(`online-names-unchecked`), one that kept off the registries a name only
+the pull request says is local (`online-local-name-unconfirmed`, which
+`"onlineUnchecked": "note"` does not downgrade; see
+[Online checks](docs/online-checks.md) for both), and one with a deny list
+and an install it cannot read (`deny-lockfile-unread`; see
+[configuration](docs/configuration.md)). Each prints its
 full report and still exits 2, with `run.couldNotRun` in the JSON and, in
 SARIF, `executionSuccessful: false` and one error notification in the
 single invocation.

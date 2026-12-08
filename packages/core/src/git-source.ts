@@ -24,7 +24,8 @@ import {
 } from './python-manifest.js';
 import { isArchiveFile } from './python-requirement.js';
 import { pathFragment } from './python-names.js';
-import type { PythonLockfile, PythonManifestInfo } from './python-types.js';
+import { readSetupCfgName, readSetupPyName } from './python-setup-files.js';
+import { emptyIndexDeclarations, type PythonLockfile, type PythonManifestInfo } from './python-types.js';
 import {
   EMPTY_PROJECTS,
   isReadLockfile,
@@ -940,21 +941,29 @@ async function listWorkingTreeFiles(root: string): Promise<string[]> {
   return walkFiles(root);
 }
 
-async function walkFiles(root: string, dir = ''): Promise<string[]> {
+// `unreadable`, when given, collects every directory the walk could not
+// read, so a caller that owes a diagnostic for a partial walk can tell.
+// `symlinks` collects every symlink it passed over.
+async function walkFiles(root: string, dir = '', unreadable?: string[], symlinks?: string[]): Promise<string[]> {
   let entries;
   try {
     entries = await readdir(path.join(root, dir), { withFileTypes: true });
   } catch {
+    unreadable?.push(dir === '' ? '.' : dir);
     return [];
   }
   const found: string[] = [];
   for (const entry of entries) {
-    if (NEVER_WALK_DIR_NAMES.has(entry.name) || entry.isSymbolicLink()) {
+    if (NEVER_WALK_DIR_NAMES.has(entry.name)) {
       continue;
     }
     const relPath = dir === '' ? entry.name : `${dir}/${entry.name}`;
+    if (entry.isSymbolicLink()) {
+      symlinks?.push(relPath);
+      continue;
+    }
     if (entry.isDirectory()) {
-      found.push(...(await walkFiles(root, relPath)));
+      found.push(...(await walkFiles(root, relPath, unreadable, symlinks)));
       continue;
     }
     if (entry.isFile()) {
@@ -4182,63 +4191,303 @@ export async function loadStates(
   return { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
 }
 
-const LOCAL_NAME_FILES: ReadonlySet<string> = new Set(['package.json', 'pyproject.toml']);
+const SETUP_CFG = 'setup.cfg';
+const SETUP_PY = 'setup.py';
+// The files read for the names the repository defines, and nothing else.
+const LOCAL_NAME_FILES: ReadonlySet<string> = new Set(['package.json', PYPROJECT_TOML, SETUP_CFG, SETUP_PY]);
 const MAX_LOCAL_NAME_FILE_BYTES = 1024 * 1024;
+const MAX_LISTED_LOCAL_NAME_FILES = 10;
+export const LOCAL_NAME_FILE_UNREAD = 'local-name-file-unread';
+export const LOCAL_NAME_LISTING_UNREAD = 'local-name-listing-unread';
 
-/**
- * Every package.json and pyproject.toml in the repository's tracked
- * listing (`git ls-files --cached` at the git root), whatever the scan
- * prefix and the skip list, read from the working tree for the names it
- * defines and nothing else: a package.json contributes its "name", a
- * pyproject.toml whatever parsePythonManifest records (project name,
- * [tool.uv.sources], index mappings). online/local-names.ts reads these to
- * keep a name the repository defines off public registries; they are never
- * judged and never confirm anything. Only node_modules is left out, since
- * a tracked dependency copy names a public package rather than one of the
- * repository's own. A file that is not a regular file, is over 1 MiB, or
- * does not parse contributes nothing. A failed listing returns nothing.
- */
-export async function listLocalNameManifests(root: string): Promise<ParsedManifest[]> {
-  const listed = await runGit(root, ['ls-files', '-z', '--cached']);
-  if (!listed.ok) {
-    return [];
-  }
+export interface LocalNameListing {
+  manifests: ParsedManifest[];
+  // What the listing could not read: a coverage gap for the rule that a
+  // name the repository defines is never sent, so it is said, never silent.
+  diagnostics: Diagnostic[];
+}
+
+// `absent`: the listing names a path that is not there (a tracked file
+// deleted from the working tree), which defines nothing and is no gap.
+type LocalNameFileText = { text: string } | { unread: string } | { absent: true };
+
+// One setup.cfg or setup.py as a names-only record: a Python manifest with
+// a project name and nothing to judge.
+function setupFileManifest(relPath: string, projectName: string): ParsedManifest {
+  return {
+    path: relPath,
+    deps: [],
+    pnpmOnlyBuilt: [],
+    python: {
+      kind: 'setup',
+      projectName,
+      exclusions: [],
+      unread: [],
+      invalidNames: [],
+      includes: [],
+      index: emptyIndexDeclarations(),
+      uvSources: [],
+    },
+  };
+}
+
+function isSetupFileManifest(manifest: ParsedManifest): boolean {
+  return manifest.python?.kind === 'setup';
+}
+
+// The names-only records for the listed paths, and one reason per file
+// whose name could not be read. A package.json with no "name", a
+// pyproject.toml with no project name and a setup.cfg with no [metadata]
+// name define nothing and are not reported. A setup.py that passes no
+// name= is reported unless a setup.cfg or pyproject.toml beside it
+// supplies the name (the usual `setup()` shim) or is itself reported.
+async function readLocalNameFiles(
+  relPaths: readonly string[],
+  readText: (relPath: string) => Promise<LocalNameFileText>
+): Promise<{ manifests: ParsedManifest[]; unread: Array<{ path: string; reason: string }> }> {
   const manifests: ParsedManifest[] = [];
-  for (const relPath of listed.stdout.split('\0').sort()) {
-    if (relPath === '' || !LOCAL_NAME_FILES.has(baseName(relPath))) {
+  const unread: Array<{ path: string; reason: string }> = [];
+  // Directories where a file other than setup.py settled the Python
+  // project name, or was reported as unread.
+  const settledDirs = new Set<string>();
+  const namelessSetupPy: string[] = [];
+  for (const relPath of [...relPaths].sort()) {
+    const fileName = baseName(relPath);
+    if (relPath === '' || !LOCAL_NAME_FILES.has(fileName)) {
       continue;
     }
     if (relPath.split('/').includes(NEVER_A_PACKAGE_DIR)) {
       continue;
     }
-    const absolute = path.join(root, relPath);
-    let text: string;
-    try {
-      const info = await lstat(absolute);
-      if (!info.isFile() || info.size > MAX_LOCAL_NAME_FILE_BYTES) {
-        continue;
-      }
-      text = await readFile(absolute, 'utf8');
-    } catch {
+    const read = await readText(relPath);
+    if ('absent' in read) {
       continue;
     }
-    if (baseName(relPath) === 'package.json') {
+    if ('unread' in read) {
+      unread.push({ path: relPath, reason: read.unread });
+      if (fileName !== 'package.json') {
+        settledDirs.add(parentDir(relPath));
+      }
+      continue;
+    }
+    if (fileName === 'package.json') {
       try {
-        const parsed: unknown = JSON.parse(withoutByteOrderMark(text));
+        const parsed: unknown = JSON.parse(withoutByteOrderMark(read.text));
         const name = (parsed as { name?: unknown } | null)?.name;
         if (typeof name === 'string' && name.trim().length > 0) {
           manifests.push({ path: relPath, name: name.trim(), deps: [], pnpmOnlyBuilt: [] });
         }
       } catch {
-        // Not JSON: no name to withhold.
+        unread.push({ path: relPath, reason: 'it is not valid JSON' });
       }
       continue;
     }
-    try {
-      manifests.push(parsePythonManifest(relPath, text));
-    } catch {
-      // Does not parse: no name to withhold.
+    if (fileName === PYPROJECT_TOML) {
+      try {
+        const manifest = parsePythonManifest(relPath, read.text);
+        manifests.push(manifest);
+        if (manifest.python?.projectName !== undefined) {
+          settledDirs.add(parentDir(relPath));
+        }
+      } catch {
+        unread.push({ path: relPath, reason: 'it does not parse' });
+        settledDirs.add(parentDir(relPath));
+      }
+      continue;
+    }
+    const result = fileName === SETUP_CFG ? readSetupCfgName(read.text) : readSetupPyName(read.text);
+    if (result.kind === 'name') {
+      manifests.push(setupFileManifest(relPath, result.name));
+    } else if (result.kind === 'unread') {
+      unread.push({ path: relPath, reason: result.reason });
+    } else if (fileName === SETUP_PY) {
+      namelessSetupPy.push(relPath);
+      continue;
+    } else {
+      continue;
+    }
+    if (fileName === SETUP_CFG) {
+      settledDirs.add(parentDir(relPath));
     }
   }
-  return manifests;
+  for (const relPath of namelessSetupPy) {
+    if (!settledDirs.has(parentDir(relPath))) {
+      unread.push({
+        path: relPath,
+        reason: 'it passes no name= to a setup() call, and no setup.cfg or pyproject.toml beside it declares one',
+      });
+    }
+  }
+  unread.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  return { manifests, unread };
+}
+
+function localNameFilesUnread(unread: ReadonlyArray<{ path: string; reason: string }>): Diagnostic {
+  const shown = unread.slice(0, MAX_LISTED_LOCAL_NAME_FILES).map((entry) => `${entry.path}: ${entry.reason}`);
+  const rest = unread.length - shown.length;
+  return {
+    code: LOCAL_NAME_FILE_UNREAD,
+    message:
+      `online: the package or project name of ${unread.length} file(s) could not be read ` +
+      `(${shown.join('; ')}${rest > 0 ? `; and ${rest} more` : ''}). A name the repository defines is kept off ` +
+      'public registries only when it can be read from a package.json, pyproject.toml, setup.cfg or setup.py ' +
+      'without running anything, so a name only such a file defines is not withheld and is sent to the npm ' +
+      'registry or PyPI if a manifest depends on it. To keep it off the wire, list it under internalPrefixes ' +
+      '(a "pypi:" entry for a Python name) or internalScopes',
+  };
+}
+
+/**
+ * Every package.json, pyproject.toml, setup.cfg and setup.py in the
+ * repository's working-tree listing (`git ls-files --cached --others
+ * --exclude-standard` at the git root: tracked files, and untracked files
+ * git does not ignore), whatever the scan prefix and the skip list, read from the working tree
+ * for the names it defines and nothing else: a package.json contributes its
+ * "name", a pyproject.toml whatever parsePythonManifest records (project
+ * name, [tool.uv.sources], index mappings), a setup.cfg its [metadata] name
+ * and a setup.py the string literal it passes as name= to setup()
+ * (python-setup-files.ts; neither is run). online/local-names.ts reads
+ * these to keep a name the repository defines off public registries; they
+ * are never judged and never confirm anything. Only node_modules is left
+ * out, since a tracked dependency copy names a public package rather than
+ * one of the repository's own.
+ *
+ * Nothing here fails silently. A file that is not a regular file, is over
+ * 1 MiB, cannot be read, does not parse, or whose name cannot be
+ * determined from its text contributes no name and is listed in one
+ * `local-name-file-unread` diagnostic. When `git ls-files` fails, the
+ * files are found by the same directory walk the working tree falls back
+ * to. Outside a repository that walk is the complete answer and nothing is
+ * reported; a `local-name-listing-unread` diagnostic is raised only when
+ * there is a gap: this is a repository whose listing failed, or the walk
+ * could not read a directory. Neither changes the exit
+ * code: an unread name is one that may be sent, never a check that was
+ * skipped.
+ */
+export async function listLocalNameManifests(root: string): Promise<LocalNameListing> {
+  const diagnostics: Diagnostic[] = [];
+  // The same listing the scan's own working tree uses
+  // (listWorkingTreeFiles): tracked files, plus untracked files git does
+  // not ignore, so a setup.py nobody has added yet is read just as an
+  // untracked pyproject.toml under the scan prefix already was.
+  const listed = await runGit(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  let relPaths: string[];
+  if (listed.ok) {
+    relPaths = listed.stdout.split('\0');
+  } else {
+    // Outside a repository the walk is the whole answer, as it is for the
+    // scan itself (listWorkingTreeFiles), and there is nothing to report.
+    // There is a gap only when this IS a repository and its listing
+    // failed for another reason (the walk is then a stand-in for a listing
+    // that should have been there), or when the walk could not read a
+    // directory.
+    const insideRepository = (await runGit(root, ['rev-parse', '--show-toplevel'])).ok;
+    const unreadable: string[] = [];
+    // The walk follows no symlink. One with a local-name file name is
+    // still handed to the reader, which reports it as not a regular file,
+    // as it does for one git lists.
+    const symlinks: string[] = [];
+    relPaths = await walkFiles(root, '', unreadable, symlinks);
+    relPaths.push(...symlinks.filter((relPath) => LOCAL_NAME_FILES.has(baseName(relPath))));
+    const gaps: string[] = [];
+    if (insideRepository) {
+      gaps.push(`the repository's file listing could not be read (git ls-files: ${truncate(listed.failure)})`);
+    }
+    if (unreadable.length > 0) {
+      const shown = unreadable.slice(0, MAX_LISTED_LOCAL_NAME_FILES);
+      const rest = unreadable.length - shown.length;
+      gaps.push(
+        `${unreadable.length} director${unreadable.length === 1 ? 'y' : 'ies'} could not be read ` +
+          `(${shown.join(', ')}${rest > 0 ? `, and ${rest} more` : ''})`
+      );
+    }
+    if (gaps.length > 0) {
+      diagnostics.push({
+        code: LOCAL_NAME_LISTING_UNREAD,
+        message:
+          `online: ${gaps.join(', and ')}. The files that define local names (package.json, pyproject.toml, ` +
+          'setup.cfg, setup.py) were found by a directory walk of the scanned root, which does not enter ' +
+          'node_modules or .git and follows no symlink, so a name defined in a file that walk did not reach ' +
+          'is not withheld and can be sent to a public registry',
+      });
+    }
+  }
+  const { manifests, unread } = await readLocalNameFiles(relPaths, async (relPath) => {
+    const absolute = path.join(root, relPath);
+    try {
+      const info = await lstat(absolute);
+      if (!info.isFile()) {
+        return { unread: 'it is not a regular file' };
+      }
+      if (info.size > MAX_LOCAL_NAME_FILE_BYTES) {
+        return { unread: 'it is over 1 MiB' };
+      }
+      return { text: await readFile(absolute, 'utf8') };
+    } catch (err) {
+      if (isMissingPathError(err)) {
+        return { absent: true };
+      }
+      return { unread: `it could not be read (${errorCode(err) ?? 'error'})` };
+    }
+  });
+  if (unread.length > 0) {
+    diagnostics.push(localNameFilesUnread(unread));
+  }
+  return { manifests, diagnostics };
+}
+
+/** Whether a listing found a name in a setup.cfg or a setup.py. */
+export function hasSetupFileNames(manifests: readonly ParsedManifest[]): boolean {
+  return manifests.some(isSetupFileManifest);
+}
+
+/**
+ * The setup.cfg and setup.py names a git ref defines, for the reference
+ * side of a --base or --trust-base run (online/local-names.ts,
+ * localNameReason): a name the head withholds on the strength of one of
+ * these files keeps the reason local-name only when the trusted side
+ * already defines it, exactly as for a pyproject.toml project name. Read
+ * where that side's manifests are read: under the scan prefix, outside the
+ * directory names an undeclared manifest is not read from. A symlink is
+ * never followed. A file that cannot be read, or whose name cannot be
+ * determined, adds no name, so the head's claim stays unconfirmed; a ref
+ * that cannot be listed adds none either and says so.
+ */
+export async function listSetupFileNamesAtRef(root: string, ref: string, prefix = ''): Promise<LocalNameListing> {
+  const source = refSource(root, ref);
+  let relPaths: string[];
+  try {
+    relPaths = (await source.listFiles()).filter((relPath) => {
+      const fileName = baseName(relPath);
+      return (fileName === SETUP_CFG || fileName === SETUP_PY) && underPrefix(relPath, prefix) && !pathSkipped(relPath);
+    });
+  } catch (err) {
+    return {
+      manifests: [],
+      diagnostics: [
+        {
+          code: LOCAL_NAME_LISTING_UNREAD,
+          message:
+            `online: the file listing of "${ref}" could not be read (${truncate(failureText(err))}), so no ` +
+            'setup.cfg or setup.py name is confirmed as defined there; a name only the head defines in one of ' +
+            'those files stays unconfirmed',
+        },
+      ],
+    };
+  }
+  const { manifests } = await readLocalNameFiles(relPaths, async (relPath) => {
+    try {
+      if (await source.isSymlink(relPath)) {
+        return { unread: 'it is not a regular file' };
+      }
+      const text = await source.read(relPath);
+      if (text === null) {
+        return { unread: 'it could not be read' };
+      }
+      return text.length > MAX_LOCAL_NAME_FILE_BYTES ? { unread: 'it is over 1 MiB' } : { text };
+    } catch {
+      return { unread: 'it could not be read' };
+    }
+  });
+  return { manifests: manifests.filter(isSetupFileManifest), diagnostics: [] };
 }
