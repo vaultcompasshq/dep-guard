@@ -25,17 +25,17 @@ importers:
         specifier: ^22.19.0
         version: 22.20.1
       '@vaultcompass/conductor':
-        specifier: 0.19.2
-        version: 0.19.2
+        specifier: 1.0.0
+        version: 1.0.0
       '@vaultcompass/dep-guard':
         specifier: 0.22.1
         version: 0.22.1
       '@vaultcompass/intent-guard':
-        specifier: 1.10.6
-        version: 1.10.6
+        specifier: 1.11.0
+        version: 1.11.0
       '@vaultcompass/vault-guard':
-        specifier: 1.13.6
-        version: 1.13.6
+        specifier: 1.15.0
+        version: 1.15.0
       jest:
         specifier: ^30.5.2
         version: 30.5.2(@types/node@22.20.1)
@@ -621,8 +621,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@vaultcompass/conductor@0.19.2':
-    resolution: {integrity: sha512-JD0oLzXmq0sIylkDq2fHjL8oIKklVXZNaJhNbd1rkiadIWKsN8/9V2B9ILWk6xPGxIH2y/Mwh+F34EKD9WITGA==}
+  '@vaultcompass/conductor@1.0.0':
+    resolution: {integrity: sha512-ogE/zNHBYLtuwjB+9jletTArCpxb2eJe1h4nAIMf7wFXNXvhr4RA8+WNdW3x3pIdCzTKXiK2jcrV8z3QktOtyA==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -635,30 +635,30 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@vaultcompass/intent-guard-core@1.10.6':
-    resolution: {integrity: sha512-eguY2kCBLZPscCYSfPLt4LN/FEYfRSQE4JiPYZ+IKCGtIvOsIEvKFjdmP/NMpTzxjpGCflBiW2U+a1W/Y2wSOA==}
+  '@vaultcompass/intent-guard-core@1.11.0':
+    resolution: {integrity: sha512-OYXNfQdoLJGhs9xO28EkW+7NO/ADDr72Uk/AnNkeGCaDjsI0mWRmsx86r5nxzvfdY32qumx3yXAsopQpUFTU1g==}
 
-  '@vaultcompass/intent-guard-schema@1.10.6':
-    resolution: {integrity: sha512-seyN68/jeuefVGuq+PsEYCvkx7RiG6l2RK15LeiGQ+KPN3XbC/TVpDZEyI09Y9Uyv9NLimvK8J6Z7qK631F+ZQ==}
+  '@vaultcompass/intent-guard-schema@1.11.0':
+    resolution: {integrity: sha512-KawCDj9pHilgADVQPtPDQVtPNS52h3sWhtpmpcON8cVfMqVILO0iiwMajLTL2nlQu4tnWR1BpXpJ+HtOgzRh3Q==}
 
-  '@vaultcompass/intent-guard-skill@1.10.6':
-    resolution: {integrity: sha512-0I0O4/YNyL7XAP/m2a09hCUeyZ18Zh5TEh6SUuIIHCSFk7IhEv+c3ol8WB08UXSRz2S0UR5QYXUJOTlrr7zlEA==}
+  '@vaultcompass/intent-guard-skill@1.11.0':
+    resolution: {integrity: sha512-G/gCdaFAyco6GhMJ5Jnv0qITpryaXizKHr8uu1RVvQLjKmixI0F8+ewZ3MPnKOyt1jWxd8wtgT9vZB3pTKIvZQ==}
     hasBin: true
 
-  '@vaultcompass/intent-guard@1.10.6':
-    resolution: {integrity: sha512-kCWV12fTct3ZKJJxECLV+OQ6QY/BlqbMvfycBSQ8Co+1wwa+fUWm3Tkl+vnMiEUn4fAFliieMN2EIphkHCdAAg==}
+  '@vaultcompass/intent-guard@1.11.0':
+    resolution: {integrity: sha512-0+TyFugs91KGAFmLrP4Yd5fMnkzdLyuHt7Imu8xWSEO8rmieSctczweehg9p6eCeSz+9kv8gCZjBayAe4dbVWw==}
     hasBin: true
 
-  '@vaultcompass/vault-guard-core@1.13.6':
-    resolution: {integrity: sha512-UO8yuCFAAjOJeAr7lwM/VztyF7K0Ekck9+1tgBXnCBbbD5ace1MZVaWwmVF9mwwilnWzCCb4n/620rkGtv/6ZA==}
+  '@vaultcompass/vault-guard-core@1.15.0':
+    resolution: {integrity: sha512-q4o/38RRyRngJFyVyTyyM+8zllmaSeSh8kb2aOb0Fh/WVR4mQcMWyzqgjN7csrazlS/mb86nHu40kHFRu1XM0A==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
 
-  '@vaultcompass/vault-guard-telemetry@1.13.6':
-    resolution: {integrity: sha512-noBqctnYKyYDp45A875VVfucA5mqszkUIrZ2CT/obxzBMWWnLu+vUAvFTzEcJliXpeIWk0WFpyZrcx+cCWjejg==}
+  '@vaultcompass/vault-guard-telemetry@1.15.0':
+    resolution: {integrity: sha512-GYy5wINOW1AJWdJPTpWdimS8ullmsUFv7K8Jp1n6IvdWzv4JeX4WUs2NKHffkuvfeNneCkLgdg4j/H/xARkZhA==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
 
-  '@vaultcompass/vault-guard@1.13.6':
-    resolution: {integrity: sha512-jqh7qOI6HyHkmhZ3xB9Y6FlbIuAykX5dnDSaoP+I4Y5kEvIOwVn7ZzsIc6cZeB8t0YkcqUmlTp6099tFVQgEWw==}
+  '@vaultcompass/vault-guard@1.15.0':
+    resolution: {integrity: sha512-7IQYhIstiuu+AIe/I9HxHdUqUYAcn9Sgw59F0jxVcr5OjZ/uckZ5XgNGmlRWYBI3nZa5oeamX6ETG+hzHfN0wA==}
     engines: {node: '>=22.0.0', npm: '>=9.0.0', pnpm: '>=9.0.0'}
     hasBin: true
 
@@ -730,8 +730,8 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
-  better-sqlite3@13.0.3:
-    resolution: {integrity: sha512-RbOBxmLBG8uvFUc15X9+9SFemKcQ0WBuISBVkpuiaUB2qblC8UWlHEjdWVoZ8AdhSwmoEgsiXKfopX0CQxaACQ==}
+  better-sqlite3@13.2.0:
+    resolution: {integrity: sha512-Z8Q/9x/uNyKxA1v4FNodyItRVRw1TeKBrmj32JhxhR0ceNcBY+wMobt/Bv7M7TzwPAXjnZRtNaEsATnUZSKWZQ==}
     engines: {node: '>=22'}
 
   brace-expansion@5.0.12:
@@ -947,8 +947,8 @@ packages:
     resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
     engines: {node: '>=10.17.0'}
 
-  ignore@7.0.14:
-    resolution: {integrity: sha512-wCBiZ77u1tuWde6G/nfOtLaCTYcFDU5yCzARzK10y+rLhzYoL7a7yEemcopcc2Mzow7gZOIjnV2ym1NYmdiJOQ==}
+  ignore@7.0.17:
+    resolution: {integrity: sha512-0c3zcBRlWmcKhcIQWckzkYncJRv5HHB8O32wO/FcWL8DDXWDJgiEF6SX9ThbTv5h/eZ+xJK+VvDjjQ+cQJhp3Q==}
     engines: {node: '>= 4'}
 
   import-local@3.2.0:
@@ -2181,7 +2181,7 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.12.2':
     optional: true
 
-  '@vaultcompass/conductor@0.19.2':
+  '@vaultcompass/conductor@1.0.0':
     dependencies:
       ajv: 8.20.0
       commander: 12.1.0
@@ -2197,40 +2197,40 @@ snapshots:
       '@vaultcompass/dep-guard-core': 0.22.1
       commander: 12.1.0
 
-  '@vaultcompass/intent-guard-core@1.10.6':
+  '@vaultcompass/intent-guard-core@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-schema': 1.10.6
+      '@vaultcompass/intent-guard-schema': 1.11.0
       yaml: 2.9.1
 
-  '@vaultcompass/intent-guard-schema@1.10.6':
+  '@vaultcompass/intent-guard-schema@1.11.0':
     dependencies:
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
 
-  '@vaultcompass/intent-guard-skill@1.10.6':
+  '@vaultcompass/intent-guard-skill@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-core': 1.10.6
-      '@vaultcompass/intent-guard-schema': 1.10.6
+      '@vaultcompass/intent-guard-core': 1.11.0
+      '@vaultcompass/intent-guard-schema': 1.11.0
       yaml: 2.9.1
 
-  '@vaultcompass/intent-guard@1.10.6':
+  '@vaultcompass/intent-guard@1.11.0':
     dependencies:
-      '@vaultcompass/intent-guard-skill': 1.10.6
+      '@vaultcompass/intent-guard-skill': 1.11.0
 
-  '@vaultcompass/vault-guard-core@1.13.6':
+  '@vaultcompass/vault-guard-core@1.15.0':
     dependencies:
-      ignore: 7.0.14
+      ignore: 7.0.17
 
-  '@vaultcompass/vault-guard-telemetry@1.13.6':
+  '@vaultcompass/vault-guard-telemetry@1.15.0':
     dependencies:
-      '@vaultcompass/vault-guard-core': 1.13.6
+      '@vaultcompass/vault-guard-core': 1.15.0
     optionalDependencies:
-      better-sqlite3: 13.0.3
+      better-sqlite3: 13.2.0
 
-  '@vaultcompass/vault-guard@1.13.6':
+  '@vaultcompass/vault-guard@1.15.0':
     dependencies:
-      '@vaultcompass/vault-guard-core': 1.13.6
-      '@vaultcompass/vault-guard-telemetry': 1.13.6
+      '@vaultcompass/vault-guard-core': 1.15.0
+      '@vaultcompass/vault-guard-telemetry': 1.15.0
       chalk: 4.1.2
       commander: 12.1.0
 
@@ -2322,7 +2322,7 @@ snapshots:
 
   baseline-browser-mapping@2.11.29: {}
 
-  better-sqlite3@13.0.3:
+  better-sqlite3@13.2.0:
     dependencies:
       node-addon-api: 8.9.2
     optional: true
@@ -2504,7 +2504,7 @@ snapshots:
 
   human-signals@2.1.0: {}
 
-  ignore@7.0.14: {}
+  ignore@7.0.17: {}
 
   import-local@3.2.0:
     dependencies:
