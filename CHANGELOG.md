@@ -10,12 +10,19 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+The next release is a minor, not a patch, because the first entry under
+Changed moves a verdict: a run that passed can now exit 1. No finding's
+fingerprint input changed, so no recorded baseline needs regenerating, and a
+baseline that already accepted such a finding at low still suppresses it.
+
 ### Security
 
 - Development-only dependency overrides: glob moves to 14.0.6 (GHSA-c6wh-w8c3-cv3g and GHSA-qxr8-q827-836c, moderate) and minimatch to 11.0.10 (GHSA-c859-jr93-m5j4 and GHSA-g3hv-75wg-m249, moderate). Neither is a runtime dependency of the published package.
 
 ### Changed
 
+- The textbook typosquat now blocks at the default threshold. A newly added npm name that is one slipped keystroke from one of the 500 most downloaded names on the shipped popularity list is reported at `medium` instead of `low`: two neighbouring characters swapped (`loadsh` for `lodash`), one letter left out (`lodas`), or one letter typed twice (`lodassh`). The target must have at least five characters, scope included, so `viet` beside `vite` stays `low`. The letter left out or doubled must be a letter, so a missing hyphen or digit (`isstream` beside `is-stream`, `json` beside `json5`) stays `low`. A name under the same scope as its target is never raised, and a name that is itself on the popularity list is still never reported. Every other resemblance is unchanged and stays `low`: a substituted letter, an added different letter (`preact` beside `react`), keyboard adjacency, separator swaps, scope flattening, two edits, and any slip against a shorter name or one further down the list (at this corpus `webpack`, `moment` and `mongoose` are below rank 500). The finding keeps its `details.matchedBy` value, gains `details.slip` (`transposition`, `omission` or `duplication`), and its message says why it is medium; a name with such a target is now reported against it even where an earlier rule would have named another target. `allow` silences it and `extraAliases` still outranks it, as before. Run over every npm name in the manifests and lockfiles of the sixteen pinned bench repositories that carry any (7137 distinct names, 1219 not on the popularity list), the rule raised none; `docs/INVARIANTS.md` has the measurement and what it does not show. Closes the gap reported in issue 176.
+- With `--online`, the popularity-asymmetry step escalates a `medium` top-name slip to `high` on the same evidence as a `low` match (the candidate's own weekly downloads under two thousand), and never lowers it. Before this release only `low` existed for it to read.
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 0.19.2, and the CI gate pin and the gate devDependencies move to dep-guard 0.21.0 and vault-guard 1.13.6, the versions conductor 0.19.2 installs by default.
 
 ## [0.21.0] - 2026-12-06

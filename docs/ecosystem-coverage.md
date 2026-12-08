@@ -11,8 +11,12 @@ whose names sit one or two edits from a popular one. A lockfile carries
 hundreds of transitive names, so judging them (0.17.0) surfaces more of
 these: on vitest-dev/vitest, `flru`, `markdown-title` and `millify` are
 real packages reported as low typosquats. Resemblance alone cannot tell a
-sibling from a squat, which is why every resemblance match is low and
-outside the default gate; `allow` silences a reviewed name. One sub-class
+sibling from a squat, which is why a resemblance match is low and outside
+the default gate; `allow` silences a reviewed name. The one resemblance that
+is medium and blocks by default is a single slipped keystroke (a swap of
+neighbours, a missing letter, a doubled letter) from one of the 500 most
+downloaded names, five characters or longer: none of the three vitest names
+above is one, and across the pinned bench repositories no name was. One sub-class
 has a principled answer and is not reported: a published name under the
 same npm scope as the name it resembles (`@unocss/preset-wind4` beside
 `@unocss/preset-wind3`), since only the scope's owner can publish there.

@@ -79,6 +79,9 @@ see below):
   existence check, and only when the typo is not a registered project.
   A resemblance needs a target of at least three characters (`cn` is not
   reported against `co`); the curated confusion pairs are exempt.
+  One resemblance blocks at the default threshold: a new name that is one
+  slipped keystroke from one of the 500 most downloaded npm names, such as
+  `loadsh` for `lodash` (see "What a typosquat match is worth" below).
 - **Install script**: a dependency that gains the ability to run install
   scripts. Acquisition only: a version bump of a package that already ran
   them is not a finding, or every `npm update` would be noise. A change that
@@ -152,20 +155,50 @@ Findings carry a severity and a stable fingerprint. A fingerprint survives
 version bumps and corpus refreshes, so a baseline you accept today keeps
 working tomorrow.
 
-**A known limitation in this release:** typosquat's curated confusion pairs
+**What a typosquat match is worth.** Typosquat's curated confusion pairs
 (the 48 documented registry incidents, plus anything you add via
-`extraAliases`) block at the default threshold, as they always have.
+`extraAliases`) are `critical` and block at the default threshold, as they
+always have.
+
+One slipped keystroke from a top name is `medium`, and blocks at the default
+threshold (since 0.22.0). That is a new name which is exactly one of these
+away from one of the 500 most downloaded names on the shipped popularity
+list:
+
+- two neighbouring characters swapped: `loadsh` for `lodash`
+- one letter left out: `lodas` for `lodash`
+- one letter typed twice: `lodassh` for `lodash`
+
+It is deliberately narrow. The target has at least five characters, so
+`viet` beside `vite` stays `low`: short names are packed with real packages
+one edit apart. The letter left out or doubled is a letter, so a missing
+hyphen or digit (`isstream` beside `is-stream`, `json` beside `json5`) is a
+naming variant and stays `low`. A name under the same scope as its target is
+never raised, since only the scope's owner can publish there. A name that is
+itself on the popularity list is never reported at all, which is what keeps
+`axios` from being a typo of `gaxios`. A substituted letter and an added
+different letter (`preact` beside `react`) stay `low`. Names further down the
+list than rank 500 stay `low` too: the list is ordered by measured weekly
+downloads, so at the time of writing `lodash`, `react`, `express` and `axios`
+are inside it and `webpack`, `moment` and `mongoose` are not. Before it was allowed
+to block, the rule was run over every package name in the lockfiles and
+manifests of the sixteen pinned bench repositories that carry npm names
+(`bench/repos.public.json`): 7137 distinct names, 1219 of them not on the
+popularity list, none raised. If it does raise a package you mean to use,
+`allow` silences it like any other typosquat finding.
+
 Everything else the check reports (separator swaps, scope flattening,
-repeated or transposed characters, keyboard adjacency, and edit distance)
-is resemblance rather than a known confusion, and measuring it against nine
-well maintained public repositories found three findings, all of them false
-positives, and zero true positives. So for now those matches report at
-`low`: visible if you scan at `--fail-on low`, but out of the default gate.
-Lowering your own threshold to `low` or below re-enables them as blocking.
-This is exactly what `--online` now addresses: turned on, a non-alias-list
-match escalates from `low` to `high` once the candidate's own weekly
-downloads confirm it is genuinely unpopular, not merely smaller than an
-extremely popular target; see [Online checks](docs/online-checks.md).
+keyboard adjacency, edit distance, and any repeated, omitted or transposed
+character outside the rule above) is resemblance rather than a known
+confusion, and measuring it against nine well maintained public
+repositories found three findings, all of them false positives, and zero
+true positives. So those matches report at `low`: visible if you scan at
+`--fail-on low`, but out of the default gate. Lowering your own threshold to
+`low` or below re-enables them as blocking. `--online` addresses the rest:
+turned on, a non-alias-list match escalates from `low` or `medium` to `high`
+once the candidate's own weekly downloads confirm it is genuinely unpopular,
+not merely smaller than an extremely popular target; see
+[Online checks](docs/online-checks.md).
 
 ## Online checks (`--online`)
 

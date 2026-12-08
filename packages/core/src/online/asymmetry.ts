@@ -1,11 +1,12 @@
 //
-// The typosquat popularity-asymmetry escalation: typosquatCheck already
-// reports every non-alias-list resemblance match at 'low' (the severity
-// split's binary model). This confirms the asymmetry the binary model
-// could not measure offline -- is the candidate itself actually unpopular,
-// not merely less popular than an extremely popular target -- and
-// escalates to 'high' when confirmed. Never touches alias-list matches
-// (already 'critical') or any other rule's findings.
+// The typosquat popularity-asymmetry escalation: typosquatCheck reports a
+// non-alias-list resemblance match at 'low', or at 'medium' when it is one
+// slipped keystroke from a top name (checks/typosquat.ts, slipMatch). This
+// confirms the asymmetry the offline pass could not measure -- is the
+// candidate itself actually unpopular, not merely less popular than an
+// extremely popular target -- and escalates either to 'high' when
+// confirmed. Never touches alias-list matches (already 'critical') or any
+// other rule's findings.
 //
 // Severity is excluded from the fingerprint hash (docs/INVARIANTS.md), so
 // this mutation never invalidates a baseline: an offline run and an online
@@ -34,10 +35,20 @@ import { isInternalName } from '../checks/allow.js';
 import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
-import type { Diagnostic, Finding } from '../types.js';
+import type { Diagnostic, Finding, Severity } from '../types.js';
 import { unreachable, type UncheckedSink } from './unchecked.js';
 
 export const ASYMMETRY_DOWNLOAD_FLOOR = 2_000;
+
+// The severities typosquatCheck gives a resemblance offline, and so the
+// ones this step may raise to 'high'. One definition, read by every filter
+// here and by scan.ts's budget gate: when the top-name slip made 'medium' a
+// resemblance severity (0.22.0), a filter still written as "=== 'low'"
+// would have stopped escalating exactly the names most worth escalating.
+// 'high' is this step's own result and 'critical' is the alias list.
+export function isOfflineResemblanceSeverity(severity: Severity): boolean {
+  return severity === 'low' || severity === 'medium';
+}
 
 export function isPythonFinding(finding: Omit<Finding, 'fingerprint'>): boolean {
   return finding.details?.ecosystem === 'pypi';
@@ -55,7 +66,7 @@ export function asymmetryCandidateNames(findings: readonly Omit<Finding, 'finger
   for (const finding of findings) {
     if (
       finding.ruleId === 'typosquat' &&
-      finding.severity === 'low' &&
+      isOfflineResemblanceSeverity(finding.severity) &&
       !isPythonFinding(finding) &&
       !isInternalName(finding.packageName, ctx.config.internalScopes, ctx.config.internalPrefixes) &&
       !isNonPublicName(ctx, finding.packageName) &&
@@ -67,7 +78,7 @@ export function asymmetryCandidateNames(findings: readonly Omit<Finding, 'finger
   return [...names];
 }
 
-// The low npm typosquat findings whose name the repository defines itself,
+// The low or medium npm typosquat findings whose name the repository defines itself,
 // with why: never sent, so on a spent budget scan.ts reports them with the
 // reason local-name rather than budget.
 export function asymmetryLocalNames(
@@ -76,7 +87,11 @@ export function asymmetryLocalNames(
 ): Array<{ name: string; why: string; npmLink: boolean }> {
   const local = new Map<string, { why: string; npmLink: boolean }>();
   for (const finding of findings) {
-    if (finding.ruleId !== 'typosquat' || finding.severity !== 'low' || isPythonFinding(finding)) {
+    if (
+      finding.ruleId !== 'typosquat' ||
+      !isOfflineResemblanceSeverity(finding.severity) ||
+      isPythonFinding(finding)
+    ) {
       continue;
     }
     if (isInternalName(finding.packageName, ctx.config.internalScopes, ctx.config.internalPrefixes)) {
@@ -106,7 +121,7 @@ export async function applyTyposquatAsymmetry(
 ): Promise<void> {
   const candidates: Omit<Finding, 'fingerprint'>[] = [];
   for (const finding of findings) {
-    if (finding.ruleId !== 'typosquat' || finding.severity !== 'low') {
+    if (finding.ruleId !== 'typosquat' || !isOfflineResemblanceSeverity(finding.severity)) {
       continue;
     }
     // A Python resemblance has no npm download count to read: sending its

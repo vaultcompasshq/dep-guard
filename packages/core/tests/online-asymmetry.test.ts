@@ -102,6 +102,59 @@ describe('applyTyposquatAsymmetry', () => {
     expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 4 });
   });
 
+  // The top-name slip (checks/typosquat.ts) reports medium offline. It is
+  // still a resemblance the network can price, so it escalates like a low.
+  test('escalates a medium top-name slip below the floor to high', async () => {
+    const findings = [
+      typosquatFinding({
+        packageName: 'loadsh',
+        severity: 'medium',
+        details: { matchedBy: 'character-transposition', target: 'lodash', slip: 'transposition' },
+      }),
+    ];
+    const deps = fakeDeps({ loadsh: 12 });
+    await applyTyposquatAsymmetry(findings, makeContext(), deps, []);
+    expect(deps.asked).toEqual([['loadsh']]);
+    expect(findings[0].severity).toBe('high');
+    expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 12, slip: 'transposition' });
+  });
+
+  test('leaves a medium top-name slip at or above the floor as medium, never lower', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'medium' })];
+    await applyTyposquatAsymmetry(
+      findings,
+      makeContext(),
+      fakeDeps({ loadsh: ASYMMETRY_DOWNLOAD_FLOOR }),
+      []
+    );
+    expect(findings[0].severity).toBe('medium');
+  });
+
+  test('a medium top-name slip keeps its severity when the downloads API is unreachable', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'medium' })];
+    const diagnostics: Diagnostic[] = [];
+    await applyTyposquatAsymmetry(
+      findings,
+      makeContext(),
+      {
+        fetchWeeklyDownloads: async () => {
+          throw new Error('offline');
+        },
+      },
+      diagnostics
+    );
+    expect(findings[0].severity).toBe('medium');
+    expect(diagnostics.map((d) => d.code)).toEqual(['online-check-unreachable']);
+  });
+
+  test('never touches a finding already high', async () => {
+    const findings = [typosquatFinding({ packageName: 'loadsh', severity: 'high' })];
+    const deps = fakeDeps({ loadsh: 0 });
+    await applyTyposquatAsymmetry(findings, makeContext(), deps, []);
+    expect(deps.asked).toEqual([]);
+    expect(findings[0].details).not.toHaveProperty('onlineWeeklyDownloads');
+  });
+
   test('leaves a finding at or above the floor as low', async () => {
     const findings = [typosquatFinding({ packageName: 'http-proxy-3' })];
     const diagnostics: Diagnostic[] = [];

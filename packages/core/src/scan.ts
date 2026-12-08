@@ -66,7 +66,12 @@ import {
 } from './state.js';
 import { DepGuardError } from './types.js';
 import type { Diagnostic, FailOn, Finding, Severity } from './types.js';
-import { applyTyposquatAsymmetry, asymmetryCandidateNames, asymmetryLocalNames } from './online/asymmetry.js';
+import {
+  applyTyposquatAsymmetry,
+  asymmetryCandidateNames,
+  asymmetryLocalNames,
+  isOfflineResemblanceSeverity,
+} from './online/asymmetry.js';
 import { withholdLocalName } from './online/local-names.js';
 import { isAllowed, isInternalName, isPypiAllowed, isPypiInternalName } from './checks/allow.js';
 import {
@@ -792,7 +797,8 @@ async function cachedFetchPackumentVersionTimes(
 //     404 for. It is the only existence check Python names have at all,
 //     offline or online, while an npm name has already been judged offline
 //     by the corpus and the popularity list before step 3 runs.
-//  3. typosquat popularity asymmetry, which escalates an existing low.
+//  3. typosquat popularity asymmetry, which escalates an existing low or
+//     medium resemblance.
 //  4. registered-squat, which adds a new medium.
 //  5. publish-age, which adds a new high.
 //
@@ -943,12 +949,15 @@ async function enrichOnline(
   // applyTyposquatAsymmetry issues one bulk request and has no per-name
   // loop, so it is gated here rather than internally: there is exactly one
   // point at which it could stop, and that point is before it starts. The
-  // count here is the low typosquat findings before the check's own
+  // count here is the low and medium typosquat findings before the check's own
   // internal-name and private-origin filters run, so on an expired deadline
   // it can overstate how many lookups were skipped, never understate; no
   // name is emitted with it.
   const asymmetryCandidates = resolved.filter(
-    (f) => f.ruleId === 'typosquat' && f.severity === 'low' && f.details?.ecosystem !== 'pypi'
+    (f) =>
+      f.ruleId === 'typosquat' &&
+      isOfflineResemblanceSeverity(f.severity) &&
+      f.details?.ecosystem !== 'pypi'
   ).length;
   if (deadline.expired()) {
     if (asymmetryCandidates > 0) {
