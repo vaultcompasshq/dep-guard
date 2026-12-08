@@ -10,6 +10,25 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-08
+
+This is a patch release, and it leads with a fix to what `--online` sends. A
+Python project name the repository declares in `setup.cfg` or `setup.py` was
+still sent to pypi.org by `--online` in 0.21.0 and 0.22.0, which read such a
+name from `pyproject.toml` only. Both files are now read for a name,
+statically and without running either, and the name is withheld from every
+online step and reported unchecked with the reason `local-name`; on a `--base`
+or `--trust-base` run a name only the head declares there is
+`local-name-unconfirmed` and exits 2, as it already was for `pyproject.toml`. A name that
+cannot be read for certain is still sent, since there is no name to
+withhold, and the run now says so: two new diagnostics,
+`local-name-file-unread` and `local-name-listing-unread`, name the file or
+listing that was not read, and neither changes the exit code. It is a patch
+under docs/release/stability-policy.md because it fixes a security defect in
+dep-guard itself; the two codes are new because the fix needs them. If you run
+`--online` on a repository whose Python project is named in `setup.cfg` or
+`setup.py`, upgrade from 0.21.0 or 0.22.0.
+
 ### Fixed
 
 - `--online` no longer sends to pypi.org a Python project name the repository defines in `setup.cfg` or `setup.py`. This corrects the 0.21.0 Security entry below, which says no Python project name the repository defines is sent: 0.21.0 and 0.22.0 read a Python project name from `pyproject.toml` only, so a project named in `[metadata]` `name` of a `setup.cfg`, or by `name=` in a `setup.py`, and depended on from a requirements file or another manifest, was still requested from pypi.org by name, with no diagnostic. The files read for local names are now exactly `package.json`, `pyproject.toml`, `setup.cfg` and `setup.py`, anywhere in the working tree that git does not ignore, tracked or not yet added (`node_modules` excepted); before, only tracked files were listed for this, beyond the manifests the scan itself read. A `setup.cfg` contributes the `name` of its `[metadata]` section, read by configparser's rules (CR-only line endings and Python's own whitespace set included); a `setup.py` contributes a single string literal passed as a direct `name=` keyword to `setup()`. Neither file is run, and neither is read for dependencies. Whenever the text does not settle the name, it is unread, never guessed. A name read this way is normalised as a `pyproject.toml` name is, withheld from every online step, and reported unchecked with the reason `local-name`, exactly as before for the other two files. Found by the 2026-12-08 audit (M1).
