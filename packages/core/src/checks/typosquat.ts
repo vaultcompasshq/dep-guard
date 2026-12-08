@@ -51,13 +51,25 @@ export const MIN_RESEMBLANCE_TARGET_LENGTH = 3;
 // from a name near the top of the popularity list. A slip is one of
 //
 //   - two adjacent characters swapped          ("loadsh"  for "lodash")
-//   - one letter left out                      ("lodas"   for "lodash")
 //   - one letter typed twice                   ("lodassh" for "lodash")
 //
-// and nothing else: a substituted letter, an inserted different letter
-// ("preact" beside "react") and anything two edits away stay low. These are
-// the three things a hand does to a name it knows; a different letter is as
-// likely to be a different word.
+// and nothing else: a letter left out ("lodas"), a substituted letter, an
+// inserted different letter ("preact" beside "react") and anything two edits
+// away stay low, reported by the older rules exactly as they were.
+//
+// Why a missing letter is not raised, though a hand does that too: a name
+// one letter short of a popular one is very often a real package of its
+// own. A registry sweep of every generated slip of the top 500 names found
+// 266 registered packages off the popularity list, 27 of them with two
+// thousand or more downloads a week, nearly all of them omissions
+// ("inherit" beside "inherits", "schedule" beside "scheduler", "accept"
+// beside "accepts"). Blocking those is a false block, so omission waits
+// until a list refresh can exempt them.
+//
+// A swap is a swap whatever the two characters are: a letter traded with
+// the hyphen, digit or scope slash beside it ("reac-tdom", "es-6promise",
+// "@babelc/ore") is the same keystroke slip and is raised. No listed name
+// is such a swap of a top-500 name.
 //
 // What bounds it, each measured rather than guessed (docs/INVARIANTS.md,
 // "One slipped keystroke from a top name is medium"):
@@ -70,19 +82,20 @@ export const MIN_RESEMBLANCE_TARGET_LENGTH = 3;
 //     scope included. Short names are packed: among the listed names
 //     themselves, real packages one slip from a four-character top name are
 //     common ("uid" and "uuid", "opn" and "open", "npm" and "pnpm").
-//   - The letter left out or doubled is a letter a-z. A missing separator or
-//     digit is a naming variant ("isstream" beside "is-stream", "json"
-//     beside "json5"), not a keystroke.
+//   - A doubled character is a letter a-z. A doubled separator or digit
+//     ("is--stream", "json55") is not raised.
 //   - Never under the target's own scope: only the scope's owner can publish
 //     there, so "@types/noed" is not somebody else's squat of "@types/node".
 //     It stays what it was (low when unpublished, nothing when published).
 //   - Never a name that is itself on the popularity list, and never past an
 //     alias or an allow entry: matchName and typosquatCheck apply those
-//     around this rule exactly as around every other.
+//     around this rule exactly as around every other. The list exemption is
+//     load-bearing: "ttypescript" is a real, listed package one doubled
+//     letter from "typescript", and is silent only because it is listed.
 export const TOP_NAME_SLIP_MAX_RANK = 500;
 export const MIN_TOP_NAME_SLIP_TARGET_LENGTH = 5;
 
-export type TopNameSlip = 'transposition' | 'omission' | 'duplication';
+export type TopNameSlip = 'transposition' | 'duplication';
 
 type MatchRule =
   | 'alias-list'
@@ -254,18 +267,18 @@ function isLowercaseLetter(unit: number): boolean {
 }
 
 // Which single slip turns `target` into `name`, or null when none does.
-// Three shapes, told apart by length alone, each one linear scan with no
+// Two shapes, told apart by length alone, each one linear scan with no
 // candidate strings built: the first position where the two disagree is
-// where the slip has to be, and the rest has to line up behind it.
+// where the slip has to be, and the rest has to line up behind it. A name
+// one shorter than the target (an omission) is never a slip here.
 // Exported for the tests of the shapes themselves.
 export function topNameSlip(name: string, target: string): TopNameSlip | null {
   const gap = name.length - target.length;
-  if (gap < -1 || gap > 1 || name === target) {
+  if (gap < 0 || gap > 1 || name === target) {
     return null;
   }
-  const shorter = gap < 0 ? name.length : target.length;
   let at = 0;
-  while (at < shorter && name.charCodeAt(at) === target.charCodeAt(at)) {
+  while (at < target.length && name.charCodeAt(at) === target.charCodeAt(at)) {
     at += 1;
   }
 
@@ -283,16 +296,6 @@ export function topNameSlip(name: string, target: string): TopNameSlip | null {
     return null;
   }
 
-  if (gap === -1) {
-    // One shorter: target[at] was left out. In a run of one letter the scan
-    // stops at the end of the run, and which of them went missing makes no
-    // difference.
-    if (isLowercaseLetter(target.charCodeAt(at)) && name.slice(at) === target.slice(at + 1)) {
-      return 'omission';
-    }
-    return null;
-  }
-
   // One longer: name[at] is extra, and it is a slip only when it repeats the
   // character before it. Any other extra character is an insertion.
   if (
@@ -306,10 +309,8 @@ export function topNameSlip(name: string, target: string): TopNameSlip | null {
   return null;
 }
 
-// The top-name slip, searched by walking the head of the list rather than by
-// generating candidates: an omission has an alphabet of candidates at every
-// position, and the head is short. Rank order, so the most popular target
-// wins. The match keeps the rule name the same edit has always been reported
+// The top-name slip, searched by walking the head of the list, which is
+// short. Rank order, so the most popular target wins. The match keeps the rule name the same edit has always been reported
 // under, so `details.matchedBy` does not gain a value; `details.slip` is
 // what says it was raised.
 function slipMatch(name: string, corpus: Corpus): Match | null {
@@ -321,7 +322,7 @@ function slipMatch(name: string, corpus: Corpus): Match | null {
       continue;
     }
     const gap = name.length - target.length;
-    if (gap < -1 || gap > 1) {
+    if (gap < 0 || gap > 1) {
       continue;
     }
     const slip = topNameSlip(name, target);
@@ -329,14 +330,9 @@ function slipMatch(name: string, corpus: Corpus): Match | null {
       continue;
     }
     const targetRank = index + 1;
-    switch (slip) {
-      case 'transposition':
-        return { rule: 'character-transposition', target, targetRank, slip };
-      case 'duplication':
-        return { rule: 'character-repetition', target, targetRank, slip };
-      case 'omission':
-        return { rule: 'edit-distance', target, targetRank, distance: 1, slip };
-    }
+    return slip === 'transposition'
+      ? { rule: 'character-transposition', target, targetRank, slip }
+      : { rule: 'character-repetition', target, targetRank, slip };
   }
   return null;
 }

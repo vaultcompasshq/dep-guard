@@ -1504,7 +1504,43 @@ describe('an unchecked name does not pass a pull request (0.16.0)', () => {
     expect(result.run.couldNotRun).toBeUndefined();
   });
 
+  // "lodas" is one letter short of "lodash": low offline. "lodahs" below is a
+  // swap of neighbours, which the top-name slip reports medium; the budget
+  // gate has to name either.
   test('U15 a budget spent before the asymmetry step names the queued low typosquat with that step', async () => {
+    const dir = initRepo();
+    write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lodash: '^4.17.21' } }));
+    write(dir, 'package-lock.json', npmLock({ 'node_modules/lodash': LODASH_ENTRY }));
+    commit(dir, 'base');
+    tag(dir, 'base');
+    write(
+      dir,
+      'package.json',
+      JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lodash: '^4.17.21', lodas: '^1.0.0' } })
+    );
+    commit(dir, 'head');
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    fetchPackumentMock.mockImplementation(async () => {
+      now += 5_000;
+      return {
+        createdAt: '2020-01-01T00:00:00.000Z',
+        latestVersion: '1.0.0',
+        latestPublishedAt: '2020-01-01T00:00:00.000Z',
+        deprecated: false,
+        unpublished: false,
+        securityHolder: false,
+        versionTimes: {},
+      };
+    });
+
+    const result = await pullRequest(dir, { onlineBudgetMs: 1_000 });
+
+    expect(entries(result)).toContainEqual({ name: 'lodas', ecosystem: 'npm', step: 'asymmetry', reason: 'budget' });
+    expect(result.exitCode).toBe(2);
+  });
+
+  test('U15b a budget spent before the asymmetry step names a queued medium typosquat too', async () => {
     const dir = initRepo();
     write(dir, 'package.json', JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { lodash: '^4.17.21' } }));
     write(dir, 'package-lock.json', npmLock({ 'node_modules/lodash': LODASH_ENTRY }));

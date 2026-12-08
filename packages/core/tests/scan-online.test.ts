@@ -183,6 +183,50 @@ describe('scan(): online enrichment', () => {
     expect(typosquat?.severity).toBe('high');
   });
 
+  // "raect" above is a top-name slip and starts at medium. "rect", one
+  // letter short of "react", is not, and starts at low: the same step has to
+  // carry a low finding through the real wiring too.
+  test('--online escalates a confirmed-unpopular low typosquat match to high', async () => {
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['rect', 4]]), noRecord: new Set() });
+    const dir = initRepo();
+    commitManifest(dir, {});
+    commitManifest(dir, { rect: '^1.0.0' });
+
+    const offline = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: false,
+    });
+    expect(offline.findings.find((f) => f.ruleId === 'typosquat')?.severity).toBe('low');
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+    const typosquat = result.findings.find((f) => f.ruleId === 'typosquat');
+    expect(typosquat?.severity).toBe('high');
+    expect(typosquat?.details).toMatchObject({ onlineWeeklyDownloads: 4 });
+    expect(typosquat?.details).not.toHaveProperty('slip');
+  });
+
+  test('--online leaves a low typosquat match with real downloads at low', async () => {
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['rect', 999_999]]), noRecord: new Set() });
+    const dir = initRepo();
+    commitManifest(dir, {});
+    commitManifest(dir, { rect: '^1.0.0' });
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'HEAD~1' },
+      corpusDir: FIXTURE_CORPUS,
+      online: true,
+    });
+    expect(result.findings.find((f) => f.ruleId === 'typosquat')?.severity).toBe('low');
+  });
+
   test('--online adds a registered-squat finding for a young, unpopular new dependency', async () => {
     fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map([['some-brand-new-thing', 2]]), noRecord: new Set() });
     fetchPackumentMock.mockResolvedValue({

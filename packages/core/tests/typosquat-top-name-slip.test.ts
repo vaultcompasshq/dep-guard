@@ -9,10 +9,12 @@ import type { Corpus } from '../src/corpus.js';
 import type { Diagnostic, Finding } from '../src/types.js';
 
 // Issue 176: the textbook typosquat has to block. A new name that is one
-// slipped keystroke -- two adjacent characters swapped, one letter left
-// out, one letter typed twice -- from a name near the top of the popularity
-// list is raised from low to medium, which the default failOn blocks. Every
-// other resemblance stays low.
+// slipped keystroke -- two adjacent characters swapped, or one letter typed
+// twice -- from a name near the top of the popularity list is raised from
+// low to medium, which the default failOn blocks. Every other resemblance
+// stays low, a letter left out included: a registry sweep found real,
+// downloaded packages one omitted letter from a top name ("inherit" beside
+// "inherits"), so omission is reported exactly as it was before the rule.
 
 const BASE_CONFIG: ResolvedConfig = {
   failOn: 'medium',
@@ -46,6 +48,24 @@ const HEAD = [
   '@babel/core',
   '@types/node',
   'react-dom',
+  'es6-promise',
+  // Real pairs: each of these has a real package one letter shorter.
+  'inherits',
+  'scheduler',
+  'accepts',
+  'bytes',
+  'execa',
+  'mkdirp',
+  'readdirp',
+  'mime-types',
+  'axios-retry',
+  // Two made-up names that share a transposition ("tagno-alpha"); the first
+  // is the more popular.
+  'tagno-aplha',
+  'tango-alpha',
+  // A made-up name with an underscore: "snak_ecase" swaps two of its
+  // characters and is also a separator swap of "snak-ecase", listed last.
+  'snake_case',
 ];
 
 function filler(from: number, to: number): string[] {
@@ -66,6 +86,7 @@ const TOP: string[] = [
   'webpack',
   'callsite',
   'axios',
+  'snak-ecase',
 ];
 
 function makeCorpus(known: string[] = []): Corpus {
@@ -158,27 +179,17 @@ describe('typosquat top-name slip: the three slips are medium', () => {
     ['raect', 'react'],
     ['exrpess', 'express'],
     ['react-dmo', 'react-dom'],
+    // A swap is a swap whatever the two characters are: a letter traded
+    // with the hyphen, the digit or the scope slash beside it is the same
+    // slipped keystroke, and is raised. Pinned so nobody assumes otherwise.
+    ['reac-tdom', 'react-dom'],
+    ['es-6promise', 'es6-promise'],
+    ['e6s-promise', 'es6-promise'],
+    ['@babelc/ore', '@babel/core'],
   ])('the transposition %s of %s is medium', (name, target) => {
     const finding = only(name);
     expect(finding.severity).toBe('medium');
     expect(finding.details).toMatchObject({ target, slip: 'transposition' });
-  });
-
-  test.each([
-    ['lodas', 'lodash'],
-    ['lodsh', 'lodash'],
-    ['odash', 'lodash'],
-    ['expres', 'express'],
-    ['typscript', 'typescript'],
-  ])('the omission %s of %s is medium', (name, target) => {
-    const finding = only(name);
-    expect(finding.severity).toBe('medium');
-    expect(finding.details).toMatchObject({
-      matchedBy: 'edit-distance',
-      distance: 1,
-      target,
-      slip: 'omission',
-    });
   });
 
   test.each([
@@ -210,7 +221,59 @@ describe('typosquat top-name slip: the three slips are medium', () => {
   });
 });
 
+// Omission is not a slip (0.22.0). Each name here is reported by the older
+// rules exactly as it was before the slip rule existed: low, under the rule
+// name and target it always had, with no details.slip and no added sentence.
+describe('typosquat top-name slip: a letter left out is not raised', () => {
+  test.each([
+    ['lodas', 'lodash'],
+    ['lodsh', 'lodash'],
+    ['odash', 'lodash'],
+    ['expres', 'express'],
+    ['typscript', 'typescript'],
+    ['mongoos', 'mongoose'],
+    // Real packages, each one letter short of a real top name.
+    ['inherit', 'inherits'],
+    ['schedule', 'scheduler'],
+    ['accept', 'accepts'],
+    ['byte', 'bytes'],
+    ['exec', 'execa'],
+    ['mkdir', 'mkdirp'],
+    ['readdir', 'readdirp'],
+    ['mime-type', 'mime-types'],
+  ])('the omission %s of %s is low', (name, target) => {
+    const finding = only(name, { known: [name] });
+    expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: 'edit-distance', distance: 1, target });
+    expect(finding.details).not.toHaveProperty('slip');
+    expect(finding.message).toBe(
+      `"${name}" is a near-miss of "${target}" (rank ${makeCorpus().topRank(target)}). ` +
+        'Confirm the name is the package you meant to install.'
+    );
+  });
+
+  test('a low omission does not block at the default failOn', () => {
+    const findings = findingsFor('lodas').map((f) => ({ ...f, fingerprint: 'x' }) as Finding);
+    expect(findings).toHaveLength(1);
+    expect(evaluateGate(findings, BASE_CONFIG.failOn)).toEqual({ blockingMatches: 0, exitCode: 0 });
+  });
+});
+
 describe('typosquat top-name slip: every other edit stays low', () => {
+  // The whole of the rest of the name has to line up behind the slip.
+  test('a transposition followed by a different tail is not a slip', () => {
+    // "loadxh": the swap of "loadsh", then x for s. Two edits on a short
+    // name, so no rule reports it at all.
+    expect(findingsFor('loadxh')).toEqual([]);
+  });
+
+  test('a duplication followed by a different tail is not a slip', () => {
+    const finding = only('loddaxh');
+    expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: 'edit-distance', distance: 2, target: 'lodash' });
+    expect(finding.details).not.toHaveProperty('slip');
+  });
+
   test('a substituted letter is low', () => {
     const finding = only('lodarh');
     expect(finding.severity).toBe('low');
@@ -269,15 +332,19 @@ describe('typosquat top-name slip: what is left out', () => {
     }
   });
 
-  test('a target shorter than five characters is not raised', () => {
-    for (const name of ['viet', 'vit', 'vitee', 'uiud', 'uuidd']) {
-      const findings = findingsFor(name);
-      for (const finding of findings) {
-        expect(finding.severity).toBe('low');
-        expect(finding.details).not.toHaveProperty('slip');
-      }
-    }
-    // The same edits one character up the scale are raised.
+  test.each([
+    ['viet', 'character-transposition', 'vite'],
+    ['vitee', 'character-repetition', 'vite'],
+    ['uiud', 'character-transposition', 'uuid'],
+    ['uuidd', 'character-repetition', 'uuid'],
+  ])('%s, a slip of a four-character target, is reported low', (name, rule, target) => {
+    const finding = only(name);
+    expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: rule, target });
+    expect(finding.details).not.toHaveProperty('slip');
+  });
+
+  test('the same edits one character up the scale are raised', () => {
     expect(only('raect').severity).toBe('medium');
     expect(only('chlak').severity).toBe('medium');
   });
@@ -289,33 +356,47 @@ describe('typosquat top-name slip: what is left out', () => {
   });
 
   test('a target on the last raised rank is raised and the next rank is not', () => {
-    const raised = only('mongoos');
+    const raised = only('mongosoe');
     expect(raised.severity).toBe('medium');
     expect(raised.details).toMatchObject({ target: 'mongoose', targetRank: TOP_NAME_SLIP_MAX_RANK });
 
-    const past = only('webpak');
+    const past = only('wepback');
     expect(past.severity).toBe('low');
     expect(past.details).toMatchObject({ target: 'webpack', targetRank: TOP_NAME_SLIP_MAX_RANK + 1 });
-    expect(only('wepback').severity).toBe('low');
+    expect(past.details).not.toHaveProperty('slip');
     expect(only('webpackk').severity).toBe('low');
   });
 
-  test('a missing separator is a naming variant, not a slip', () => {
+  test('a missing separator is low', () => {
     const finding = only('isstream', { known: ['isstream'] });
     expect(finding.severity).toBe('low');
-    expect(finding.details).toMatchObject({ target: 'is-stream' });
+    expect(finding.details).toMatchObject({ matchedBy: 'edit-distance', target: 'is-stream' });
     expect(finding.details).not.toHaveProperty('slip');
   });
 
-  test('a missing digit is a naming variant, not a slip', () => {
-    for (const finding of findingsFor('json', { known: ['json'] })) {
-      expect(finding.severity).toBe('low');
-    }
+  test('a missing digit is low', () => {
+    const finding = only('json', { known: ['json'] });
+    expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: 'edit-distance', target: 'json5' });
+    expect(finding.details).not.toHaveProperty('slip');
   });
 
+  // Only a doubled letter is a slip.
   test('a doubled separator is low', () => {
     const finding = only('is--stream');
     expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: 'character-repetition', target: 'is-stream' });
+    expect(finding.details).not.toHaveProperty('slip');
+  });
+
+  test('a doubled digit is low', () => {
+    const finding = only('json55');
+    expect(finding.severity).toBe('low');
+    expect(finding.details).toMatchObject({ matchedBy: 'character-repetition', target: 'json5' });
+    expect(finding.details).not.toHaveProperty('slip');
+    const longer = only('es66-promise');
+    expect(longer.severity).toBe('low');
+    expect(longer.details).not.toHaveProperty('slip');
   });
 
   test('a slip inside the same scope is not raised', () => {
@@ -362,9 +443,26 @@ describe('typosquat top-name slip: it sits beside the existing mechanisms', () =
   });
 
   test('the slip is reported even where an earlier rule would have named another target', () => {
-    // "reactt" collapses onto "react" under the repetition rule as well; the
-    // slip is tried first, so the finding carries it.
-    expect(only('reactt').details).toMatchObject({ slip: 'duplication', target: 'react' });
+    // "snak_ecase" differs only in its separator from the listed
+    // "snak-ecase", which the separator rule would report, low. It is also
+    // one swap from "snake_case" in the head; the slip is tried first, so
+    // that is the target and the finding is medium.
+    const finding = only('snak_ecase');
+    expect(finding.severity).toBe('medium');
+    expect(finding.details).toMatchObject({
+      matchedBy: 'character-transposition',
+      target: 'snake_case',
+      slip: 'transposition',
+    });
+  });
+
+  test('a name that is a slip of two head names is reported against the more popular', () => {
+    const corpus = makeCorpus();
+    const first = corpus.topRank('tagno-aplha');
+    expect(first).toBeLessThan(corpus.topRank('tango-alpha') as number);
+    const finding = only('tagno-alpha');
+    expect(finding.severity).toBe('medium');
+    expect(finding.details).toMatchObject({ target: 'tagno-aplha', targetRank: first });
   });
 
   test('a long pathological name is still checked quickly', () => {

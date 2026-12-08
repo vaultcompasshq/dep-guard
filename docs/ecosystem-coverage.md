@@ -14,9 +14,11 @@ real packages reported as low typosquats. Resemblance alone cannot tell a
 sibling from a squat, which is why a resemblance match is low and outside
 the default gate; `allow` silences a reviewed name. The one resemblance that
 is medium and blocks by default is a single slipped keystroke (a swap of
-neighbours, a missing letter, a doubled letter) from one of the 500 most
-downloaded names, five characters or longer: none of the three vitest names
-above is one, and across the pinned bench repositories no name was. One sub-class
+neighbours or a doubled letter; not a missing letter) from one of the 500
+most downloaded names, five characters or longer: none of the three vitest
+names above is one, and across the pinned bench repositories no name was. A
+real package that is such a slip and is not on the popularity list is
+blocked until it is allowed. One sub-class
 has a principled answer and is not reported: a published name under the
 same npm scope as the name it resembles (`@unocss/preset-wind4` beside
 `@unocss/preset-wind3`), since only the scope's owner can publish there.

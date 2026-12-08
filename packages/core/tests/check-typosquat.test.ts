@@ -409,11 +409,11 @@ describe('typosquatCheck: scoped names compare on the differing tail', () => {
 // reports low -- visible to an auditor, out of the default gate.
 //
 // One exception, with its own file (typosquat-top-name-slip.test.ts): one
-// slipped keystroke from a name of five or more characters in the first 500
-// of the list is medium. The fifty-name fixture is all inside those ranks,
-// so the names below are each chosen to be something other than a single
-// slip: two doubled letters, a transposition of a four-character target, a
-// substitution.
+// slipped keystroke (a swap of neighbours or a doubled letter) from a name
+// of five or more characters in the first 500 of the list is medium. The
+// fifty-name fixture is all inside those ranks, so the names below are each
+// chosen to be something other than such a slip: two doubled letters, a
+// transposition of a four-character target, a substitution, an omission.
 describe('typosquatCheck: severity by confidence', () => {
   test('an alias-list match is critical', () => {
     expect(findingsFor('unused-imports')[0].severity).toBe('critical');
@@ -426,6 +426,7 @@ describe('typosquatCheck: severity by confidence', () => {
     ['character-transposition', 'jset'],
     ['keyboard-adjacency', 'reqct'],
     ['edit-distance', 'repct'],
+    ['edit-distance', 'rect'],
   ])('a %s match is low, however close the resemblance', (rule, name) => {
     const findings = findingsFor(name);
     expect(findings).toHaveLength(1);
@@ -436,7 +437,6 @@ describe('typosquatCheck: severity by confidence', () => {
   test.each([
     ['character-repetition', 'reeact'],
     ['character-transposition', 'raect'],
-    ['edit-distance', 'rect'],
   ])('a %s match that is one slip from a top name is medium', (rule, name) => {
     const findings = findingsFor(name);
     expect(findings).toHaveLength(1);

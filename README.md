@@ -80,7 +80,8 @@ see below):
   A resemblance needs a target of at least three characters (`cn` is not
   reported against `co`); the curated confusion pairs are exempt.
   One resemblance blocks at the default threshold: a new name that is one
-  slipped keystroke from one of the 500 most downloaded npm names, such as
+  slipped keystroke (two neighbouring characters swapped, or one letter
+  typed twice) from one of the 500 most downloaded npm names, such as
   `loadsh` for `lodash` (see "What a typosquat match is worth" below).
 - **Install script**: a dependency that gains the ability to run install
   scripts. Acquisition only: a version bump of a package that already ran
@@ -166,30 +167,48 @@ away from one of the 500 most downloaded names on the shipped popularity
 list:
 
 - two neighbouring characters swapped: `loadsh` for `lodash`
-- one letter left out: `lodas` for `lodash`
 - one letter typed twice: `lodassh` for `lodash`
 
-It is deliberately narrow. The target has at least five characters, so
-`viet` beside `vite` stays `low`: short names are packed with real packages
-one edit apart. The letter left out or doubled is a letter, so a missing
-hyphen or digit (`isstream` beside `is-stream`, `json` beside `json5`) is a
-naming variant and stays `low`. A name under the same scope as its target is
-never raised, since only the scope's owner can publish there. A name that is
-itself on the popularity list is never reported at all, which is what keeps
-`axios` from being a typo of `gaxios`. A substituted letter and an added
-different letter (`preact` beside `react`) stay `low`. Names further down the
-list than rank 500 stay `low` too: the list is ordered by measured weekly
-downloads, so at the time of writing `lodash`, `react`, `express` and `axios`
-are inside it and `webpack`, `moment` and `mongoose` are not. Before it was allowed
-to block, the rule was run over every package name in the lockfiles and
-manifests of the sixteen pinned bench repositories that carry npm names
-(`bench/repos.public.json`): 7137 distinct names, 1219 of them not on the
-popularity list, none raised. If it does raise a package you mean to use,
-`allow` silences it like any other typosquat finding.
+It is deliberately narrow. A letter left out (`lodas`) is not raised and
+stays `low`, because a name one letter short of a popular one is very often
+a real package: see the measurement below. The target has at least five
+characters, so `viet` beside `vite` stays `low`: short names are packed with
+real packages one edit apart. A doubled character has to be a letter, so
+`json55` beside `json5` stays `low`. A swap counts whatever the two
+characters are: a letter traded with the hyphen, digit or scope slash next to
+it (`reac-tdom` for `react-dom`) is the same slip and is raised. A name under
+the same scope as its target is never raised, since only the scope's owner
+can publish there. A name that is itself on the popularity list is never
+reported at all. A substituted letter and an added different letter (`preact`
+beside `react`) stay `low`. Names further down the list than rank 500 stay
+`low` too: the list is ordered by measured weekly downloads, so at the time
+of writing `lodash`, `react`, `express` and `axios` are inside it and
+`webpack`, `moment` and `mongoose` are not.
+
+What was measured before it was allowed to block, and what that found:
+
+- Every package name in the lockfiles and manifests of the sixteen pinned
+  bench repositories that carry npm names (`bench/repos.public.json`), 7137
+  distinct names, 1219 of them not on the popularity list: none raised.
+- A registry sweep of every slip that can be generated from the top 500
+  names, 11,227 unscoped candidates not on the list, over all three shapes a hand makes (swap, doubled
+  letter, missing letter): 266 are registered packages that are not on the
+  popularity list, and 27 of those have two thousand or more downloads a
+  week. Nearly all of them are a missing letter: `inherit` beside `inherits`
+  (about 67,000 downloads a week), `schedule` beside `scheduler`, `accept`
+  beside `accepts`, `mkdir` beside `mkdirp`. That is why a missing letter is
+  not raised.
+
+A swap or a doubled letter of a top name can still be a real package that
+is simply not on the popularity list, and such a package is blocked until
+you add it to `allow`, which silences it like any other typosquat finding.
+The exemption for listed names is doing real work here: `ttypescript`, a
+real package one doubled letter from `typescript`, is silent only because it
+is on the list, so a refresh of the list can change a verdict.
 
 Everything else the check reports (separator swaps, scope flattening,
-keyboard adjacency, edit distance, and any repeated, omitted or transposed
-character outside the rule above) is resemblance rather than a known
+keyboard adjacency, edit distance including an omitted letter, and any
+repeated or transposed character outside the rule above) is resemblance rather than a known
 confusion, and measuring it against nine well maintained public
 repositories found three findings, all of them false positives, and zero
 true positives. So those matches report at `low`: visible if you scan at
