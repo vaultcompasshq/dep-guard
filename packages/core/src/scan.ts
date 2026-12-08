@@ -41,7 +41,9 @@ import {
   probeManifestOnDisk,
   projectManifestForLockfile,
   projectReasonText,
+  hasSetupFileNames,
   listLocalNameManifests,
+  listSetupFileNamesAtRef,
   reconfirmWorkspaceLocalNames,
   relativeScanPrefix,
   resolveScanRoot,
@@ -2103,7 +2105,23 @@ export async function scan(opts: {
   // online steps never send one (names only, never judged, never a
   // confirmation). Read only when the online steps can run.
   if (resolveOnline(config, opts.online) || (isPullRequestRun && config.online)) {
-    ctx.localListing = await listLocalNameManifests(root);
+    const listing = await listLocalNameManifests(root);
+    ctx.localListing = listing.manifests;
+    ctx.diagnostics.push(...listing.diagnostics);
+    // A setup.cfg or setup.py is no manifest of the scan, so the reference
+    // side's state does not hold the names those files define there. Read
+    // them from the same trusted ref (never the tree being judged), so a
+    // name the base already defines that way is confirmed and one only
+    // the head defines is not, as for a pyproject.toml project name.
+    const referenceRef = controls !== null ? controls.ref : opts.mode.kind === 'base' ? opts.mode.ref : null;
+    if (ctx.localReference !== undefined && referenceRef !== null && hasSetupFileNames(listing.manifests)) {
+      const trusted = await listSetupFileNamesAtRef(root, referenceRef, prefix);
+      ctx.localReference = {
+        ...ctx.localReference,
+        manifests: [...ctx.localReference.manifests, ...trusted.manifests],
+      };
+      ctx.diagnostics.push(...trusted.diagnostics);
+    }
   }
   let rawFindings: Omit<Finding, 'fingerprint'>[];
   let online: OnlineRunSummary;

@@ -60,7 +60,7 @@ export function isRequirementsPath(filePath: string): boolean {
   return base.startsWith('requirements') || base.endsWith('requirements.txt') || parentBaseName(filePath) === REQUIREMENTS_DIR;
 }
 
-export function pythonManifestKind(filePath: string): PythonManifestKind | null {
+export function pythonManifestKind(filePath: string): Exclude<PythonManifestKind, 'setup'> | null {
   const base = baseName(filePath);
   if (base === PYPROJECT) {
     return 'pyproject';

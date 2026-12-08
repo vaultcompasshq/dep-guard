@@ -1702,10 +1702,14 @@ not a finding, because inventing a finding for a package the engine cannot
 name is how a gate becomes noise people learn to skip.
 
 One exit is not a finding and not a diagnostic either (0.16.0, audit B2):
-`run.couldNotRun`: `online-names-unchecked`, a `--base` or `--trust-base`
-run that left a candidate name unchecked online, and `deny-lockfile-unread`
-(0.20.0), a `--base` or `--trust-base` run with a deny list and an install
-it could not read (see the deny list section below). The run
+`run.couldNotRun`, which has three codes: `online-names-unchecked`, a
+`--base` or `--trust-base` run that left a candidate name unchecked online;
+`online-local-name-unconfirmed` (0.21.0), such a run that withheld from the
+registries a name only the head says is local, whatever `onlineUnchecked`
+says (see "A name the repository defines is never sent to a public
+registry" below); and `deny-lockfile-unread` (0.20.0), a `--base` or
+`--trust-base` run with a deny list and an install it could not read (see
+the deny list section below). In all three the run
 scanned, the report is complete, and `exitCode` is 2. It is a separate
 field precisely so that this section stays true of every diagnostic,
 including the `online-deadline-exceeded` and `online-check-unreachable`
@@ -1719,32 +1723,39 @@ install-script flag, audit mode's unreachable tamper comparisons,
 `checkSingle`'s reduced coverage, an unparseable npmrc pin, an unreadable
 resolved URL, an ambiguous lock entry selection, an unmatched ignore entry,
 a workspace directory the walk could not read, a resolved path escaping
-the repository root, a symlink chain that cycles back on itself, and
-findings dropped by a matched one all have codes. Adding a code is the cheapest possible fix for
+the repository root, a symlink chain that cycles back on itself, a file
+whose package or project name could not be read for the local-name rule,
+and findings dropped by a matched one all have codes. Adding a code is the cheapest possible fix for
 a gap, and a gap with no code is a bug even when the code that has the gap
 is correct.
 
 Current diagnostic codes: `audit-anchor-differs`,
 `audit-no-tamper-comparison`, `check-single-name-only`,
-`classification-input-unread`, `delta-ambiguous-lock-entry`, `delta-new-lock-entries`,
-`ignore-path-dropped`, `ignore-path-project-kept`,
-`ignore-path-unmatched`, `lockfile-binary-skipped`,
-`lockfile-downgrade-acknowledged`, `lockfile-format-manifest-only`,
-`lockfile-missing`, `lockfile-nested-changed`, `lockfile-nested-ignored`,
-`lockfile-not-read`, `lockfile-unread-comparison-side`,
-`lockfile-unread-sibling`,
-`manifest-alias-empty`, `multiple-lockfiles`, `npm-lockfile-invalid-entry`,
+`classification-input-unread`, `delta-ambiguous-lock-entry`,
+`delta-new-lock-entries`, `delta-unknown-earlier-entry`,
+`deny-entries-unread`, `deny-entry-kept-from-comparison-side`,
+`deny-head-config-invalid`, `deny-kept-over-baseline`,
+`deny-lockfile-acknowledged`, `deny-lockfile-unread`,
+`deny-nothing-to-judge`, `deny-overrides-allow`, `deny-review-overdue`,
+`ignore-path-dropped`, `ignore-path-project-kept`, `ignore-path-unmatched`,
+`local-name-file-unread`, `local-name-listing-unread`,
+`lockfile-binary-skipped`, `lockfile-downgrade-acknowledged`,
+`lockfile-format-manifest-only`, `lockfile-missing`,
+`lockfile-nested-changed`, `lockfile-nested-ignored`,
+`lockfile-nested-removed`, `lockfile-not-read`, `lockfile-outside-prefix`,
+`lockfile-unread-comparison-side`, `lockfile-unread-sibling`,
+`manifest-alias-empty`, `manifest-skipped-dirname`, `manifest-unparsed`,
+`multiple-lockfiles`, `npm-lockfile-invalid-entry`,
 `npm-lockfile-unverifiable-name`, `npm-lockfile-v1`,
 `npmrc-pin-unparseable`, `online-check-unreachable`,
-`online-deadline-exceeded`,
+`online-deadline-exceeded`, `online-local-name-not-sent`,
 `path-outside-root`, `pnpm-lockfile-invalid-entry`,
-`pnpm-multi-document-lockfile`,
-`pnpm-no-install-script-flag`, `publish-age-allowed`,
-`publish-age-package-unknown`, `publish-age-private-origin-skipped`,
-`publish-age-version-unknown`, `pypi-names-not-checked`,
-`pypi-private-index-skipped`, `python-lockfile-unreadable`,
-`python-index-unread-comparison-side`, `python-name-invalid`,
-`python-workspace-unconfirmed`,
+`pnpm-multi-document-lockfile`, `pnpm-no-install-script-flag`,
+`publish-age-allowed`, `publish-age-package-unknown`,
+`publish-age-private-origin-skipped`, `publish-age-version-unknown`,
+`pypi-names-not-checked`, `pypi-private-index-skipped`,
+`python-index-unread-comparison-side`, `python-lockfile-unreadable`,
+`python-name-invalid`, `python-workspace-unconfirmed`,
 `registered-squat-private-origin-skipped`, `requirements-line-unread`,
 `symlink-cycle`, `symlinked-input-comparison-side`,
 `tamper-resolution-unreadable`,
@@ -1752,14 +1763,24 @@ Current diagnostic codes: `audit-anchor-differs`,
 `unknown-package-private-origin-skipped`,
 `unknown-package-private-scope-skipped`, `workspace-dir-unreadable`,
 `workspace-duplicate-directory`, `workspace-glob-unsupported`,
-`workspace-pattern-unread-comparison-side`.
+`workspace-link-unconfirmed`, `workspace-pattern-unread-comparison-side`.
 
-This list is hand-maintained, not compile-checked -- `Diagnostic.code` is
-typed `string`, so a new code compiles and runs without ever being added
-here. It has to be re-verified against the code (grep git-source.ts and
-the checks for every string literal assigned to a diagnostic's `code`)
-whenever a code is added, rather than trusted as current because it is
-checked in.
+This list is compared with the code by
+`scripts/tests/invariants-diagnostic-codes.test.mjs`, in both directions:
+every value a `code:` property is given anywhere under `packages/*/src` (a
+string literal, or a constant declared as one) must be listed here or be
+one of the few the test names as not a diagnostic, and every code listed
+here must be found that way. `Diagnostic.code` is still typed `string`, so
+that test is the only check there is, and it reads `code:` properties and
+nothing else: a code that reached a diagnostic some other way (assembled
+from parts, or handed over as a bare argument) would be invisible to it and
+would still have to be added here by hand. Three codes a `code:` property
+carries are left out because none is a diagnostic: `online-names-unchecked`
+and `online-local-name-unconfirmed` are `run.couldNotRun` codes and are
+never pushed as diagnostics (`deny-lockfile-unread` is both, and is
+listed), and `audit-limits` is the label the text report gives the line it
+folds an audit run's limits into. The codes a thrown `DepGuardError`
+carries are exit 2 reasons, not diagnostics, and are not listed either.
 
 ## A suppressed decision is reported, allow among them, and every count prints even at zero
 
@@ -4689,7 +4710,7 @@ exclusion lives in the steps' own candidate filters (`candidates.ts`,
 publish-age's `workspaceLocalNames`), which the offline checks share, so a
 mutation there moves offline findings too.
 
-## A name the repository defines is never sent to a public registry (unreleased)
+## A name the repository defines is never sent to a public registry (0.21.0)
 
 Found in review: in ordinary mode `--online` sent an npm workspace
 sibling's name to registry.npmjs.org whenever no read npm lockfile
@@ -4711,7 +4732,11 @@ A private monorepo's package names are confidential.
   sign that the repository defines the name, stops the name from being
   SENT (`online/local-names.ts`, `npmLocalReason` and `pypiLocalReason`).
 - **What counts as local**, read from the judged side: the `name` of any
-  package.json the run read; the project name of any pyproject.toml; any
+  package.json the run read; the project name of any pyproject.toml; the
+  `[metadata]` `name` of any listed setup.cfg and the string literal any
+  listed setup.py passes as `name=` to a `setup(` call (0.22.1, see
+  the setup.cfg and setup.py entries below; 0.21.0 and 0.22.0 read neither
+  file); any
   name a uv path, editable or workspace source names, confirmed or not;
   any Python lockfile entry installed from a local directory or file; any
   name mapped onto a named index that is not PyPI or that no file
@@ -4762,11 +4787,109 @@ A private monorepo's package names are confidential.
   `--staged` run, where `trustState` is null), else the `--base` side on a
   `--base` run, else empty.
 - **What withholds, widely (round 3).** `listLocalNameManifests` in
-  `git-source.ts` reads every tracked `package.json` and `pyproject.toml`
-  at the git root, whatever the scan prefix and `SKIP_DIR_NAMES`
+  `git-source.ts` reads every `package.json`, `pyproject.toml`,
+  `setup.cfg` and `setup.py` (`LOCAL_NAME_FILES`; the last two since 0.22.1)
+  that `git ls-files --cached --others --exclude-standard` lists at the git
+  root, whatever the scan prefix and `SKIP_DIR_NAMES`
   (`node_modules` excepted), into `CheckContext.localListing`. It feeds
   `localNamesOf` only: never a check, never the reference side, never a
-  confirmation.
+  confirmation. Since 0.22.1 the listing is the one the scan's own working
+  tree uses (`listWorkingTreeFiles`): tracked files and untracked files git
+  does not ignore. Through 0.22.0 it was `--cached` alone, so a
+  `package.json` or `pyproject.toml` not yet added was covered only where
+  the scan itself read it, and a new `setup.py` would not have been
+  covered at all. A listed path that is not in the working tree (a tracked
+  file deleted there) defines nothing and is not reported.
+- **setup.cfg and setup.py are read for a name, statically (0.22.1;
+  audit 2026-12-08, M1).** 0.21.0 and 0.22.0 read a Python project name
+  from pyproject.toml only, so a project named in setup.cfg or setup.py
+  and depended on from a requirements file was still requested from
+  pypi.org, with no diagnostic. The files read for local names are now
+  exactly four: `package.json`, `pyproject.toml`, `setup.cfg`, `setup.py`.
+  Neither new file is a dependency manifest (`install_requires` is not
+  read) and Python is never run (`python-setup-files.ts`).
+  `readSetupCfgName` reads the `name` of the `[metadata]` section by
+  configparser's rules: `=` or `:` delimits, the key is case-insensitive
+  and the section name is not, a line starting with `#` or `;` is a
+  comment, and quotes and a trailing comment are part of the value. Lines
+  end at `\r\n`, a lone `\r` or `\n` (Python's universal newlines; a
+  CR-only file read as one line was a silent miss), and whitespace is the
+  set Python's `str.strip()` removes (`PYTHON_WHITESPACE`: U+001C to
+  U+001F and U+0085 included, U+FEFF not), never JavaScript's `trim()`.
+  `readSetupPyName` reads a `name=` keyword at the top level of a call to
+  `setup(`, `setuptools.setup(` or `core.setup(` whose value is exactly one
+  plain string literal (single, double or triple quoted, `u` or `r` prefix
+  allowed); comments, other strings and nested calls are skipped by a
+  tokenizer, not a regular expression over the file. It is one pass over
+  the tokens with a stack of open brackets, so nested `setup(` calls cost
+  nothing extra, and a file of more than `MAX_PYTHON_TOKENS` (100,000)
+  tokens is unread. A name read either
+  way is validated and normalised exactly as a pyproject.toml project name
+  is (`isValidPythonName`, `normalizePypiName`: case folded, runs of `-`,
+  `_` and `.` one hyphen).
+- **A name that cannot be read statically is not guessed (0.22.1).**
+  Unread in setup.cfg: an `attr:` or `file:` directive, a value continued
+  on an indented line, a value that is not a valid project name (a quoted
+  one, one with a trailing comment, `%(...)s`), two different `[metadata]`
+  names, a `[DEFAULT]` name a nameless `[metadata]` would inherit. Unread
+  in setup.py: a `name=` that is a variable, a call, an f-string, bytes, a
+  concatenation, adjacent literals or a parenthesised literal; a literal
+  that is not a valid name; `**` arguments with no literal `name=`; calls
+  that do not agree on one name; a string or call that never closes;
+  brackets that do not balance; a `lambda` directly among a `setup(`
+  call's arguments (its parameter list holds commas and `name=...`
+  defaults that are not the call's keywords); any non-ASCII or control
+  character outside a string or comment (Python normalises identifiers, so
+  a fullwidth `name` is `name`); an f-string whose replacement field does
+  not close inside the token (since Python 3.12 a field may hold the quote
+  that opened the string, which would end this reader's token early); and
+  no `name=` at all, unless a setup.cfg or pyproject.toml in the same
+  directory declares the name (the `setup()` shim) or is itself reported.
+  A `name` under any other setup.cfg section, and a setup.cfg with no
+  `[metadata]` name, define nothing and are not reported.
+- **Unread is a diagnostic, never silence and never a could-not-run
+  (0.22.1; audit 2026-12-08, M1 and L8).** Every file in the listing
+  that contributes no name because it is not a regular file (a symlink the
+  fallback walk passes over is handed to the reader for this, so it is
+  reported outside a repository as it is inside one), is over 1
+  MiB, cannot be read, does not parse (package.json, pyproject.toml), or
+  has an unread name as above is named with its reason in one
+  `local-name-file-unread` diagnostic (ten files, then a count), which
+  says the name is not withheld and points at `internalPrefixes`. When
+  `git ls-files` itself fails, the same four file names are found by the
+  directory walk the working tree already falls back to outside a
+  repository (`walkFiles`: no `node_modules`, no `.git`, no symlinks);
+  before, a failed listing returned nothing and said nothing. A directory
+  that is not a repository is the ordinary case of that, the walk is the
+  complete answer there, and nothing is reported.
+  `local-name-listing-unread` is raised only when there is a gap: the
+  directory is a repository (`git rev-parse --show-toplevel` answers) and
+  its listing failed anyway, or the walk could not read a directory, which
+  it names. Neither diagnostic sets `run.couldNotRun`, on any kind of
+  run. The existing outcomes for a name the run could not vouch for
+  (`local-name`, `local-name-unconfirmed`, exit 2) are entries in a
+  per-name list, and here there is no name to enter; and the gap is the
+  opposite of an unchecked name: the name is sent and checked, so no
+  verdict rests on a check that did not run. What is lost is
+  confidentiality, which is what the diagnostic states, by the rule in
+  "Diagnostics never change the exit code" that a coverage gap owes a
+  code. The precedent mirrored is `manifest-unparsed` for a file under
+  `ignorePaths`, and `python-lockfile-unreadable`.
+- **The reference side reads the same two files from the trusted ref
+  (0.22.1).** A setup.cfg or setup.py is not a manifest of the scan, so
+  `RepoState.manifests` of the reference side does not hold their names.
+  When the judged listing found such a name on a `--base` or
+  `--trust-base` run, `scan` appends `listSetupFileNamesAtRef` to
+  `localReference.manifests`: the setup.cfg and setup.py names at the trust
+  base (else the `--base` ref), read through git, under the scan prefix and
+  outside `SKIP_DIR_NAMES`, which is where that side's pyproject.toml
+  files are read. A symlink there is not followed, and a file that cannot
+  be read or whose name is unread adds nothing. So a setup.cfg or setup.py
+  name the base already defines stays `local-name`, and one only the head
+  defines (a file it adds, or a name it changes) is
+  `local-name-unconfirmed` and exits 2 under `"onlineUnchecked": "note"`,
+  exactly as for a pyproject.toml project name. A ref that cannot be
+  listed confirms nothing and raises `local-name-listing-unread`.
 - **Per name, not per anchor.** One local anchor withholds a Python name
   for every anchor it has, since the request would carry the same name.
 - **Cost, accepted.** A public package that shares a local name (a fixture
@@ -4775,7 +4898,13 @@ A private monorepo's package names are confidential.
   and sending on a guess costs a private name whenever the guess is wrong.
 - **Not covered.** `dep-guard check <name>` has no repository side
   (`checkSingle` builds no judged side), so a name typed there is sent as
-  before.
+  before. A Python project whose name only running code can produce (a
+  dynamic setup.py `name=`, a setup.cfg `attr:` or `file:` directive) is
+  sent when a manifest depends on it; `local-name-file-unread` names the
+  file, and a `pypi:` entry in `internalPrefixes` keeps the name off the
+  wire. No other file is read for a name: not a `PKG-INFO`, an
+  `*.egg-info` directory, a conda recipe, or a package inside a git
+  submodule (one entry in the listing).
 
 Tests (`online-local-names.test.ts`): `L1 audit: the sibling name is sent
 nowhere, and is unchecked with the reason local-name`, `L2 pull request:
@@ -4802,6 +4931,42 @@ downgradable. Changed by this rule (`scan-pypi.test.ts`):
 every test that asserted such a name was looked up now asserts it was not
 sent and is unchecked with `local-name`, and the exemption tests still
 assert the name stays a candidate.
+
+setup.cfg and setup.py tests (describe `a Python project name declared in
+setup.cfg or setup.py`, same file): `P1 a setup.cfg [metadata] name is not
+sent from a requirements file elsewhere`, `P2 a setup.py string literal
+name is not sent, compared by its normalised form`, `P3 a setup.cfg
+outside the scan prefix and one under a skipped directory name still
+withhold`, `P4 a dynamic setup.py name is not guessed: nothing is withheld
+for it, and a diagnostic names the file`, `P5 a setup.cfg attr: directive
+and a setup.py with no name beside nothing are each named once`, `P6 pull
+request, a setup.cfg only the head adds under the name of a requirement it
+adds: exit 2 under "note"`, `P7 pull request, a setup.py only the head
+adds: exit 2 under "note"`, `P8 pull request, a base setup.cfg the head
+renames to a requirement it adds confirms nothing`, `P9 control: a
+setup.cfg project the base already defines is withheld, and "note"
+downgrades it`, `P10 control: the same for a base setup.py, and without
+"note" it is the ordinary online-names-unchecked`, `P11 a tracked
+package.json that is not JSON is named instead of silently contributing
+nothing`, `P12 a directory that is not a repository: the name is withheld
+from a directory walk, with no listing note`, `P12b a repository whose
+tracked listing cannot be read says so, and still withholds what the walk
+finds`, `P12c outside a repository, a directory the walk cannot read is a
+gap and is named`, `P13 control: a repository with no such file raises
+neither diagnostic`, `P14 an untracked, not ignored setup.py is read like
+an untracked pyproject.toml: its name is withheld`, `P15 a tracked file
+deleted from the working tree defines nothing there and is not reported`,
+`P16 a symlinked setup.cfg is reported as not a regular file inside a
+repository and outside one`. The two readers are pinned case by case in
+`python-setup-files.test.ts`. An unlistable reference ref is pinned in
+`online-local-names-ref-unlisted.test.ts`, which calls the real
+`listSetupFileNamesAtRef` with a ref that does not exist: `U1 the reader
+itself: no name is confirmed, and the note names the ref` and `U2 a
+setup.cfg name the base defines too is then local-name-unconfirmed: exit 2
+under "note"`. Mutation, applied
+alone and reverted: `LOCAL_NAME_FILES` without `setup.cfg` and `setup.py`
+(the 0.22.0 behaviour) turns every P test red except P11 and P13 (run
+before P12b and P12c were added).
 
 Mutation, applied alone and reverted: `npmLocalReason` and
 `pypiLocalReason` returning null (the pre-fix behaviour) turns L1 to L3
@@ -5823,7 +5988,7 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   still matched by the older rules and reported low exactly as before.
 - **A swap has no character bound.** Any two adjacent, different characters
   count, a letter traded with the hyphen, digit or scope slash beside it
-  included (`reac-tdom`, `es-6promise`, `@babelc/ore`): it is the same
+  included (`reac-tdom`, `pars5e`, `@babelc/ore`): it is the same
   keystroke slip, and no name on the popularity list is a swap of any kind
   of a top-500 name, so the bound would buy nothing measured. Pinned by the
   `the transposition %s of %s is medium` cases.

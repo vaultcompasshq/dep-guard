@@ -11,7 +11,8 @@
 //   - online-disabled: online lookups were turned off on the command line
 //     while the config that governs the run requires them;
 //   - local-name: the repository defines the name itself (a package.json
-//     "name", a Python project name, a uv path or workspace source, a name
+//     "name", a Python project name from a pyproject.toml, a setup.cfg or a
+//     setup.py, a uv path or workspace source, a name
 //     from an index no trusted declaration covers), so it is never sent to
 //     a public registry, and no exemption covered it either
 //     (online/local-names.ts);
@@ -130,8 +131,8 @@ export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): stri
     'A pull request cannot turn an online check off by claiming a name is local, and "onlineUnchecked": ' +
     '"note" does not cover this. For a real workspace package, commit the npm lockfile that links it in ' +
     'the same directory, or land the package, its [tool.uv.sources] entry or its package index declaration ' +
-    'on the base branch first. If the name only collides with a package.json or pyproject.toml that is not ' +
-    'a package you install (a test fixture, say), rename that file\'s package name, or keep it under a ' +
+    'on the base branch first. If the name only collides with a package.json, pyproject.toml, setup.cfg or ' +
+    'setup.py that is not a package you install (a test fixture, say), rename that file\'s package name, or keep it under a ' +
     'node_modules directory, the only path the repository-wide name listing skips'
   );
 }

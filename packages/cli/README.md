@@ -116,9 +116,13 @@ versions:
 - `1` -- findings at or above the threshold.
 - `2` -- something went wrong: an unreadable corpus, an invalid config, a
   bad flag. A gate that cannot read its own inputs fails closed rather than
-  reporting clean. A `--base` or `--trust-base` run that left a candidate
-  name unchecked by an online check also exits `2`, with a full report,
-  unless `onlineUnchecked` is set to `"note"`.
+  reporting clean. A `--base` or `--trust-base` run also exits `2`, with a
+  full report, in three cases: it left a candidate name unchecked by an
+  online check, unless `onlineUnchecked` is set to `"note"`; it kept off
+  the registries a name only the pull request says is local, whatever
+  `onlineUnchecked` is set to; or the config has a deny list and the run
+  could not read what a project installs, unless `denyUnreadLockfiles` is
+  set to `"note"`.
 
 Set the threshold with `--fail-on critical|high|medium|low|none`. The
 default is `medium`. Other diagnostics never move the exit code.
@@ -223,7 +227,10 @@ question they answer late or not at all. Run it alongside them.
 
 Lockfile coverage is honest per format rather than uniform, and a scan says
 in a diagnostic where a format cannot answer: `package-lock.json` v2 and v3
-are fully covered; `pnpm-lock.yaml` v9+ is covered except install scripts,
+are read entry by entry, with one limit on install scripts: the lockfile's
+`hasInstallScript` flag is all dep-guard reads, so a package npm builds
+because its tarball contains a `binding.gyp` is not reported when the flag
+is left off; `pnpm-lock.yaml` v9+ is covered except install scripts,
 which the format stopped recording, so additions to `onlyBuiltDependencies`
 are read instead; `yarn.lock` and `bun.lock` get manifest-level checks only;
 `bun.lockb` is skipped as an undocumented binary format.

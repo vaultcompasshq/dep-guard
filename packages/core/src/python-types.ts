@@ -95,7 +95,10 @@ export interface PythonIncludeRef {
   line: number;
 }
 
-export type PythonManifestKind = 'requirements' | 'pyproject' | 'pipfile' | 'uv-toml';
+// 'setup' is a setup.cfg or setup.py read for its project name alone
+// (git-source.ts, listLocalNameManifests). It is never a scanned manifest:
+// pythonManifestKind never returns it, and no dependency is read from one.
+export type PythonManifestKind = 'requirements' | 'pyproject' | 'pipfile' | 'uv-toml' | 'setup';
 
 export interface PythonManifestInfo {
   kind: PythonManifestKind;

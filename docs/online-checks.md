@@ -30,7 +30,9 @@ needs no reminder that it was excluded.
 No online check sends a name the repository defines itself, npm or
 Python: the `name` of any `package.json` the run read (a workspace sibling
 with no npm lockfile to confirm the link included), the project name of
-any `pyproject.toml`, a name a `[tool.uv.sources]` path, editable or
+any `pyproject.toml`, the `[metadata]` `name` of any `setup.cfg`, a string
+literal any `setup.py` passes as `name=` to `setup()`, a name a
+`[tool.uv.sources]` path, editable or
 workspace source names, a Python lockfile entry installed from a local
 directory, and a name mapped onto or recorded from an index other than
 PyPI that no trusted declaration covers. Such a name is not exempt either:
@@ -42,18 +44,62 @@ run it exits 2 unless `onlineUnchecked` is `"note"`. A public package that
 happens to share a local name (a fixture `package.json` named after it) is
 withheld too.
 
+The files read for a local name are exactly four: `package.json`,
+`pyproject.toml`, `setup.cfg` and `setup.py` (0.21.0 and 0.22.0 read only
+the first two, so a project named in `setup.cfg` or `setup.py` was still
+requested from pypi.org). They are read as text and nothing is run, and
+the rule for both readers is that an uncertain name is unread, never
+guessed and never silently treated as absent. A
+Python name is compared in its normalised form whichever file it comes
+from: case folded, and any run of `-`, `_` and `.` one hyphen. What cannot
+be read that way is not guessed:
+
+- In `setup.cfg`, only `name` under `[metadata]` counts. A `name` under any
+  other section is ignored. A name given as an `attr:` or `file:`
+  directive, continued over several lines, wrapped in quotes or followed by
+  a comment on the same line (ini values have neither) is unread.
+- In `setup.py`, only a `name=` keyword of the `setup(` call whose value is
+  one string literal counts, in single, double or triple quotes. A
+  variable, a call, an f-string, a concatenation, `**kwargs` with no
+  literal `name=`, a `lambda` directly among the call's arguments, or two
+  `setup(` calls that disagree is unread. So is the whole file when it has
+  a non-ASCII or control character outside a string or comment (Python
+  treats a fullwidth `name` as `name`), an f-string whose replacement field
+  does not close within the string token, brackets that do not balance, or
+  more than 100,000 tokens. A
+  `setup.py` with no `name=` is unread too, unless a `setup.cfg` or
+  `pyproject.toml` beside it declares the name.
+- A `package.json` that is not JSON, a `pyproject.toml` that does not
+  parse, and any of the four that is over 1 MiB, unreadable or not a
+  regular file (a symlink, inside a repository or outside one) is unread.
+
+An unread name is not withheld: if a manifest depends on it, it is sent.
+The run says so in one `local-name-file-unread` diagnostic naming each
+file and why, and the exit code does not change, on a pull-request run
+either: no check was skipped, so there is no verdict to protect, only a
+name to keep private. To keep it off the wire, list it under
+`internalPrefixes` (`"pypi:acme-"` for a Python name). Outside a git
+repository the four file names are found by a directory walk of the
+scanned root, which is the complete answer there and is not reported. A
+`local-name-listing-unread` diagnostic is raised only when there is a gap:
+the directory is a repository and `git ls-files` failed anyway (the walk is
+used then too), or the walk could not read a directory. It says a name
+defined in a file the walk did not reach is not withheld.
+
 On a `--base` or `--trust-base` run, who says the name is local matters. A
 name confirmed by data the run trusts keeps the reason `local-name`: a read
 npm lockfile that confirms the workspace link, a Python lockfile entry that
 resolves to a local directory or file, or the reference side (the trust
-base, else the `--base` side) defining it locally by the same rules. npm
+base, else the `--base` side) defining it locally by the same rules, a
+`setup.cfg` or `setup.py` name it defines included. npm
 registered-squat and publish-age accept only the lockfile confirmation. A
 name only the head says is local gets the reason `local-name-unconfirmed`,
 and the run exits 2 with `run.couldNotRun` code
 `online-local-name-unconfirmed`, which `"onlineUnchecked": "note"` does not
-downgrade: otherwise a pull request could add a `package.json` named after
-a malicious dependency, or an index mapping for it, and turn its online
-checks into a note. Resolve it by committing the npm lockfile that links
+downgrade: otherwise a pull request could add a `package.json`,
+`pyproject.toml`, `setup.cfg` or `setup.py` named after a malicious
+dependency, or an index mapping for it, and turn its online checks into a
+note. Resolve it by committing the npm lockfile that links
 the workspace package, or by landing the package, its `[tool.uv.sources]`
 entry or its index declaration on the base branch first.
 
@@ -66,16 +112,17 @@ directory or file is inside the repository, and the reference side's copy
 of the lockfile records the same entry. The reference side is the trust
 base whenever `--trust-base` is given, the `--base` side on a `--base`
 run, and never HEAD on a `--staged` run. What is withheld is wide: names
-come from every `package.json` and `pyproject.toml` in the repository's
-tracked listing, outside the scan prefix and under skipped directory names
+come from every `package.json`, `pyproject.toml`, `setup.cfg` and
+`setup.py` in the repository's working tree, tracked or untracked and not
+ignored by git (the listing the scan itself uses), outside the scan prefix and under skipped directory names
 such as `vendor/` and `build/` included (`node_modules` excepted); those
 files are read for names only and never confirm one. publish-age confirms
 a name only when the trusted reference side already links it in the same
 lockfile directory; a registry-resolved entry is never evidence by itself.
 
 The trade-off is fail-closed, on purpose: on a `--base` or `--trust-base`
-run, a new npm dependency whose name equals the `name` of any tracked
-`package.json`, a test fixture included, exits 2 even under
+run, a new npm dependency whose name equals the `name` of any
+`package.json` in the repository, a test fixture included, exits 2 even under
 `"onlineUnchecked": "note"`. There is no config escape. If the colliding
 file is not a package you install, rename its package name, or keep it
 under a `node_modules` directory, the only path the name listing skips.
