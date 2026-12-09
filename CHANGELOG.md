@@ -14,6 +14,7 @@ GitHub release notes, which are generated from the commit history.
 
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.0.0, and the gate devDependencies move to dep-guard 0.22.1, vault-guard 1.15.0 and intent-guard 1.11.0, the versions conductor 1.0.0 installs by default.
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.1. The conductor, vault-guard and intent-guard pins are unchanged.
+- Documentation only, from the 2026-12-09 docs audit (no behaviour change). The README's workflow example pins the Action by full commit SHA with the tag as a comment, as conductor's README advises.
 
 ## [0.22.1] - 2026-12-08
 
