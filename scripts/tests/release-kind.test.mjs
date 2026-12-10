@@ -1077,6 +1077,122 @@ describe('.github/workflows hardening', () => {
     }
     expect(total).toBeGreaterThan(0);
   });
+
+  // The 2026-12-09 audit's M2. In a job that runs the conductor action,
+  // nothing before that step may run code from the pull request: no
+  // install, build, test or repository script, no local action, and no
+  // dependency cache restore. An install runs the head's own root lifecycle
+  // scripts, which can write GITHUB_ENV or GITHUB_PATH before the gates
+  // start. This is an allowlist, not a denylist: a step before the action
+  // is a checkout, a setup-node with no cache, or a run step named in
+  // PRE_GATE_RUN_STEPS, so a new step there is added here on purpose.
+  const PRE_GATE_RUN_STEPS = new Set(['Refuse pull requests with bot co-author trailers']);
+
+  // The steps of one job section from jobSections, as text with comment
+  // lines removed. A step starts at a list item at the indentation of the
+  // first one, so the lines of a run: block are never read as a new step.
+  function stepBlocks(job) {
+    const lines = job.split('\n').filter((line) => !line.trim().startsWith('#'));
+    const at = lines.findIndex((line) => /^[ \t]*steps:[ \t]*$/.test(line));
+    if (at === -1) return [];
+    const blocks = [];
+    let dash = null;
+    for (const line of lines.slice(at + 1)) {
+      const item = /^([ \t]*)-[ \t]/.exec(line);
+      if (item !== null && (dash === null || item[1].length === dash)) {
+        dash = item[1].length;
+        blocks.push([line]);
+      } else if (blocks.length > 0) {
+        blocks[blocks.length - 1].push(line);
+      }
+    }
+    return blocks.map((block) => block.join('\n'));
+  }
+
+  function stepKey(block, key) {
+    const match = new RegExp(`^[ \\t]*(?:-[ \\t]+)?${key}:[ \\t]*(.*)$`, 'm').exec(block);
+    if (match === null) return null;
+    return match[1].replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+  }
+
+  // null when the job does not run the conductor action; otherwise the
+  // steps before it that are not allowed there.
+  function stepsBeforeGatesNotAllowed(job) {
+    const steps = stepBlocks(job);
+    const at = steps.findIndex((block) =>
+      (stepKey(block, 'uses') ?? '').startsWith('vaultcompasshq/conductor@')
+    );
+    if (at === -1) return null;
+    return steps
+      .slice(0, at)
+      .filter((block) => {
+        const uses = stepKey(block, 'uses');
+        const run = stepKey(block, 'run');
+        if (uses !== null && run === null) {
+          if (uses.startsWith('actions/checkout@')) return false;
+          if (uses.startsWith('actions/setup-node@')) {
+            return (
+              stepKey(block, 'cache') !== null ||
+              stepKey(block, 'cache-dependency-path') !== null ||
+              stepKey(block, 'package-manager-cache') !== 'false'
+            );
+          }
+          return true;
+        }
+        if (run !== null && uses === null) return !PRE_GATE_RUN_STEPS.has(stepKey(block, 'name'));
+        return true;
+      })
+      .map((block) => stepKey(block, 'name') ?? stepKey(block, 'uses') ?? stepKey(block, 'run') ?? block.trim().split('\n')[0]);
+  }
+
+  it('runs nothing from the pull request before the conductor action in any job', () => {
+    let total = 0;
+    for (const name of workflowNames()) {
+      for (const job of jobSections(readWorkflow(name))) {
+        const bad = stepsBeforeGatesNotAllowed(job);
+        if (bad === null) continue;
+        total += 1;
+        const id = job.split('\n')[0].trim();
+        expect({ name, id, bad }).toEqual({ name, id, bad: [] });
+      }
+    }
+    // The guardrails job in ci.yml at least, so this cannot pass by finding
+    // no conductor step at all.
+    expect(total).toBeGreaterThan(0);
+  });
+
+  it('goes red on an install, a pnpm setup, a dependency cache and a local action before the gates', () => {
+    const job = (...steps) =>
+      [
+        '  guardrails:',
+        '    steps:',
+        '    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
+        ...steps,
+        '    - name: Run the guardrail gates',
+        '      uses: vaultcompasshq/conductor@f84527160ff9ae193dc8225893ce5fb4f1ff0e40 # v1.0.0',
+        '    - name: Test after the gates',
+        '      run: pnpm install --frozen-lockfile && pnpm test',
+        '',
+      ].join('\n');
+    const nodeOk = [
+      '    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0',
+      '      with:',
+      '        node-version: 22.x',
+      '        package-manager-cache: false',
+    ];
+    expect(stepsBeforeGatesNotAllowed(job(...nodeOk))).toEqual([]);
+    expect(stepsBeforeGatesNotAllowed(job(...nodeOk, '    - name: Install', '      run: pnpm install --frozen-lockfile'))).toEqual(['Install']);
+    expect(stepsBeforeGatesNotAllowed(job('    - run: node scripts/x.mjs'))).toEqual(['node scripts/x.mjs']);
+    expect(stepsBeforeGatesNotAllowed(job('    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1'))).toHaveLength(1);
+    expect(stepsBeforeGatesNotAllowed(job('    - uses: ./.github/actions/setup'))).toEqual(['./.github/actions/setup']);
+    expect(stepsBeforeGatesNotAllowed(job(...nodeOk, "        cache: 'pnpm'"))).toHaveLength(1);
+    expect(stepsBeforeGatesNotAllowed(job(...nodeOk.slice(0, 3)))).toHaveLength(1);
+    // A run step on the allowlist is refused once its name changes.
+    expect(stepsBeforeGatesNotAllowed(job('    - name: Refuse pull requests with bot co-author trailers', '      run: echo ok'))).toEqual([]);
+    expect(stepsBeforeGatesNotAllowed(job('    - name: Something else', '      run: echo ok'))).toEqual(['Something else']);
+    // A job with no conductor step is not this rule's business.
+    expect(stepsBeforeGatesNotAllowed('  ci:\n    steps:\n    - run: pnpm install\n')).toBeNull();
+  });
 });
 
 // The script half: argument handling, the real spawn of an npm-shaped
