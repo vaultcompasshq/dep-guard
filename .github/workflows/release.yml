@@ -500,7 +500,9 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     # Approval gate for the publish. The environment is created in the
-    # repository settings and the npm trusted publisher is bound to it.
+    # repository settings. The npm trusted publisher is bound to this
+    # workflow file only; no environment binding is configured on the npm
+    # side, so npm itself does not require this approval.
     environment: npm-publish
     permissions:
       contents: read
