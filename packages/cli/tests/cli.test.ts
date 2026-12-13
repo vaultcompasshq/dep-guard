@@ -566,6 +566,12 @@ describe('commander usage errors exit 2, not 1', () => {
     // Any other unknown flag gets no such hint.
     const other = await runCli(['scan', '--bogus-flag'], repo);
     expect(other.stderr).not.toContain('--format json');
+    // Nor does init, which has --json and no --format: "--json=true" is
+    // unknown there, and "--format json" would be rejected too.
+    const init = await runCli(['init', '--json=true'], repo);
+    expect(init.exitCode).toBe(2);
+    expect(init.stderr).toContain("unknown option '--json=true'");
+    expect(init.stderr).not.toContain('--format json');
   }, CLI_TIMEOUT_MS);
 
   test('a flag missing its value', async () => {

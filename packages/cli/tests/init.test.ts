@@ -807,7 +807,9 @@ describe('the generated hook, run under /bin/sh', () => {
     const blocked = runHook(nativeHookPath(dir), makeStubBin(1));
     expect(blocked.status).toBe(1);
     expect(blocked.stderr).not.toContain('--no-verify');
+    expect(blocked.stderr).toContain('fix or remove what it names');
     expect(blocked.stderr).toContain('"allow" in .dep-guard.json');
+    expect(blocked.stderr).toContain('never lockfile-tamper or a deny-list finding');
     expect(blocked.stderr.split('\n').filter((l) => l.trim().length > 0)).toHaveLength(1);
 
     const notRun = runHook(nativeHookPath(dir), makeStubBin(2));
@@ -815,6 +817,7 @@ describe('the generated hook, run under /bin/sh', () => {
     expect(notRun.stderr).not.toContain('--no-verify');
     expect(notRun.stderr).not.toContain('allow');
     expect(notRun.stderr).toContain('could not run');
+    expect(notRun.stderr).toContain('fix the error above and commit again');
   });
 
   test('passes exit 1 (blocking findings) through unchanged', () => {
