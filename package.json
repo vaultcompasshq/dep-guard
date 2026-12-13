@@ -1,6 +1,6 @@
 {
   "name": "@vaultcompass/dep-guard-monorepo",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "engines": {
@@ -28,7 +28,7 @@
     "@jest/globals": "^30.5.2",
     "@types/jest": "^30.0.0",
     "@types/node": "^22.19.0",
-    "@vaultcompass/conductor": "1.0.0",
+    "@vaultcompass/conductor": "1.2.0",
     "@vaultcompass/dep-guard": "0.22.1",
     "@vaultcompass/intent-guard": "1.11.0",
     "@vaultcompass/vault-guard": "1.15.0",

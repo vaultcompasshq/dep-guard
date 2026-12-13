@@ -10,6 +10,19 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-13
+
+This is a patch release, and it changes messages only. The pre-commit hook
+`dep-guard init` writes no longer tells a blocked user that
+`git commit --no-verify` bypasses it, and says instead what adding a package
+to `allow` can and cannot clear. `dep-guard scan --json` and
+`dep-guard check --json` still fail as an unknown option, and now add a line
+pointing at `--format json`. No exit code changes and no report output
+changes: the hook passes dep-guard's exit code through as before, and the
+`--json` hint is one extra line on a run that already exited 2. A hook
+already installed keeps its old text until it is removed and
+`dep-guard init` is run again.
+
 ### Fixed
 
 - The pre-commit hook `dep-guard init` writes for the native and husky managers no longer tells a blocked user that `git commit --no-verify` bypasses it. On exit 1 it now says to fix or remove what the output above names, and that adding a package you have checked to `allow` in `.dep-guard.json` (`pypi:name` for a Python package) clears some rules but never `lockfile-tamper` or a deny-list finding; on exit 2 it says dep-guard could not run its checks and to fix the error above. The exit code passed through is unchanged. A hook already installed keeps its old text until it is removed and `dep-guard init` is run again, since init leaves a hook it wrote in place. Found by the 2026-12-09 design audit.
@@ -21,6 +34,7 @@ GitHub release notes, which are generated from the commit history.
 - Comment only: the release workflow no longer says the npm trusted publisher is bound to the `npm-publish` environment. It is bound to the workflow file only, as `scripts/bootstrap-npm-packages.sh` sets it up, so npm itself does not require the environment's approval. Found by the 2026-12-09 supply-chain audit.
 
 - The CI `guardrails` job no longer sets up pnpm, restores a dependency cache or runs `pnpm install` before the conductor action, so no code from the pull request runs in that job before the gates (the 2026-12-09 audit's M2). The action installs the gates itself; dependencies are installed in the ci job, which this job does not share a runner with. A workflow test now fails if a step that is not a checkout, a setup-node with no cache, or the co-author trailer check comes before the conductor action in any job.
+- The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.2.0. The dep-guard, vault-guard and intent-guard pins are unchanged.
 - The CI conductor action pin and the @vaultcompass/conductor devDependency move to 1.0.0, and the gate devDependencies move to dep-guard 0.22.1, vault-guard 1.15.0 and intent-guard 1.11.0, the versions conductor 1.0.0 installs by default.
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.1. The conductor, vault-guard and intent-guard pins are unchanged.
 - Documentation only, from the 2026-12-09 docs audit (no behaviour change). The README's workflow example pins the Action by full commit SHA with the tag as a comment, as conductor's README advises.

@@ -1169,7 +1169,7 @@ describe('.github/workflows hardening', () => {
         '    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
         ...steps,
         '    - name: Run the guardrail gates',
-        '      uses: vaultcompasshq/conductor@f84527160ff9ae193dc8225893ce5fb4f1ff0e40 # v1.0.0',
+        '      uses: vaultcompasshq/conductor@abc649b0e034c15f10911eb7761ce082f5f611fe # v1.2.0',
         '    - name: Test after the gates',
         '      run: pnpm install --frozen-lockfile && pnpm test',
         '',
