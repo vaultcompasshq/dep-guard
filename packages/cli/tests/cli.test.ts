@@ -553,6 +553,27 @@ describe('commander usage errors exit 2, not 1', () => {
     expect(run.exitCode).toBe(2);
   }, CLI_TIMEOUT_MS);
 
+  test('--json on scan or check names the flag that exists, --format json', async () => {
+    // The 2026-12-09 design audit: "--json" is rejected with only
+    // "unknown option", while the real flag is "--format json".
+    for (const args of [['scan', '--json'], ['check', 'left-pad', '--json']]) {
+      const run = await runCli(args, repo);
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe('');
+      expect(run.stderr).toContain("unknown option '--json'");
+      expect(run.stderr).toContain('use --format json');
+    }
+    // Any other unknown flag gets no such hint.
+    const other = await runCli(['scan', '--bogus-flag'], repo);
+    expect(other.stderr).not.toContain('--format json');
+    // Nor does init, which has --json and no --format: "--json=true" is
+    // unknown there, and "--format json" would be rejected too.
+    const init = await runCli(['init', '--json=true'], repo);
+    expect(init.exitCode).toBe(2);
+    expect(init.stderr).toContain("unknown option '--json=true'");
+    expect(init.stderr).not.toContain('--format json');
+  }, CLI_TIMEOUT_MS);
+
   test('a flag missing its value', async () => {
     const run = await runCli(['scan', '--format'], repo);
     expect(run.exitCode).toBe(2);

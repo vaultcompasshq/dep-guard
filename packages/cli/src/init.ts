@@ -76,8 +76,10 @@ fi
 dep_guard_status=0
 dep-guard scan --staged || dep_guard_status=$?
 
-if [ "$dep_guard_status" -ne 0 ]; then
-  echo "dep-guard: commit blocked (dep-guard exit $dep_guard_status). Review the report above; 'git commit --no-verify' bypasses this hook at your own risk." >&2
+if [ "$dep_guard_status" -eq 1 ]; then
+  echo "dep-guard: commit blocked (dep-guard exit 1). Review the output above and fix or remove what it names; for a package you have checked, adding it to \\"allow\\" in .dep-guard.json (pypi:name for a Python package) clears some rules, never lockfile-tamper or a deny-list finding." >&2
+elif [ "$dep_guard_status" -ne 0 ]; then
+  echo "dep-guard: commit blocked (dep-guard exit $dep_guard_status). dep-guard could not run its checks; fix the error above and commit again." >&2
 fi
 
 # dep-guard's own exit code, passed straight through. 1 means blocking

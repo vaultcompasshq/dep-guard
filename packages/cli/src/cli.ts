@@ -413,6 +413,19 @@ async function main(): Promise<void> {
     await buildProgram().parseAsync(process.argv);
   } catch (err) {
     if (err instanceof CommanderError) {
+      // scan and check spell JSON output "--format json"; only init has a
+      // --json flag. commander has already printed "unknown option", so
+      // add the flag that does exist rather than leave the reader guessing.
+      // Only for scan and check: init has no --format, and the program
+      // itself takes no option before the subcommand name.
+      const subcommand = process.argv.slice(2).find((arg) => !arg.startsWith('-'));
+      if (
+        err.code === 'commander.unknownOption' &&
+        (subcommand === 'scan' || subcommand === 'check') &&
+        /'--json(=[^']*)?'/.test(err.message)
+      ) {
+        process.stderr.write('dep-guard: for JSON output use --format json\n');
+      }
       process.exitCode = err.exitCode === 0 ? 0 : 2;
       return;
     }
