@@ -13,6 +13,7 @@ GitHub release notes, which are generated from the commit history.
 ### Changed
 
 - Development only: the TypeScript devDependency moves to 6.0.3, tsconfig.base.json now names `"types": ["node"]` and tsconfig.test.json `"types": ["node", "jest"]`, since TypeScript 6 no longer includes @types packages by default.
+- The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.2, and the README Action example pins the v0.22.2 commit. The conductor, vault-guard and intent-guard pins are unchanged.
 
 ## [0.22.2] - 2026-12-13
 
