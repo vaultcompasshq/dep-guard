@@ -77,7 +77,7 @@ dep_guard_status=0
 dep-guard scan --staged || dep_guard_status=$?
 
 if [ "$dep_guard_status" -eq 1 ]; then
-  echo "dep-guard: commit blocked (dep-guard exit 1). Review the report above and fix or remove what it names; to accept a package you have checked, add its name to \\"allow\\" in .dep-guard.json." >&2
+  echo "dep-guard: commit blocked (dep-guard exit 1). Review the report above and fix or remove what it names; to accept a package you have checked, add it to \\"allow\\" in .dep-guard.json (pypi:name for a Python package)." >&2
 elif [ "$dep_guard_status" -ne 0 ]; then
   echo "dep-guard: commit blocked (dep-guard exit $dep_guard_status). dep-guard could not run its checks; fix the error above and commit again." >&2
 fi

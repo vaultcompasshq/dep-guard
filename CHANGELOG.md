@@ -12,11 +12,12 @@ GitHub release notes, which are generated from the commit history.
 
 ### Fixed
 
-- The pre-commit hook `dep-guard init` writes for the native and husky managers no longer tells a blocked user that `git commit --no-verify` bypasses it. On exit 1 it now says to fix or remove what the report names, or to add a package you have checked to `allow` in `.dep-guard.json`; on exit 2 it says dep-guard could not run its checks and to fix the error above. The exit code passed through is unchanged. A hook already installed keeps its old text until it is removed and `dep-guard init` is run again, since init leaves a hook it wrote in place. Found by the 2026-12-09 design audit.
+- The pre-commit hook `dep-guard init` writes for the native and husky managers no longer tells a blocked user that `git commit --no-verify` bypasses it. On exit 1 it now says to fix or remove what the report names, or to add a package you have checked to `allow` in `.dep-guard.json` (`pypi:name` for a Python package); on exit 2 it says dep-guard could not run its checks and to fix the error above. The exit code passed through is unchanged. A hook already installed keeps its old text until it is removed and `dep-guard init` is run again, since init leaves a hook it wrote in place. Found by the 2026-12-09 design audit.
 - `dep-guard scan --json` and `dep-guard check --json` still exit 2 with `unknown option '--json'`, and now add a line naming the flag that exists: `dep-guard: for JSON output use --format json`. Found by the 2026-12-09 design audit.
 
 ### Changed
 
+- CI and CodeQL runs on a pull request are cancelled when a newer push to the same pull request starts one. Runs on main and on tags are never cancelled.
 - Comment only: the release workflow no longer says the npm trusted publisher is bound to the `npm-publish` environment. It is bound to the workflow file only, as `scripts/bootstrap-npm-packages.sh` sets it up, so npm itself does not require the environment's approval. Found by the 2026-12-09 supply-chain audit.
 
 - The CI `guardrails` job no longer sets up pnpm, restores a dependency cache or runs `pnpm install` before the conductor action, so no code from the pull request runs in that job before the gates (the 2026-12-09 audit's M2). The action installs the gates itself; dependencies are installed in the ci job, which this job does not share a runner with. A workflow test now fails if a step that is not a checkout, a setup-node with no cache, or the co-author trailer check comes before the conductor action in any job.
