@@ -15,6 +15,10 @@ GitHub release notes, which are generated from the commit history.
 - Development only: the TypeScript devDependency moves to 6.0.3, tsconfig.base.json now names `"types": ["node"]` and tsconfig.test.json `"types": ["node", "jest"]`, since TypeScript 6 no longer includes @types packages by default.
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.2, and the README Action example pins the v0.22.2 commit. The conductor, vault-guard and intent-guard pins are unchanged.
 
+### Security
+
+- Development-only dependency update: semver moves to 6.3.2 and 7.8.6 in the lockfile (GHSA-rfgr-cjwv-66j6, moderate). It is not a runtime dependency of the published packages.
+
 ## [0.22.2] - 2026-12-13
 
 This is a patch release, and it changes messages only. The pre-commit hook
