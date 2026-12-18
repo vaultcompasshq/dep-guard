@@ -606,6 +606,67 @@ function severityFor(match: Match): Severity {
   return match.slip === undefined ? 'low' : 'medium';
 }
 
+// npm packages-map keys nest as node_modules/<parent>/node_modules/<name>.
+// The parent is the folder immediately above the last nested node_modules,
+// which keeps a scoped parent ("@babel/core") intact. A top-level install
+// ("node_modules/raect") has no parent. pnpm entries carry no lockPath.
+function parentFromNpmLockPath(lockPath: string): string | null {
+  const nested = '/node_modules/';
+  const at = lockPath.lastIndexOf(nested);
+  if (at <= 0) {
+    return null;
+  }
+  const parentPath = lockPath.slice(0, at);
+  const marker = 'node_modules/';
+  const parentAt = parentPath.lastIndexOf(marker);
+  if (parentAt === -1) {
+    return null;
+  }
+  const parent = parentPath.slice(parentAt + marker.length);
+  return parent.length === 0 ? null : parent;
+}
+
+function entryInstallsName(entry: { name: string; packageName: string; after: { nameField?: string } }, registryName: string): boolean {
+  return entry.packageName === registryName || entry.name === registryName || entry.after.nameField === registryName;
+}
+
+function lockfileArrival(
+  ctx: CheckContext,
+  registryName: string,
+  lockfilePath: string
+): { declared: boolean; parents: string[] } {
+  const parents: string[] = [];
+  const seen = new Set<string>();
+  let declared = false;
+  for (const entry of ctx.delta.lockEntryChanges) {
+    if (entry.lockfilePath !== lockfilePath) {
+      continue;
+    }
+    if (!entryInstallsName(entry, registryName)) {
+      continue;
+    }
+    if (entry.declared === true) {
+      declared = true;
+    }
+    // A version bump at a path the comparison side already had is not a
+    // new install, so it is not where this name arrived.
+    if (entry.atPathBefore !== undefined && entry.atPathBefore !== null) {
+      continue;
+    }
+    const lockPath = entry.after.lockPath;
+    if (lockPath === undefined) {
+      continue;
+    }
+    const parent = parentFromNpmLockPath(lockPath);
+    if (parent === null || seen.has(parent)) {
+      continue;
+    }
+    seen.add(parent);
+    parents.push(parent);
+  }
+  return { declared, parents };
+}
+
 function describe(rule: MatchRule): string {
   switch (rule) {
     case 'alias-list':
@@ -634,7 +695,7 @@ export const typosquatCheck: Check = (ctx) => {
   const index = buildTopIndex(ctx.corpus);
   const findings: Omit<Finding, 'fingerprint'>[] = [];
 
-  for (const { change, registryName } of candidates) {
+  for (const { change, registryName, source } of candidates) {
     const match = matchName(registryName, ctx, index);
     if (match === null) {
       continue;
@@ -670,6 +731,32 @@ export const typosquatCheck: Check = (ctx) => {
         : `That is one slipped keystroke from one of the ${TOP_NAME_SLIP_MAX_RANK} most downloaded ` +
           'names, so it is reported at medium. ';
 
+    // Issue 163: a name that arrived only through the lockfile is weaker
+    // evidence than one a person typed into a manifest. The resemblance
+    // severity stays as it is; the finding says how the name arrived, and
+    // names the parent when the npm packages-map path records one.
+    let arrived = '';
+    if (source === 'lockfile') {
+      const arrival = lockfileArrival(ctx, registryName, change.manifestPath);
+      // A name a manifest declares is not lockfile-only, even when the
+      // candidate reached this check through the lockfile because the
+      // manifest line itself did not change.
+      if (!arrival.declared) {
+        details.arrivedVia = 'lockfile';
+        if (arrival.parents.length > 0) {
+          details.lockfileParents = arrival.parents;
+        }
+        if (arrival.parents.length === 1) {
+          arrived = `It arrived only through the lockfile, under "${arrival.parents[0]}". `;
+        } else if (arrival.parents.length > 1) {
+          arrived =
+            `It arrived only through the lockfile, under ${arrival.parents.map((parent) => `"${parent}"`).join(' and ')}. `;
+        } else {
+          arrived = 'It arrived only through the lockfile. ';
+        }
+      }
+    }
+
     findings.push({
       ruleId: 'typosquat',
       severity: severityFor(match),
@@ -677,6 +764,7 @@ export const typosquatCheck: Check = (ctx) => {
       message:
         `"${registryName}"${via} ${describe(match.rule)} "${match.target}"${rankNote}. ` +
         raised +
+        arrived +
         'Confirm the name is the package you meant to install.',
       manifestPath: change.manifestPath,
       details,

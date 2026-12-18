@@ -209,10 +209,25 @@ export async function applyTyposquatAsymmetry(
       unchecked({ name: finding.packageName, ecosystem: 'npm', step: 'asymmetry', reason: 'unreachable' });
       continue;
     }
+    // Issue 163: write the weekly count onto every priced finding, including
+    // one at or above the floor. An established near-miss stays at the
+    // severity the offline pass gave it; the count is what lets a reader
+    // see why it was not escalated. Severity is never lowered.
+    const details = (finding.details ?? {}) as Record<string, unknown>;
+    finding.details = details;
+    details.onlineWeeklyDownloads = downloads;
+    const note =
+      downloads === 0 && downloadsResult.noRecord.has(finding.packageName)
+        ? ' The registry has no download record for this name.'
+        : downloads >= ASYMMETRY_DOWNLOAD_FLOOR
+          ? ` The registry reports ${downloads} weekly downloads for this name, at or above the ${ASYMMETRY_DOWNLOAD_FLOOR}/week floor, so it was not escalated.`
+          : ` The registry reports ${downloads} weekly downloads for this name, below the ${ASYMMETRY_DOWNLOAD_FLOOR}/week floor, so it is reported at high.`;
+    if (!finding.message.includes(note)) {
+      finding.message += note;
+    }
     if (downloads >= ASYMMETRY_DOWNLOAD_FLOOR) {
       continue;
     }
     finding.severity = 'high';
-    (finding.details as Record<string, unknown>).onlineWeeklyDownloads = downloads;
   }
 }

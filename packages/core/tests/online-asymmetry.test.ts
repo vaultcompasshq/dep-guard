@@ -105,6 +105,8 @@ describe('applyTyposquatAsymmetry', () => {
     );
     expect(findings[0].severity).toBe('high');
     expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 4 });
+    expect(findings[0].message).toContain('4');
+    expect(findings[0].message).toContain('below the');
   });
 
   // The top-name slip (checks/typosquat.ts) reports medium offline. It is
@@ -133,6 +135,9 @@ describe('applyTyposquatAsymmetry', () => {
       []
     );
     expect(findings[0].severity).toBe('medium');
+    expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: ASYMMETRY_DOWNLOAD_FLOOR });
+    expect(findings[0].message).toContain(String(ASYMMETRY_DOWNLOAD_FLOOR));
+    expect(findings[0].message).toContain('was not escalated');
   });
 
   test('a medium top-name slip keeps its severity when the downloads API is unreachable', async () => {
@@ -170,6 +175,30 @@ describe('applyTyposquatAsymmetry', () => {
       diagnostics
     );
     expect(findings[0].severity).toBe('low');
+    expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: ASYMMETRY_DOWNLOAD_FLOOR });
+    expect(findings[0].message).toContain(String(ASYMMETRY_DOWNLOAD_FLOOR));
+  });
+
+  // Issue 163: an established near-miss stays at the severity the offline
+  // pass gave it. The weekly count is written onto the finding so a reader
+  // can see why it was not escalated. Severity is never lowered.
+  test('annotates an established near-miss with its weekly downloads and never lowers severity', async () => {
+    const findings = [
+      typosquatFinding({
+        packageName: 'ip-bigint',
+        severity: 'low',
+        message: '"ip-bigint" is a near-miss of "is-bigint" (rank 503). Confirm the name is the package you meant to install.',
+      }),
+    ];
+    await applyTyposquatAsymmetry(
+      findings,
+      makeContext(),
+      fakeDeps({ 'ip-bigint': 228_000 }),
+      []
+    );
+    expect(findings[0].severity).toBe('low');
+    expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 228_000 });
+    expect(findings[0].message).toContain('228000');
   });
 
   test('escalates a finding when the API confirms it has no download record for it at all', async () => {
@@ -192,6 +221,7 @@ describe('applyTyposquatAsymmetry', () => {
     );
     expect(findings[0].severity).toBe('high');
     expect(findings[0].details).toMatchObject({ onlineWeeklyDownloads: 0 });
+    expect(findings[0].message).toContain('no download record');
   });
 
   test('leaves a finding at its offline severity behind an unresolved absence', async () => {
