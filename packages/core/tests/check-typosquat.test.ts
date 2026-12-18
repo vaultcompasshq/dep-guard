@@ -7,7 +7,7 @@ import { typosquatCheck } from '../src/checks/typosquat.js';
 import type { CheckContext, ResolvedConfig } from '../src/checks/types.js';
 import type { Corpus } from '../src/corpus.js';
 import { loadCorpus } from '../src/corpus.js';
-import type { DepChange } from '../src/delta.js';
+import type { DepChange, LockEntryChange } from '../src/delta.js';
 import type { Diagnostic } from '../src/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -44,6 +44,8 @@ interface ContextOptions {
   config?: Partial<ResolvedConfig>;
   corpus?: Corpus;
   workspaceLocalNames?: Set<string>;
+  lockEntryChanges?: LockEntryChange[];
+  lockfileFormat?: 'npm' | 'pnpm';
 }
 
 function makeContext(changes: DepChange[], options: ContextOptions = {}): CheckContext {
@@ -52,9 +54,9 @@ function makeContext(changes: DepChange[], options: ContextOptions = {}): CheckC
     config: { ...BASE_CONFIG, ...options.config },
     delta: {
       changes,
-      lockEntryChanges: [],
+      lockEntryChanges: options.lockEntryChanges ?? [],
       onlyBuiltAdded: [],
-      lockfileFormat: 'npm',
+      lockfileFormat: options.lockfileFormat ?? 'npm',
       hasComparisonBase: true,
       workspaceLocalNames: options.workspaceLocalNames ?? new Set(),
       diagnostics: [],
@@ -576,6 +578,123 @@ describe('typosquatCheck: scope of the check', () => {
 
   test('an empty delta produces nothing', () => {
     expect(typosquatCheck(makeContext([]))).toEqual([]);
+  });
+
+  // Issue 163: a near-miss nobody typed is weaker evidence than one in
+  // package.json. The finding stays at the severity the resemblance
+  // already earned; the message names that it arrived only through the
+  // lockfile, and the parent when the npm packages-map path records one.
+  test('a lockfile-only nested name names the parent and stays at its offline severity', () => {
+    const findings = typosquatCheck(
+      makeContext([], {
+        lockEntryChanges: [
+          {
+            name: 'raect',
+            packageName: 'raect',
+            kind: 'added',
+            manifestPath: 'package.json',
+            lockfilePath: 'package-lock.json',
+            atPathBefore: null,
+            after: {
+              lockPath: 'node_modules/lodash/node_modules/raect',
+              version: '1.0.0',
+              resolvedUrl: 'https://registry.npmjs.org/raect/-/raect-1.0.0.tgz',
+            },
+          },
+        ],
+      })
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0].severity).toBe('medium');
+    expect(findings[0].manifestPath).toBe('package-lock.json');
+    expect(findings[0].details).toMatchObject({ arrivedVia: 'lockfile', lockfileParents: ['lodash'] });
+    expect(findings[0].message).toContain('only through the lockfile');
+    expect(findings[0].message).toContain('lodash');
+  });
+
+  test('a scoped npm parent is named from the packages-map path', () => {
+    const findings = typosquatCheck(
+      makeContext([], {
+        lockEntryChanges: [
+          {
+            name: 'raect',
+            packageName: 'raect',
+            kind: 'added',
+            manifestPath: 'package.json',
+            lockfilePath: 'package-lock.json',
+            atPathBefore: null,
+            after: {
+              lockPath: 'node_modules/@babel/core/node_modules/raect',
+              version: '1.0.0',
+              resolvedUrl: 'https://registry.npmjs.org/raect/-/raect-1.0.0.tgz',
+            },
+          },
+        ],
+      })
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0].details).toMatchObject({ arrivedVia: 'lockfile', lockfileParents: ['@babel/core'] });
+    expect(findings[0].message).toContain('@babel/core');
+  });
+
+  test('a lockfile-only name with no packages-map path says lockfile-only without inventing a parent', () => {
+    const findings = typosquatCheck(
+      makeContext([], {
+        lockfileFormat: 'pnpm',
+        lockEntryChanges: [
+          {
+            name: 'raect',
+            packageName: 'raect',
+            kind: 'added',
+            manifestPath: 'package.json',
+            lockfilePath: 'pnpm-lock.yaml',
+            lockfileFormat: 'pnpm',
+            after: {
+              version: '1.0.0',
+              resolvedUrl: 'https://registry.npmjs.org/raect/-/raect-1.0.0.tgz',
+            },
+          },
+        ],
+      })
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0].details).toMatchObject({ arrivedVia: 'lockfile' });
+    expect(findings[0].details).not.toHaveProperty('lockfileParents');
+    expect(findings[0].message).toContain('only through the lockfile');
+    expect(findings[0].message).not.toMatch(/under /);
+  });
+
+  test('a name declared in the manifest is not described as lockfile-only', () => {
+    const findings = findingsFor('raect');
+    expect(findings).toHaveLength(1);
+    expect(findings[0].details).not.toHaveProperty('arrivedVia');
+    expect(findings[0].message).not.toContain('lockfile');
+  });
+
+  test('a declared lockfile entry with no manifest change is not described as lockfile-only', () => {
+    const findings = typosquatCheck(
+      makeContext([], {
+        lockEntryChanges: [
+          {
+            name: 'raect',
+            packageName: 'raect',
+            kind: 'added',
+            declared: true,
+            manifestPath: 'package.json',
+            lockfilePath: 'package-lock.json',
+            atPathBefore: null,
+            after: {
+              lockPath: 'node_modules/raect',
+              version: '1.0.0',
+              resolvedUrl: 'https://registry.npmjs.org/raect/-/raect-1.0.0.tgz',
+            },
+          },
+        ],
+      })
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0].details).not.toHaveProperty('arrivedVia');
+    expect(findings[0].message).not.toContain('lockfile');
   });
 
   // Every rule is candidate generation or a banded scan, both linear in the

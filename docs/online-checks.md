@@ -193,7 +193,10 @@ under a `node_modules` directory, the only path the name listing skips.
   to `high` when the candidate's own weekly downloads sit
   below a measured floor of two thousand downloads in the last week --
   confirming the match is not just a name that resembles something popular,
-  but a package genuinely nobody uses.
+  but a package genuinely nobody uses. When the count is at or above that
+  floor the finding keeps its offline severity and records the weekly
+  downloads, so an established near-miss is visible as established rather
+  than silent. The count is never a reason to lower a severity.
 - **Registered squat.** A new, `medium`-severity finding for a dependency
   published within the last thirty days with fewer than fifty downloads in
   the last week. This exists because the offline existence check reads a
