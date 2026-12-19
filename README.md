@@ -327,7 +327,7 @@ steps:
       # and the baseline from the base branch, which a shallow checkout
       # does not have.
       fetch-depth: 0
-  - uses: vaultcompasshq/dep-guard@c5fb044f7f0566b05e35af9ba0876d13141bf08d # v0.22.2
+  - uses: vaultcompasshq/dep-guard@1f8fdb7d5c2a3153e63299a5b92f9f747b0825af # v0.23.0
     with:
       path: .
       online: 'true'
