@@ -10,6 +10,18 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-18
+
+This is a minor release, not a patch, because the JSON output gains fields
+and one message changes. A typosquat finding on a name no manifest declares
+now carries `details.arrivedVia` and, when the npm lockfile nests it under a
+parent, `details.lockfileParents`; with `--online` a typosquat finding
+carries `details.onlineWeeklyDownloads`. The finding's message says the
+same in words, so a consumer that reads the message text sees new
+sentences. No severity is lowered by any of it, no verdict moves, no exit
+code changes meaning, and no fingerprint input changed, so no recorded
+baseline needs regenerating. No existing field changed.
+
 ### Changed
 
 - A typosquat finding now says when the name arrived only through the lockfile, and names the parent package when the npm packages-map path records one. With `--online`, the weekly download count is written onto the finding even when the name sits at or above the 2,000/week floor. Severity is never lowered: an established near-miss stays at the offline resemblance severity (issue 163).
