@@ -10,9 +10,22 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-18
+
+This is a minor release, not a patch, because the JSON output gains fields
+and one message changes. A typosquat finding on a name no manifest declares
+now carries `details.arrivedVia` and, when the npm lockfile nests it under a
+parent, `details.lockfileParents`; with `--online` a typosquat finding
+carries `details.onlineWeeklyDownloads`. The finding's message says the
+same in words, so a consumer that reads the message text sees new
+sentences. No severity is lowered by any of it, no verdict moves, no exit
+code changes meaning, and no fingerprint input changed, so no recorded
+baseline needs regenerating. No existing field changed.
+
 ### Changed
 
 - A typosquat finding now says when the name arrived only through the lockfile, and names the parent package when the npm packages-map path records one. With `--online`, the weekly download count is written onto the finding even when the name sits at or above the 2,000/week floor. Severity is never lowered: an established near-miss stays at the offline resemblance severity (issue 163).
+- The parent a lockfile-only typosquat finding names is read from a `package-lock.json` packages-map key, which the author of a change writes. It is named only when it is shaped like an npm package name (an optional scope and a name in letters, digits, `.`, `_`, `~` and `-`, at most 214 characters); any other parent is left out, and the finding is still reported as lockfile-only at the same severity. At most three parents are named, in name order, in the message and in `details.lockfileParents`; past three the message ends the list with "and N more". Before this, a key could put a sentence of its own into the finding's message, and one name nested under thousands of parents gave a message tens of thousands of characters long. Found by the release audit of issue 163; it was never in a published version.
 
 - Development only: the TypeScript devDependency moves to 6.0.3, tsconfig.base.json now names `"types": ["node"]` and tsconfig.test.json `"types": ["node", "jest"]`, since TypeScript 6 no longer includes @types packages by default.
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.22.2, and the README Action example pins the v0.22.2 commit. The conductor, vault-guard and intent-guard pins are unchanged.

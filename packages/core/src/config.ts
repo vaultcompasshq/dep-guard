@@ -316,6 +316,14 @@ const MAX_NPM_NAME_LENGTH = 214;
 // case-insensitively at match time.
 const NPM_NAME_SEGMENT = '[A-Za-z0-9._~-]+';
 const DENY_NPM_NAME = new RegExp(`^(?:@${NPM_NAME_SEGMENT}/)?${NPM_NAME_SEGMENT}$`);
+// A string shaped like one npm package name: an optional scope and a name,
+// each in the characters above, at most 214 characters in all. Shape only:
+// it does not say the package exists. The deny list reads an entry's name
+// with it, and the typosquat check reads a parent taken from a lockfile
+// path with it before naming that parent in a finding.
+export function isNpmPackageNameShape(name: string): boolean {
+  return name.length <= MAX_NPM_NAME_LENGTH && DENY_NPM_NAME.test(name);
+}
 // "@scope/*", the only wildcard, the same form an allow entry takes.
 const DENY_SCOPE_WILDCARD = new RegExp(`^@${NPM_NAME_SEGMENT}/\\*$`);
 export const DENY_PYPI_PREFIX = 'pypi:';
@@ -343,7 +351,7 @@ function isValidDenyName(name: string): boolean {
   if (DENY_SCOPE_WILDCARD.test(name)) {
     return true;
   }
-  return name.length <= MAX_NPM_NAME_LENGTH && DENY_NPM_NAME.test(name);
+  return isNpmPackageNameShape(name);
 }
 
 /**

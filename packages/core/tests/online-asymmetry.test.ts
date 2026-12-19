@@ -201,6 +201,20 @@ describe('applyTyposquatAsymmetry', () => {
     expect(findings[0].message).toContain('228000');
   });
 
+  test('a second pass over the same finding does not write the download note twice', async () => {
+    const findings = [
+      typosquatFinding({
+        packageName: 'ip-bigint',
+        severity: 'low',
+        message: '"ip-bigint" is a near-miss of "is-bigint" (rank 503). Confirm the name is the package you meant to install.',
+      }),
+    ];
+    await applyTyposquatAsymmetry(findings, makeContext(), fakeDeps({ 'ip-bigint': 228_000 }), []);
+    await applyTyposquatAsymmetry(findings, makeContext(), fakeDeps({ 'ip-bigint': 228_000 }), []);
+    expect(findings[0].severity).toBe('low');
+    expect(findings[0].message.split('228000 weekly downloads')).toHaveLength(2);
+  });
+
   test('escalates a finding when the API confirms it has no download record for it at all', async () => {
     // A name in noRecord means the API answered successfully and
     // explicitly confirmed it has no download record for this exact name

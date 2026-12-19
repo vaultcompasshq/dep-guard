@@ -3391,8 +3391,8 @@ control for version choice: it admits every published version. On a same-repo
 is written by the pull request being judged. Once a second scanner version
 exists, that is a bypass with an innocent shape: deleting a security step reads
 as deleting a security step, while `version: 0.11.0` reads as version
-management. Thirty-two scanners are published below the tag scanner, 0.1.0
-through 0.22.1, so the shape check admits thirty-two versions below it. What stops those today is
+management. Thirty-three scanners are published below the tag scanner, 0.1.0
+through 0.22.2, so the shape check admits thirty-three versions below it. What stops those today is
 not the shape check but a FLAG: `--trust-base` arrived in 0.6.0, the run step
 appends it on every pull-request run with no opt-out, and a scanner at or below
 0.5.0 answers `error: unknown option '--trust-base'`. A backward pin therefore
@@ -3486,23 +3486,23 @@ else.
   that branch's own workflow file, written by the same author, with
   `GITHUB_BASE_REF` empty, so it is as author-controlled as a pull request and
   the rule does not cover it.
-- It is not free today. Thirty-two scanners are published below the tag scanner,
-  so a consumer pinning any of 0.1.0 through 0.22.1 passes the shape check on a
+- It is not free today. Thirty-three scanners are published below the tag scanner,
+  so a consumer pinning any of 0.1.0 through 0.22.2 passes the shape check on a
   pull request now and is
   refused, with a message telling them to remove the input or raise it. A pin
   below 0.6.0 is already broken on that event, because no scanner below 0.6.0
   knows `--trust-base` and the run step always passes it; the rule changes
   that failure from the scan to a named refusal at validate. A pin of 0.6.0
-  through 0.22.1 fails on version alone, since each knows `--trust-base` and
-  would otherwise run cleanly. Pins at or above 0.22.2, the scanner this
+  through 0.22.2 fails on version alone, since each knows `--trust-base` and
+  would otherwise run cleanly. Pins at or above 0.23.0, the scanner this
   tag ships (`DG_TAG_SCANNER` in `action.yml`), are unaffected.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
 `scripts/tests/action-run-script.test.mjs`. One case drives the SHIPPED,
 unmodified step with `version: 0.5.9` and `GITHUB_BASE_REF` set, and asserts
-the refusal names both 0.5.9 and 0.22.2, with the same input accepted when
+the refusal names both 0.5.9 and 0.23.0, with the same input accepted when
 `GITHUB_BASE_REF` is unset: the rule is observable on the real file, because
-thirty-two published versions sit below the tag scanner. The cases that need a
+thirty-three published versions sit below the tag scanner. The cases that need a
 version below a FUTURE tag scanner, to exercise the comparison as it will
 behave once a second scanner in the 0.11.1-or-newer family ships, drive the real
 step text with the tag-scanner constant advanced one minor version and assert
@@ -6011,6 +6011,17 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   the message says why it is medium. None of it enters the fingerprint, and
   severity never has, so a baseline that accepted the finding at low still
   suppresses it at medium.
+- **How the name arrived (issue 163).** A finding on a name no manifest
+  declares carries `details.arrivedVia: "lockfile"` and says so in its
+  message. When the npm packages-map path nests the name under a parent,
+  `details.lockfileParents` names it. That path is a key the author of the
+  lockfile wrote, so a parent is named only when it is shaped like an npm
+  package name (`isNpmPackageNameShape` in `config.ts`, the rule the deny
+  list reads a name with); any other parent is dropped and the finding is
+  still reported. At most three parents are named, in name order, and the
+  message counts the rest as "and N more". A hoisted entry, a workspace
+  folder above `node_modules` and a pnpm entry have no parent to name. None
+  of it enters the fingerprint or changes a severity.
 - **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
   one statement of which typosquat severities the asymmetry step may raise
   to high (low and medium), read by its three filters and by the budget gate
