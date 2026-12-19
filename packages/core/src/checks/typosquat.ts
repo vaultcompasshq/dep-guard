@@ -1,4 +1,5 @@
 import type { Corpus } from '../corpus.js';
+import { isNpmPackageNameShape } from '../config.js';
 import { bandedDistance } from '../levenshtein.js';
 import type { Finding, Severity } from '../types.js';
 import { allowClears } from './allow.js';
@@ -610,6 +611,13 @@ function severityFor(match: Match): Severity {
 // The parent is the folder immediately above the last nested node_modules,
 // which keeps a scoped parent ("@babel/core") intact. A top-level install
 // ("node_modules/raect") has no parent. pnpm entries carry no lockPath.
+//
+// The path is a key of the lockfile's packages map, so whoever wrote the
+// lockfile wrote the parent: a key can hold a sentence, quotes or control
+// characters. A parent is returned only when it is shaped like an npm
+// package name (config.ts, the rule the deny list reads a name with), so
+// nothing else from the key reaches a finding. A parent that is not is
+// dropped; the finding it would have been named on is still reported.
 function parentFromNpmLockPath(lockPath: string): string | null {
   const nested = '/node_modules/';
   const at = lockPath.lastIndexOf(nested);
@@ -623,8 +631,13 @@ function parentFromNpmLockPath(lockPath: string): string | null {
     return null;
   }
   const parent = parentPath.slice(parentAt + marker.length);
-  return parent.length === 0 ? null : parent;
+  return isNpmPackageNameShape(parent) ? parent : null;
 }
+
+// How many parents a finding names. A lockfile can nest one name under
+// thousands of parents; the finding names the first three in name order
+// and counts the rest.
+const MAX_NAMED_LOCKFILE_PARENTS = 3;
 
 function entryInstallsName(entry: { name: string; packageName: string; after: { nameField?: string } }, registryName: string): boolean {
   return entry.packageName === registryName || entry.name === registryName || entry.after.nameField === registryName;
@@ -634,8 +647,7 @@ function lockfileArrival(
   ctx: CheckContext,
   registryName: string,
   lockfilePath: string
-): { declared: boolean; parents: string[] } {
-  const parents: string[] = [];
+): { declared: boolean; parents: string[]; parentCount: number } {
   const seen = new Set<string>();
   let declared = false;
   for (const entry of ctx.delta.lockEntryChanges) {
@@ -658,13 +670,14 @@ function lockfileArrival(
       continue;
     }
     const parent = parentFromNpmLockPath(lockPath);
-    if (parent === null || seen.has(parent)) {
-      continue;
+    if (parent !== null) {
+      seen.add(parent);
     }
-    seen.add(parent);
-    parents.push(parent);
   }
-  return { declared, parents };
+  // Name order, by code unit, so the three that are named do not depend on
+  // the order the lockfile lists its entries in.
+  const sorted = [...seen].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { declared, parents: sorted.slice(0, MAX_NAMED_LOCKFILE_PARENTS), parentCount: sorted.length };
 }
 
 function describe(rule: MatchRule): string {
@@ -746,11 +759,13 @@ export const typosquatCheck: Check = (ctx) => {
         if (arrival.parents.length > 0) {
           details.lockfileParents = arrival.parents;
         }
-        if (arrival.parents.length === 1) {
-          arrived = `It arrived only through the lockfile, under "${arrival.parents[0]}". `;
-        } else if (arrival.parents.length > 1) {
-          arrived =
-            `It arrived only through the lockfile, under ${arrival.parents.map((parent) => `"${parent}"`).join(' and ')}. `;
+        if (arrival.parents.length > 0) {
+          const named = arrival.parents.map((parent) => `"${parent}"`);
+          const unnamed = arrival.parentCount - arrival.parents.length;
+          if (unnamed > 0) {
+            named.push(`${unnamed} more`);
+          }
+          arrived = `It arrived only through the lockfile, under ${named.join(' and ')}. `;
         } else {
           arrived = 'It arrived only through the lockfile. ';
         }

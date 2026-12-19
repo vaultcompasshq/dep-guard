@@ -6011,6 +6011,17 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   the message says why it is medium. None of it enters the fingerprint, and
   severity never has, so a baseline that accepted the finding at low still
   suppresses it at medium.
+- **How the name arrived (issue 163).** A finding on a name no manifest
+  declares carries `details.arrivedVia: "lockfile"` and says so in its
+  message. When the npm packages-map path nests the name under a parent,
+  `details.lockfileParents` names it. That path is a key the author of the
+  lockfile wrote, so a parent is named only when it is shaped like an npm
+  package name (`isNpmPackageNameShape` in `config.ts`, the rule the deny
+  list reads a name with); any other parent is dropped and the finding is
+  still reported. At most three parents are named, in name order, and the
+  message counts the rest as "and N more". A hoisted entry, a workspace
+  folder above `node_modules` and a pnpm entry have no parent to name. None
+  of it enters the fingerprint or changes a severity.
 - **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
   one statement of which typosquat severities the asymmetry step may raise
   to high (low and medium), read by its three filters and by the budget gate
