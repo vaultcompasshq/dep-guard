@@ -27,11 +27,11 @@
   "devDependencies": {
     "@jest/globals": "^30.5.2",
     "@types/jest": "^30.0.0",
-    "@types/node": "^22.19.0",
-    "@vaultcompass/conductor": "1.2.0",
+    "@types/node": "^22.20.8",
+    "@vaultcompass/conductor": "1.2.2",
     "@vaultcompass/dep-guard": "0.23.1",
-    "@vaultcompass/intent-guard": "1.11.0",
-    "@vaultcompass/vault-guard": "1.15.0",
+    "@vaultcompass/intent-guard": "1.12.0",
+    "@vaultcompass/vault-guard": "1.15.2",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.3"
