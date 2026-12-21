@@ -11,6 +11,13 @@ updates:
     open-pull-requests-limit: 5
     labels:
       - dependencies
+    # @types/node must not run ahead of the Node majors CI and engines
+    # support. A newer major's types would let code call APIs those
+    # runtimes lack, with no type error, so major bumps are moved by hand.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
     groups:
       dev-dependencies:
         dependency-type: development
