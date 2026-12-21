@@ -10,6 +10,19 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-21
+
+This is a patch release, and it changes messages only. A scan that reads
+Python manifests with online checks off now says in the `pypi-names-not-checked`
+note, and in the `names:` line under the summary, that only offline name
+checks ran and why. A finding on an npm alias quotes the alias's dependency
+key only when it is shaped like an npm package name, and the
+`manifest-alias-empty` note prints the key and the specifier through a
+capped fragment. No finding, severity, fingerprint, exit code, rule id,
+diagnostic code or JSON field changes, so no recorded baseline needs
+regenerating. A consumer that parses the text of those messages sees the new
+wording.
+
 ### Fixed
 
 - A scan that reads Python manifests with online checks off now says plainly that only the offline name checks ran for them, and why. The `pypi-names-not-checked` note used to say the names were read and not checked for existence and that the PyPI existence check runs only with `--online`, but not that this was all the run checked, and the summary line above it reads `blocking=0`. It now reads "Only offline name checks ran for the N Python dependency names in <files>, because online checks were off for this run (<cause>)", where the cause is either "--online was not given and the config does not set "online": true" or "--no-online was given", and ends with advice for that cause: pass `--online` or set `"online": true` in `.dep-guard.json`; on a `--trust-base` run, pass `--online`, since the config is read from the trust base; run without `--no-online` when the config already sets `"online": true`; or pass `--online` in place of `--no-online`. The `names:` line under the summary says "only offline name checks ran, because online checks were off for this run". Wording only: the diagnostic code, the exit code, every finding and fingerprint, and the JSON shape are unchanged, and SARIF carries diagnostics as before (on stderr, not in the document).
@@ -18,6 +31,7 @@ GitHub release notes, which are generated from the commit history.
 ### Changed
 
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.0, and the README Action example pins the v0.23.0 commit. The conductor, vault-guard and intent-guard pins are unchanged.
+- Development only: Dependabot no longer proposes major bumps of @types/node, since CI runs Node 22 and a newer major would let code call APIs that runtime lacks with no type error.
 
 ## [0.23.0] - 2026-12-18
 
