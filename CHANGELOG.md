@@ -10,6 +10,10 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+### Fixed
+
+- A scan that reads Python manifests without `--online` now says plainly that only the offline name checks ran for them. The `pypi-names-not-checked` note reads "Only offline name checks ran for the N Python dependency names in <files>, because --online was not given", says that typosquat compared them with the repository's own Python names only and that none was checked for existence on PyPI, and ends "Pass --online, or set "online": true in .dep-guard.json, to run the PyPI existence check." The `names:` line under the summary says "only offline name checks ran, because --online was not given". Before this, the summary line read `blocking=0` and the report read like a fully checked run. Wording only: the diagnostic code, the exit code, every finding and fingerprint, and the JSON shape are unchanged, and SARIF carries diagnostics as before (on stderr, not in the document).
+
 ### Changed
 
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.0, and the README Action example pins the v0.23.0 commit. The conductor, vault-guard and intent-guard pins are unchanged.

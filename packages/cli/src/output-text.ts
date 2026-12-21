@@ -88,7 +88,11 @@ export function renderNamesLine(result: ScanResult): string | null {
     // "not checked" or "0 of 0" that reads as though something was skipped.
     python = 'pypi 0 checked (no PyPI names to check)';
   } else if (!online) {
-    python = `pypi ${pypi.candidates} not checked for existence (no PyPI corpus ships; pass --online), ${resemblance}`;
+    // Said plainly, because the summary line above reads blocking=0 and a
+    // reader takes that as fully checked.
+    python =
+      `pypi ${pypi.candidates} not checked for existence: only offline name checks ran, because --online was ` +
+      `not given (pass --online to check them on PyPI; no PyPI corpus ships), ${resemblance}`;
   } else {
     const reasons = NOT_CHECKED_REASONS.filter(([key]) => pypi.notChecked[key] > 0).map(
       ([key, label]) => `${pypi.notChecked[key]} ${label}`

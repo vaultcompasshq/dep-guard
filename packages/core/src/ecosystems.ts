@@ -185,7 +185,10 @@ export function summarizeEcosystems(
 
 /**
  * The offline run's statement that Python names were read and not checked
- * for existence, or null when there were none to state.
+ * for existence, or null when there were none to state. It says plainly that
+ * only the offline name checks ran and what to pass for the rest, because a
+ * report whose summary reads blocking=0 otherwise looks fully checked. A
+ * diagnostic: it never touches the exit code or a finding.
  */
 export function pypiNamesNotChecked(ctx: CheckContext): Diagnostic | null {
   const candidates = newNames(ctx).pypi;
@@ -197,9 +200,11 @@ export function pypiNamesNotChecked(ctx: CheckContext): Diagnostic | null {
   return {
     code: PYPI_NAMES_NOT_CHECKED,
     message:
-      `${count} Python dependency name${count === 1 ? '' : 's'} in ${fileList(files)} ` +
-      `${count === 1 ? 'was' : 'were'} read and not checked for existence: dep-guard ships no PyPI name list, ` +
-      'and the PyPI existence check runs only with --online. Typosquat compared them with this ' +
-      "repository's own Python names only.",
+      `Only offline name checks ran for the ${count} Python dependency name${count === 1 ? '' : 's'} in ` +
+      `${fileList(files)}, because --online was not given: typosquat compared ${count === 1 ? 'it' : 'them'} ` +
+      "with this repository's own Python names only, and " +
+      `${count === 1 ? 'it was not' : 'none of them was'} checked for existence on PyPI ` +
+      '(dep-guard ships no PyPI name list). Pass --online, or set "online": true in .dep-guard.json, ' +
+      'to run the PyPI existence check.',
   };
 }

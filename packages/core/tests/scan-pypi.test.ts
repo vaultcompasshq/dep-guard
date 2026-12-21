@@ -716,8 +716,15 @@ describe('typosquat for Python', () => {
     const result = await audit(dir, { online: false });
 
     expect(codes(result, 'pypi-names-not-checked')).toEqual([
-      expect.stringMatching(/^2 Python dependency names in requirements\.txt were read and not checked for existence/),
+      'Only offline name checks ran for the 2 Python dependency names in requirements.txt, because --online ' +
+        "was not given: typosquat compared them with this repository's own Python names only, and none of " +
+        'them was checked for existence on PyPI (dep-guard ships no PyPI name list). Pass --online, or set ' +
+        '"online": true in .dep-guard.json, to run the PyPI existence check.',
     ]);
+    // A diagnostic, never a finding: the exit code and the findings are those
+    // of the same run without it.
+    expect(result.findings).toEqual([]);
+    expect(result.exitCode).toBe(0);
     expect(result.run.ecosystems.pypi.notChecked.offline).toBe(2);
   });
 });

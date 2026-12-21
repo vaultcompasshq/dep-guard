@@ -41,7 +41,11 @@ and the JSON result carries the same counts under `run.ecosystems`:
 
     names: npm 3 checked (corpus, registry); pypi 5 of 7 checked for existence (PyPI); 2 not checked: 1 online budget spent, 1 PyPI unreachable; resemblance checked against this repository's own Python names; 1 url, path or vcs requirement excluded
 
-An offline run with Python names also raises `pypi-names-not-checked`.
+An offline run with Python names also raises `pypi-names-not-checked`, which
+says that only the offline name checks ran for them because `--online` was
+not given, and that `--online` (or `"online": true` in `.dep-guard.json`)
+runs the PyPI existence check. The `names:` line under the summary says the
+same. It is a note: the exit code and the findings are unchanged.
 
 Which Python files are read: `requirements.txt` and any `.txt` whose name
 starts with `requirements` or ends in `requirements.txt`
