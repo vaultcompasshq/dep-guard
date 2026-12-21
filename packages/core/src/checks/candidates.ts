@@ -1,6 +1,7 @@
+import { isNpmPackageNameShape } from '../config.js';
 import { acceptedTransitiveAliasTarget, type DepChange, type LockEntryChange } from '../delta.js';
 import type { LockEntry } from '../lockfiles/types.js';
-import type { DepType, Protocol } from '../manifest.js';
+import { npmNameFragment, type DepType, type Protocol } from '../manifest.js';
 import { registryTarballPackageName, resolutionKindOf, resolutionOf } from '../resolution.js';
 import { PYTHON_EXCLUSION_CLASSES, type PythonExclusionClass } from '../python-types.js';
 import type { CheckContext } from './types.js';
@@ -112,12 +113,45 @@ export function nameEcosystemOf(protocol: Protocol): 'npm' | 'pypi' | null {
   }
 }
 
+/**
+ * The " (aliased by dependency "<key>")" clause a name finding on an alias
+ * carries, or "" for any other protocol. The key is a package.json
+ * dependency key or a lockfile key, which the author of a change writes: it
+ * can hold a sentence, newlines, markdown or tens of thousands of
+ * characters. It is quoted only when it is shaped like an npm package name
+ * (config.ts, isNpmPackageNameShape, the rule the deny list reads a name
+ * with and the typosquat check reads a lockfile parent with, at most 214
+ * characters); any other key is described, not quoted (issue 202). Message
+ * text only: the finding, its severity, its details and its fingerprint are
+ * the same either way.
+ */
+export function aliasedByClause(change: DepChange): string {
+  if (change.protocol !== 'alias') {
+    return '';
+  }
+  return isNpmPackageNameShape(change.name)
+    ? ` (aliased by dependency "${change.name}")`
+    : ' (aliased by a dependency whose name is not shaped like an npm package name)';
+}
+
+// The specifier as the alias-empty note prints it: "npm:" and then the rest
+// through npmNameFragment, the same capped run of npm name characters the
+// key gets, so text the change wrote after "npm:" (a sentence, newlines, a
+// markdown heading, tens of thousands of characters) never prints whole.
+function aliasSpecifierFragment(specifier: string): string {
+  const rest = specifier.startsWith('npm:') ? specifier.slice(4) : specifier;
+  const prefix = specifier.startsWith('npm:') ? 'npm:' : '';
+  return rest === '' ? prefix : `${prefix}${npmNameFragment(rest)}`;
+}
+
 function noteEmptyAlias(ctx: CheckContext, change: DepChange): void {
   const diagnostic = {
     code: 'manifest-alias-empty',
     message:
-      `${change.manifestPath}: dependency "${change.name}" has specifier ` +
-      `"${change.specifier}" with no package name after "npm:", so name checks were skipped`,
+      // The key, as the manifest reader prints one (manifest.ts,
+      // npmNameFragment): its leading run of npm name characters, capped.
+      `${change.manifestPath}: dependency "${npmNameFragment(change.name)}" has specifier ` +
+      `"${aliasSpecifierFragment(change.specifier)}" with no package name after "npm:", so name checks were skipped`,
   };
   // Both name checks walk the same delta, and a malformed alias is one
   // fact about the manifest rather than one fact per check.

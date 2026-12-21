@@ -1,5 +1,6 @@
 import type { Finding } from '../types.js';
 import { allowClears, isInternalName } from './allow.js';
+import { aliasedByClause } from './candidates.js';
 import type { Check, CheckContext } from './types.js';
 
 // Dependency confusion: a scoped package resolving from somewhere other
@@ -214,7 +215,7 @@ export const confusionCheck: Check = (ctx) => {
     // as true of a changed registry dependency (a resolution repointed
     // with no manifest change at all) as of an added one, so it runs on
     // every admitted protocol at any kind.
-    const via = change.protocol === 'alias' ? ` (aliased by dependency "${change.name}")` : '';
+    const via = aliasedByClause(change);
 
     // Rule 1: a scope pinned to a private registry resolved somewhere
     // else. The pin value itself never reaches a finding or a diagnostic
