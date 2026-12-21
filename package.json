@@ -27,7 +27,7 @@
   "devDependencies": {
     "@jest/globals": "^30.5.2",
     "@types/jest": "^30.0.0",
-    "@types/node": "^22.19.0",
+    "@types/node": "^22.20.8",
     "@vaultcompass/conductor": "1.3.1",
     "@vaultcompass/dep-guard": "0.23.1",
     "@vaultcompass/intent-guard": "1.13.1",
