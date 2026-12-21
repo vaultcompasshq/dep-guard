@@ -3,7 +3,7 @@ import { isNpmPackageNameShape } from '../config.js';
 import { bandedDistance } from '../levenshtein.js';
 import type { Finding, Severity } from '../types.js';
 import { allowClears } from './allow.js';
-import { newRegistryNames } from './candidates.js';
+import { aliasedByClause, newRegistryNames } from './candidates.js';
 import type { Check, CheckContext } from './types.js';
 
 // Typosquat detection against the shipped popularity list.
@@ -724,7 +724,7 @@ export const typosquatCheck: Check = (ctx) => {
     }
 
     const rankNote = match.targetRank === null ? '' : ` (rank ${match.targetRank})`;
-    const via = change.protocol === 'alias' ? ` (aliased by dependency "${change.name}")` : '';
+    const via = aliasedByClause(change);
     const details: Record<string, unknown> = {
       matchedBy: match.rule,
       target: match.target,

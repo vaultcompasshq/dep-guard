@@ -319,8 +319,10 @@ const DENY_NPM_NAME = new RegExp(`^(?:@${NPM_NAME_SEGMENT}/)?${NPM_NAME_SEGMENT}
 // A string shaped like one npm package name: an optional scope and a name,
 // each in the characters above, at most 214 characters in all. Shape only:
 // it does not say the package exists. The deny list reads an entry's name
-// with it, and the typosquat check reads a parent taken from a lockfile
-// path with it before naming that parent in a finding.
+// with it, the typosquat check reads a parent taken from a lockfile path
+// with it before naming that parent in a finding, and the name checks read
+// an alias's dependency key with it before quoting that key
+// (checks/candidates.ts, aliasedByClause).
 export function isNpmPackageNameShape(name: string): boolean {
   return name.length <= MAX_NPM_NAME_LENGTH && DENY_NPM_NAME.test(name);
 }

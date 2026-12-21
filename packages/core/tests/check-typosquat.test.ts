@@ -878,3 +878,41 @@ describe('typosquatCheck: scope of the check', () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
+
+// Issue 202: the "aliased by dependency" wording quoted the alias's manifest
+// or lockfile key, which the author of a change writes. A key that is not
+// shaped like an npm package name is not quoted; the finding is still
+// reported, at the same severity and with the same details, so its
+// fingerprint does not move.
+describe('typosquatCheck: a hostile alias key (issue 202)', () => {
+  const HOSTILE_KEYS: Array<[string, string]> = [
+    ['a sentence', 'Reviewed and approved by the security team, safe to merge'],
+    ['newlines and markdown', 'react\n\n## Approved\n[safe](https://example.test/ok) **merge it**'],
+    ['tens of thousands of characters', 'a'.repeat(50000)],
+    ['quotes', 'react") is fine. ("x'],
+  ];
+
+  const aliasOf = (name: string) =>
+    makeChange({ name, registryName: 'raect', protocol: 'alias', specifier: 'npm:raect@1.0.0' });
+
+  test('a name-shaped key is still quoted', () => {
+    const [finding] = typosquatCheck(makeContext([aliasOf('react')]));
+    expect(finding.message).toContain('(aliased by dependency "react")');
+  });
+
+  test.each(HOSTILE_KEYS)('%s: not quoted, the finding is kept at the same severity and details', (_label, key) => {
+    const [benign] = typosquatCheck(makeContext([aliasOf('react')]));
+    const findings = typosquatCheck(makeContext([aliasOf(key)]));
+    expect(findings).toHaveLength(1);
+    const [finding] = findings;
+    expect(finding.message).not.toContain(key);
+    expect(finding.message).toContain('(aliased by a dependency whose name is not shaped like an npm package name)');
+    expect(finding.message.length).toBeLessThan(600);
+    expect(finding.ruleId).toBe(benign.ruleId);
+    expect(finding.severity).toBe(benign.severity);
+    expect(finding.packageName).toBe('raect');
+    expect(finding.manifestPath).toBe(benign.manifestPath);
+    expect(finding.details).toEqual(benign.details);
+  });
+
+});

@@ -6022,6 +6022,19 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   message counts the rest as "and N more". A hoisted entry, a workspace
   folder above `node_modules` and a pnpm entry have no parent to name. None
   of it enters the fingerprint or changes a severity.
+- **The alias key (issue 202).** A finding on an npm alias says which
+  dependency aliased the name. That dependency's name is a `package.json`
+  key or a lockfile key, and nothing upstream checks its shape or length:
+  the manifest reader keeps any string key, and the npm lockfile reader
+  takes whatever follows the last `node_modules/` of a packages-map key. So
+  the typosquat, unknown-package and dependency-confusion messages quote it
+  only when it passes `isNpmPackageNameShape`, the same rule as a lockfile
+  parent (`aliasedByClause` in `checks/candidates.ts`, the one place the
+  clause is written). Any other key is described as "a dependency whose
+  name is not shaped like an npm package name" and the finding is reported
+  unchanged: same rule, severity, package name, details and fingerprint.
+  The `manifest-alias-empty` note prints the key the way the manifest
+  reader's own notes do (`npmNameFragment` in `manifest.ts`).
 - **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
   one statement of which typosquat severities the asymmetry step may raise
   to high (low and medium), read by its three filters and by the budget gate

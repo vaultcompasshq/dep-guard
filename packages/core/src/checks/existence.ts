@@ -1,6 +1,6 @@
 import type { Finding } from '../types.js';
 import { allowClears, isInternalName } from './allow.js';
-import { newRegistryNames } from './candidates.js';
+import { aliasedByClause, newRegistryNames } from './candidates.js';
 import type { Check } from './types.js';
 import { privatePinnedScope } from '../online/registry-scope.js';
 
@@ -63,7 +63,7 @@ export const existenceCheck: Check = (ctx) => {
       continue;
     }
 
-    const via = change.protocol === 'alias' ? ` (aliased by dependency "${change.name}")` : '';
+    const via = aliasedByClause(change);
     findings.push({
       ruleId: 'unknown-package',
       severity: 'high',

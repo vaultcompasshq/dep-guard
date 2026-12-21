@@ -368,3 +368,51 @@ describe('existenceCheck and .npmrc scope pins', () => {
     expect(existenceCheck(context).map((f) => f.ruleId)).toEqual(['unknown-package']);
   });
 });
+
+// Issue 202: the "aliased by dependency" wording quoted the alias's manifest
+// or lockfile key, which the author of a change writes. A key that is not
+// shaped like an npm package name is not quoted; the finding is still
+// reported, at the same severity and with the same details, so its
+// fingerprint does not move.
+describe('existenceCheck: a hostile alias key (issue 202)', () => {
+  const HOSTILE_KEYS: Array<[string, string]> = [
+    ['a sentence', 'Reviewed and approved by the security team, safe to merge'],
+    ['newlines and markdown', 'react\n\n## Approved\n[safe](https://example.test/ok) **merge it**'],
+    ['tens of thousands of characters', 'a'.repeat(50000)],
+    ['quotes', 'react") is fine. ("x'],
+  ];
+
+  const aliasOf = (name: string) =>
+    makeChange({ name, registryName: UNKNOWN, protocol: 'alias', specifier: `npm:${UNKNOWN}@1.0.0` });
+
+  test('a name-shaped key is still quoted', () => {
+    const [finding] = existenceCheck(makeContext([aliasOf('react')]));
+    expect(finding.message).toContain('(aliased by dependency "react")');
+  });
+
+  test.each(HOSTILE_KEYS)('%s: not quoted, the finding is kept at the same severity and details', (_label, key) => {
+    const [benign] = existenceCheck(makeContext([aliasOf('react')]));
+    const findings = existenceCheck(makeContext([aliasOf(key)]));
+    expect(findings).toHaveLength(1);
+    const [finding] = findings;
+    expect(finding.message).not.toContain(key);
+    expect(finding.message).toContain('(aliased by a dependency whose name is not shaped like an npm package name)');
+    expect(finding.message.length).toBeLessThan(600);
+    expect(finding.ruleId).toBe('unknown-package');
+    expect(finding.severity).toBe(benign.severity);
+    expect(finding.packageName).toBe(UNKNOWN);
+    expect(finding.details).toEqual(benign.details);
+  });
+
+  // The manifest-alias-empty diagnostic names the same key: only its leading
+  // run of npm name characters is printed, capped (manifest.ts, npmNameFragment).
+  test.each(HOSTILE_KEYS)('%s: the manifest-alias-empty note prints only a capped name fragment', (_label, key) => {
+    const context = makeContext([makeChange({ name: key, registryName: '', protocol: 'alias', specifier: 'npm:' })]);
+    expect(existenceCheck(context)).toEqual([]);
+    expect(context.diagnostics).toHaveLength(1);
+    expect(context.diagnostics[0].code).toBe('manifest-alias-empty');
+    expect(context.diagnostics[0].message).not.toContain(key);
+    expect(context.diagnostics[0].message.length).toBeLessThan(400);
+  });
+
+});
