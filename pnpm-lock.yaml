@@ -28,8 +28,8 @@ importers:
         specifier: 1.2.0
         version: 1.2.0
       '@vaultcompass/dep-guard':
-        specifier: 0.23.0
-        version: 0.23.0
+        specifier: 0.23.1
+        version: 0.23.1
       '@vaultcompass/intent-guard':
         specifier: 1.11.0
         version: 1.11.0
@@ -626,12 +626,12 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  '@vaultcompass/dep-guard-core@0.23.0':
-    resolution: {integrity: sha512-QNTo3FrsQfD/MsespBiA5nBYghAI/+9bc+8vDB8wQuaf35EYfC9vY2Hj2a4PoEfF0ZfXg6AkVRSLKgl0PlsAPg==}
+  '@vaultcompass/dep-guard-core@0.23.1':
+    resolution: {integrity: sha512-GYkixThissaUdff4bAy+F9yLR0rHw27mugHSwHZX7NNzY3XUjA1OU+uSIf0m0PKUA/FvCJaHhqbwlA84MNzuFA==}
     engines: {node: '>=22'}
 
-  '@vaultcompass/dep-guard@0.23.0':
-    resolution: {integrity: sha512-g8nv795VTi1mcwXTTcgvFNze9vnSNvFqCLRqLisOIYy5J14e4+R21Q12bBUeHqTvdNPSMvxZEG8d2OBOi0Lnlg==}
+  '@vaultcompass/dep-guard@0.23.1':
+    resolution: {integrity: sha512-edZ8XfmRDhXBR5KThyAW/24K7wwXJrkuPONkhNn8PHrV2aQzQXo4UX3MTtfvEmE0ga9xRTdje3VteKPqVjd50g==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -2187,14 +2187,14 @@ snapshots:
       commander: 12.1.0
       yaml: 2.9.1
 
-  '@vaultcompass/dep-guard-core@0.23.0':
+  '@vaultcompass/dep-guard-core@0.23.1':
     dependencies:
       smol-toml: 1.9.1
       yaml: 2.9.1
 
-  '@vaultcompass/dep-guard@0.23.0':
+  '@vaultcompass/dep-guard@0.23.1':
     dependencies:
-      '@vaultcompass/dep-guard-core': 0.23.0
+      '@vaultcompass/dep-guard-core': 0.23.1
       commander: 12.1.0
 
   '@vaultcompass/intent-guard-core@1.11.0':

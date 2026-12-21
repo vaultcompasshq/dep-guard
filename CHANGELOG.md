@@ -10,6 +10,10 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+### Changed
+
+- The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.1, and the README Action example pins the v0.23.1 commit. The conductor, vault-guard and intent-guard pins are unchanged.
+
 ## [0.23.1] - 2026-12-21
 
 This is a patch release, and it changes messages only. A scan that reads
