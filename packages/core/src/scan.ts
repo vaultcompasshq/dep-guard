@@ -2137,7 +2137,11 @@ export async function scan(opts: {
   } else {
     rawFindings = checkedFindings;
     online = ONLINE_DISABLED_SUMMARY;
-    const notChecked = pypiNamesNotChecked(ctx);
+    const notChecked = pypiNamesNotChecked(ctx, {
+      cliOnline: opts.online,
+      configOnline: config.online,
+      trustBase: controls !== null,
+    });
     if (notChecked !== null) {
       ctx.diagnostics.push(notChecked);
     }

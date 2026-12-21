@@ -708,18 +708,26 @@ describe('typosquat for Python', () => {
     ]);
   });
 
+  // The note names the cause of online being off and advice that fits it:
+  // online not asked for at all, turned off by --no-online with or without
+  // "online": true in the config, and a --trust-base run, whose config is
+  // read from the trust base.
+  const OFFLINE_TAIL =
+    "typosquat compared them with this repository's own Python names only, and none of them was checked " +
+    'for existence on PyPI (dep-guard ships no PyPI name list).';
+
   test('an offline run with Python names says they were not checked for existence', async () => {
     const dir = initRepo();
     write(dir, 'requirements.txt', 'flask\nrequests\n');
     commit(dir);
 
-    const result = await audit(dir, { online: false });
+    const result = await audit(dir, { online: undefined });
 
     expect(codes(result, 'pypi-names-not-checked')).toEqual([
-      'Only offline name checks ran for the 2 Python dependency names in requirements.txt, because --online ' +
-        "was not given: typosquat compared them with this repository's own Python names only, and none of " +
-        'them was checked for existence on PyPI (dep-guard ships no PyPI name list). Pass --online, or set ' +
-        '"online": true in .dep-guard.json, to run the PyPI existence check.',
+      'Only offline name checks ran for the 2 Python dependency names in requirements.txt, because online ' +
+        'checks were off for this run (--online was not given and the config does not set "online": true): ' +
+        OFFLINE_TAIL +
+        ' Pass --online, or set "online": true in .dep-guard.json, to run the PyPI existence check.',
     ]);
     // A diagnostic, never a finding: the exit code and the findings are those
     // of the same run without it.
@@ -727,6 +735,81 @@ describe('typosquat for Python', () => {
     expect(result.exitCode).toBe(0);
     expect(result.run.ecosystems.pypi.notChecked.offline).toBe(2);
   });
+
+  test('one Python name: the note is worded in the singular', async () => {
+    const dir = initRepo();
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir);
+
+    const result = await audit(dir, { online: undefined });
+
+    expect(codes(result, 'pypi-names-not-checked')).toEqual([
+      'Only offline name checks ran for the 1 Python dependency name in requirements.txt, because online ' +
+        'checks were off for this run (--online was not given and the config does not set "online": true): ' +
+        "typosquat compared it with this repository's own Python names only, and it was not checked for " +
+        'existence on PyPI (dep-guard ships no PyPI name list). Pass --online, or set "online": true in ' +
+        '.dep-guard.json, to run the PyPI existence check.',
+    ]);
+  });
+
+  test('--no-online with "online": true in the config: the note names the flag, not the config key', async () => {
+    const dir = initRepo();
+    write(dir, '.dep-guard.json', JSON.stringify({ online: true }));
+    write(dir, 'requirements.txt', 'flask\nrequests\n');
+    commit(dir);
+
+    const result = await audit(dir, { online: false });
+
+    expect(codes(result, 'pypi-names-not-checked')).toEqual([
+      'Only offline name checks ran for the 2 Python dependency names in requirements.txt, because online ' +
+        'checks were off for this run (--no-online was given): ' +
+        OFFLINE_TAIL +
+        ' Run without --no-online to run the PyPI existence check.',
+    ]);
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('--no-online with no "online" key: the note says to pass --online in its place', async () => {
+    const dir = initRepo();
+    write(dir, 'requirements.txt', 'flask\nrequests\n');
+    commit(dir);
+
+    const result = await audit(dir, { online: false });
+
+    expect(codes(result, 'pypi-names-not-checked')).toEqual([
+      'Only offline name checks ran for the 2 Python dependency names in requirements.txt, because online ' +
+        'checks were off for this run (--no-online was given): ' +
+        OFFLINE_TAIL +
+        ' Pass --online in place of --no-online to run the PyPI existence check.',
+    ]);
+  });
+
+  test('a --trust-base run: the note does not offer a head-side config edit as the fix', async () => {
+    const dir = initRepo();
+    write(dir, 'requirements.txt', 'flask\n');
+    commit(dir);
+    tag(dir, 'base');
+    write(dir, 'requirements.txt', 'flask\nrequests\n');
+    commit(dir);
+
+    const result = await scan({
+      repoRoot: dir,
+      mode: { kind: 'base', ref: 'base' },
+      trustBase: 'base',
+      corpusDir: FIXTURE_CORPUS,
+    });
+
+    expect(codes(result, 'pypi-names-not-checked')).toEqual([
+      'Only offline name checks ran for the 1 Python dependency name in requirements.txt, because online ' +
+        'checks were off for this run (--online was not given and the config does not set "online": true): ' +
+        "typosquat compared it with this repository's own Python names only, and it was not checked for " +
+        'existence on PyPI (dep-guard ships no PyPI name list). Pass --online to run the PyPI existence ' +
+        'check. On a --trust-base run the config is read from the trust base, so an "online" key this change ' +
+        'adds does not take effect.',
+    ]);
+    // A trust-base run reads two revisions; a generous timeout so a loaded
+    // machine does not fail it.
+  }, 60_000);
 });
 
 describe('[tool.uv.sources] scope', () => {

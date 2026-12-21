@@ -134,6 +134,16 @@ export function aliasedByClause(change: DepChange): string {
     : ' (aliased by a dependency whose name is not shaped like an npm package name)';
 }
 
+// The specifier as the alias-empty note prints it: "npm:" and then the rest
+// through npmNameFragment, the same capped run of npm name characters the
+// key gets, so text the change wrote after "npm:" (a sentence, newlines, a
+// markdown heading, tens of thousands of characters) never prints whole.
+function aliasSpecifierFragment(specifier: string): string {
+  const rest = specifier.startsWith('npm:') ? specifier.slice(4) : specifier;
+  const prefix = specifier.startsWith('npm:') ? 'npm:' : '';
+  return rest === '' ? prefix : `${prefix}${npmNameFragment(rest)}`;
+}
+
 function noteEmptyAlias(ctx: CheckContext, change: DepChange): void {
   const diagnostic = {
     code: 'manifest-alias-empty',
@@ -141,7 +151,7 @@ function noteEmptyAlias(ctx: CheckContext, change: DepChange): void {
       // The key, as the manifest reader prints one (manifest.ts,
       // npmNameFragment): its leading run of npm name characters, capped.
       `${change.manifestPath}: dependency "${npmNameFragment(change.name)}" has specifier ` +
-      `"${change.specifier}" with no package name after "npm:", so name checks were skipped`,
+      `"${aliasSpecifierFragment(change.specifier)}" with no package name after "npm:", so name checks were skipped`,
   };
   // Both name checks walk the same delta, and a malformed alias is one
   // fact about the manifest rather than one fact per check.

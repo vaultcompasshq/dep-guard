@@ -6033,8 +6033,9 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   clause is written). Any other key is described as "a dependency whose
   name is not shaped like an npm package name" and the finding is reported
   unchanged: same rule, severity, package name, details and fingerprint.
-  The `manifest-alias-empty` note prints the key the way the manifest
-  reader's own notes do (`npmNameFragment` in `manifest.ts`).
+  The `manifest-alias-empty` note prints the key, and the specifier after
+  `npm:`, the way the manifest reader's own notes do (`npmNameFragment` in
+  `manifest.ts`), and is still raised.
 - **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
   one statement of which typosquat severities the asymmetry step may raise
   to high (low and medium), read by its three filters and by the budget gate

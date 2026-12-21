@@ -87,8 +87,9 @@ describe('renderText: the names line', () => {
   test('plain run, no --online, byte for byte', () => {
     expect(renderNamesLine(scanResult(OFFLINE, sample(0, { offline: 7 })))).toBe(
       'names: npm 3 checked (corpus); pypi 7 not checked for existence: only offline name checks ran, because ' +
-        '--online was not given (pass --online to check them on PyPI; no PyPI corpus ships), resemblance ' +
-        "checked against this repository's own Python names; 1 url, path or vcs requirement excluded"
+        'online checks were off for this run (no PyPI corpus ships; the note above says how to run the PyPI ' +
+        "existence check), resemblance checked against this repository's own Python names; 1 url, path or vcs " +
+        'requirement excluded'
     );
   });
 
