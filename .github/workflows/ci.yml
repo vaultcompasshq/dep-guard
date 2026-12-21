@@ -128,7 +128,7 @@ jobs:
     # .github/workflows hardening in scripts/tests/release-kind.test.mjs.
     - name: Run the guardrail gates
       id: conductor
-      uses: vaultcompasshq/conductor@abc649b0e034c15f10911eb7761ce082f5f611fe # v1.2.0
+      uses: vaultcompasshq/conductor@bd6e84403cf05e0920eb1be598e29a47c409f87d # v1.3.1
       with:
         dep-guard-version: 0.23.1
         output: conductor.sarif
