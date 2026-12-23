@@ -1117,3 +1117,122 @@ describe('a first run with no corpus built yet', () => {
     expect(run.stderr).toContain('--corpus-dir');
   }, CLI_TIMEOUT_MS);
 });
+
+// Issue 215: the manifest-parse refusal names the file ignorePaths goes in,
+// shows the JSON to add for the files it lists, and says how many manifests
+// were found and that none was judged. Nothing but the message moves: the
+// run still exits 2 with nothing on stdout.
+describe('a manifest-parse refusal says how to leave a broken fixture out', () => {
+  const NOT_JSON = '{ "name": "broken", }';
+  const BAD_SPECIFIER = JSON.stringify({ name: 'broken', version: '1.0.0', dependencies: { foo: 1 } });
+  const NOT_JSON_REASON =
+    'not valid JSON; some package managers accept JSON with comments, trailing commas or text after ' +
+    'the value, so this file may still install; fix the file, or cover it with ignorePaths.';
+  const BAD_SPECIFIER_REASON =
+    'dependency "foo" in "dependencies" has a non-string specifier; it is valid JSON, so a package manager may install ' +
+    'from it; fix the file, or cover it with ignorePaths.';
+  const HOW =
+    'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json ' +
+    'at the repository root: ';
+  const audit = (...extra: string[]): Promise<CliRun> => runCli(['scan', '--corpus-dir', FIXTURE_CORPUS, ...extra], repo);
+
+  /** The JSON the refusal shows, exactly as printed. */
+  function shownConfig(stderr: string): string {
+    const start = stderr.indexOf(HOW);
+    const end = stderr.lastIndexOf(' (manifest-parse)');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return stderr.slice(start + HOW.length, end);
+  }
+
+  test('one invalid manifest: the file, the JSON, the count, exit 2', async () => {
+    await write('package.json', manifestJson({}));
+    await write('broken/package.json', NOT_JSON);
+
+    const run = await audit();
+
+    expect(run.stderr).toBe(
+      'dep-guard: 1 manifest does not parse and stops the scan: broken/package.json (judged side): ' +
+        `${NOT_JSON_REASON} 2 manifests were found and none of them was judged. ` +
+        `${HOW}{ "ignorePaths": ["broken/package.json"] } (manifest-parse)\n`
+    );
+    expect(run.stdout).toBe('');
+    expect(run.exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test('two invalid manifests: both paths in one JSON line, exit 2', async () => {
+    await write('package.json', manifestJson({}));
+    await write('good/package.json', manifestJson({}));
+    await write('one/package.json', NOT_JSON);
+    await write('two/package.json', BAD_SPECIFIER);
+
+    const run = await audit();
+
+    expect(run.stderr).toBe(
+      'dep-guard: 2 manifests do not parse and stop the scan: one/package.json (judged side): ' +
+        `${NOT_JSON_REASON} | two/package.json (judged side): ${BAD_SPECIFIER_REASON} ` +
+        '4 manifests were found and none of them was judged. ' +
+        `${HOW}{ "ignorePaths": ["one/package.json", "two/package.json"] } (manifest-parse)\n`
+    );
+    expect(run.stdout).toBe('');
+    expect(run.exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test('an invalid manifest in a subfolder: its path from the repository root, exit 2, and the JSON shown clears it', async () => {
+    await write('package.json', manifestJson({}));
+    await write('test/configCases/broken/package.json', BAD_SPECIFIER);
+
+    const run = await audit();
+
+    expect(run.stderr).toBe(
+      'dep-guard: 1 manifest does not parse and stops the scan: test/configCases/broken/package.json ' +
+        `(judged side): ${BAD_SPECIFIER_REASON} 2 manifests were found and none of them was judged. ` +
+        `${HOW}{ "ignorePaths": ["test/configCases/broken/package.json"] } (manifest-parse)\n`
+    );
+    expect(run.exitCode).toBe(2);
+
+    await write('.dep-guard.json', shownConfig(run.stderr));
+    const cleared = await audit();
+    expect(cleared.stderr).toBe('');
+    expect(cleared.exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+
+  test('an invalid manifest an ignorePaths entry covers: the scan runs as before', async () => {
+    await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['test/fixtures'] }));
+    await write('package.json', manifestJson({ 'reeact-definitely-not-real': '1.0.0' }));
+    await write('test/fixtures/broken/package.json', NOT_JSON);
+
+    const run = await audit('--format', 'json');
+
+    const result = JSON.parse(run.stdout) as ScanResult;
+    expect(result.findings.map((finding) => finding.packageName)).toEqual(['reeact-definitely-not-real']);
+    expect(run.stderr.split('\n')[0]).toBe(
+      'note (manifest-unparsed): test/fixtures/broken/package.json: not parsed; covered by ignorePaths'
+    );
+    expect(run.stderr).not.toContain('(manifest-parse)');
+    expect(run.exitCode).toBe(1);
+  }, CLI_TIMEOUT_MS);
+
+  test('--format json: the refusal still writes nothing to stdout', async () => {
+    await write('package.json', manifestJson({}));
+    await write('broken/package.json', NOT_JSON);
+
+    const run = await audit('--format', 'json');
+
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain(`${HOW}{ "ignorePaths": ["broken/package.json"] }`);
+    expect(run.exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test('a path with a leading space, a line feed and a quote: the JSON shown still clears it', async () => {
+    await write('package.json', manifestJson({}));
+    await write(' odd\n"\u200bdir/package.json', NOT_JSON);
+
+    const run = await audit();
+
+    expect(run.exitCode).toBe(2);
+    expect(shownConfig(run.stderr)).toBe('{ "ignorePaths": ["./ odd\\n\\"\\u200bdir/package.json"] }');
+    await write('.dep-guard.json', shownConfig(run.stderr));
+    expect((await audit()).exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+});

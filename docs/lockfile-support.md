@@ -204,9 +204,12 @@ quiet:
   installs from some files that are not. A broken manifest on the base
   branch with no entry stops every pull request against it until the base
   is fixed. Every manifest that stops the scan is listed in one error, ten
-  at most, with its side and the reason, for example:
+  at most, with its side and the reason. The error also says how many
+  manifests were found and that none was judged, and shows the JSON to add
+  to `.dep-guard.json` for the listed paths an `ignorePaths` entry can
+  clear, for example:
 
-      dep-guard: 2 manifests do not parse and stop the scan: packages/broken/package.json (judged side): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; a root workspace member is a project and stops the scan whatever ignorePaths says. | test/old/package.json (the --base ref "base"): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; fix the file on the base branch, or cover it with ignorePaths there. (manifest-parse)
+      dep-guard: 2 manifests do not parse and stop the scan: packages/broken/package.json (judged side): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; a root workspace member is a project and stops the scan whatever ignorePaths says. | test/old/package.json (the --base ref "base"): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; fix the file on the base branch, or cover it with ignorePaths there. 2 manifests were found and none of them was judged. To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root on the base branch: { "ignorePaths": ["test/old/package.json"] } (manifest-parse)
 
   `dep-guard scan <path>` reads dependencies and lockfile entries under
   that directory and nothing above it. To decide which manifests under it

@@ -38,7 +38,7 @@ import {
   type ProjectRule,
   type RepoState,
 } from './state.js';
-import { withoutByteOrderMark } from './text.js';
+import { CONTROL_CHARS, withoutByteOrderMark } from './text.js';
 import { DepGuardError, type Diagnostic } from './types.js';
 
 // Loads the two sides of a scan out of a repository. Everything below
@@ -3256,6 +3256,32 @@ function stoppingUnreadInputs(
     .map((failure) => failure.path);
 }
 
+/** How many manifests this tool found on one side, the ones that did not parse included. */
+export function manifestsFound(state: RepoState): number {
+  return state.manifests.length + (state.notParsed ?? []).length;
+}
+
+function foundButNotJudged(found: number): string {
+  return found === 1
+    ? '1 manifest was found and it was not judged.'
+    : `${found} manifests were found and none of them was judged.`;
+}
+
+/**
+ * An ignorePaths entry that matches exactly this path, as JSON text that
+ * survives sanitizeText. The matcher (normalizeIgnorePattern) trims an entry
+ * and then drops a leading "./", so a path that begins with whitespace needs
+ * one; and the control and bidi characters the CLI strips from a message are
+ * written as escapes, or the entry shown would name a different path.
+ */
+function ignorePathsEntry(relPath: string): string {
+  const entry = relPath.trimStart() === relPath ? relPath : `./${relPath}`;
+  return JSON.stringify(entry).replace(
+    CONTROL_CHARS,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 /**
  * Decides every parse failure of every side the run loaded, after all of
  * them are loaded, and throws one manifest-parse error listing the fatal
@@ -3265,8 +3291,19 @@ function stoppingUnreadInputs(
  * or when ignorePaths does not cover it: the judged side never makes a
  * comparison-side failure fatal. Every other failure is dropped with
  * manifest-unparsed.
+ *
+ * The error also says how many manifests were found and that none was
+ * judged, and shows the ignorePaths JSON for the listed paths an entry can
+ * clear: never one that is a project on any side. `judgedFound` is that
+ * count for a caller that settles a comparison side on its own, after the
+ * judged side was loaded; otherwise it is counted here.
  */
-function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagnostics: Diagnostic[]): void {
+function settleParseFailures(
+  sides: readonly LoadedSide[],
+  prefix: string,
+  diagnostics: Diagnostic[],
+  judgedFound?: number
+): void {
   const comparisons = sides.filter((side) => side.role.kind === 'comparison');
   const ordered = [...sides.filter((side) => side.role.kind === 'judged'), ...comparisons];
 
@@ -3310,6 +3347,8 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
   };
 
   const fatal: Array<{ sideOrder: number; rank: number; path: string; entry: string }> = [];
+  // Paths a project rule makes fatal on some side, which no entry clears.
+  const protectedPaths = new Set<string>();
   ordered.forEach((side, sideOrder) => {
     const notParsed: string[] = [];
     for (const failure of side.failures) {
@@ -3330,6 +3369,9 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
         diagnostics.push({ code: MANIFEST_UNPARSED, message: `${failure.path}: not parsed; covered by ignorePaths` });
         notParsed.push(failure.path);
         continue;
+      }
+      if (protection !== null) {
+        protectedPaths.add(failure.path);
       }
       const sideName = side.role.kind === 'judged' ? 'judged side' : side.role.label;
       const tail =
@@ -3356,13 +3398,32 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
   fatal.sort(
     (a, b) => a.sideOrder - b.sideOrder || a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
-  const shown = fatal.slice(0, MAX_LISTED_PARSE_FAILURES).map((item) => item.entry);
+  const listed = fatal.slice(0, MAX_LISTED_PARSE_FAILURES);
+  const shown = listed.map((item) => item.entry);
   const rest = fatal.length - shown.length;
   const lead =
     fatal.length === 1
       ? '1 manifest does not parse and stops the scan: '
       : `${fatal.length} manifests do not parse and stop the scan: `;
-  throw new DepGuardError(`${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more`] : [])].join(' | ')}`, 'manifest-parse');
+  const judged = ordered.find((side) => side.role.kind === 'judged');
+  const found = judged === undefined ? judgedFound : judged.state.manifests.length + judged.failures.length;
+  const clearable = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
+  const advice =
+    clearable.length === 0
+      ? []
+      : [
+          'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the ' +
+            `repository root${comparisons.length > 0 ? ' on the base branch' : ''}: ` +
+            `{ "ignorePaths": [${clearable.map(ignorePathsEntry).join(', ')}] }`,
+        ];
+  throw new DepGuardError(
+    [
+      `${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more.`] : [])].join(' | ')}`,
+      ...(found === undefined ? [] : [foundButNotJudged(found)]),
+      ...advice,
+    ].join(' '),
+    'manifest-parse'
+  );
 }
 
 // Every lockfile on one side that does not parse, in one lockfile-parse
@@ -3979,7 +4040,10 @@ export async function loadRefState(
   ref: string,
   notes?: Diagnostic[],
   prefix = '',
-  isIgnoredPath: (relPath: string) => boolean = () => false
+  isIgnoredPath: (relPath: string) => boolean = () => false,
+  // How many manifests the judged side holds (manifestsFound), for the
+  // message when a manifest on this ref stops the scan.
+  judgedFound?: number
 ): Promise<RepoState> {
   if (!isUsableRef(ref)) {
     throw new DepGuardError(`ref "${ref}" is not a usable git ref`, 'git-error');
@@ -4000,7 +4064,7 @@ export async function loadRefState(
   // The trust base's own parse failures are decided by its own projects
   // only. It contributes control input (ignorePaths) to the other sides,
   // never project paths.
-  settleParseFailures([side], prefix, diagnostics);
+  settleParseFailures([side], prefix, diagnostics, judgedFound);
   notes?.push(
     ...diagnostics.filter((d) => COMPARISON_SIDE_CODES.has(d.code) || d.code === CLASSIFICATION_INPUT_UNREAD)
   );

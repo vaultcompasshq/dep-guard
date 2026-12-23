@@ -1217,6 +1217,88 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     expect(error.message).toContain('and 1 more');
   });
 
+  // Issue 215. The advice is only for a path an ignorePaths entry can clear.
+  const HOW = 'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root';
+
+  test('E4 a project among the broken files is left out of the JSON to add', async () => {
+    await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'] }));
+    await write('packages/broken/package.json', BROKEN_PACKAGE_JSON);
+    await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
+
+    const error = await auditError();
+
+    expect(error.message.endsWith(
+      `3 manifests were found and none of them was judged. ${HOW}: { "ignorePaths": ["tools/x/package.json"] }`
+    )).toBe(true);
+  });
+
+  test('E5 only projects broken: the count, and no ignorePaths advice', async () => {
+    await write('package.json', BROKEN_PACKAGE_JSON);
+
+    const error = await auditError();
+
+    expect(error.message.endsWith(
+      'stops the scan whatever ignorePaths says. 1 manifest was found and it was not judged.'
+    )).toBe(true);
+    expect(error.message).not.toContain('.dep-guard.json');
+  });
+
+  test('E6 on a --base run the JSON goes on the base branch, each path once, and the judged side is counted', async () => {
+    await write('package.json', manifestJson({}));
+    await write('old/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('new/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() =>
+      scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS })
+    );
+
+    expect(error.message.startsWith('3 manifests do not parse and stop the scan: ')).toBe(true);
+    expect(error.message.endsWith(
+      '3 manifests were found and none of them was judged. ' +
+        `${HOW} on the base branch: { "ignorePaths": ["new/package.json", "old/package.json"] }`
+    )).toBe(true);
+  });
+
+  test('E7 a manifest broken only on the trust base: the judged side is what is counted', async () => {
+    await write('package.json', manifestJson({}));
+    await write('old/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'old'), { recursive: true });
+    await commitAll('head');
+
+    const error = await scanError(() =>
+      scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS, trustBase: 'base' })
+    );
+
+    expect(error.message.startsWith(
+      '1 manifest does not parse and stops the scan: old/package.json (the trust base "base")'
+    )).toBe(true);
+    expect(error.message.endsWith(
+      `1 manifest was found and it was not judged. ${HOW} on the base branch: { "ignorePaths": ["old/package.json"] }`
+    )).toBe(true);
+  });
+
+  test('E8 eleven broken strays: the JSON names the ten listed', async () => {
+    await write('package.json', manifestJson({}));
+    for (let index = 1; index <= 11; index += 1) {
+      await write(`s${String(index).padStart(2, '0')}/package.json`, BROKEN_PACKAGE_JSON);
+    }
+
+    const error = await auditError();
+
+    const shown = JSON.parse(error.message.slice(error.message.indexOf(`${HOW}: `) + HOW.length + 2)) as {
+      ignorePaths: string[];
+    };
+    expect(shown.ignorePaths).toEqual(
+      Array.from({ length: 10 }, (_, index) => `s${String(index + 1).padStart(2, '0')}/package.json`)
+    );
+    expect(error.message).toContain('| and 1 more. 12 manifests were found and none of them was judged.');
+  });
+
   test('E3 a lockfile parse error beside a broken stray keeps its own error and code', async () => {
     await write('package.json', manifestJson({}));
     await write('package-lock.json', '{not json');

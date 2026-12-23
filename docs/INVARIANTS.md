@@ -1364,6 +1364,16 @@ Manifests that do not parse (0.15.0; design
   non-string specifier prints the key's leading npm name characters
   (`npmNameFragment`, `manifest.ts`), and the syntax or shape class is
   decided after the byte order mark is stripped.
+- The same error says how many manifests were found on the judged side (the
+  ones that did not parse included) and that none was judged, and, when a
+  listed path can be cleared by an entry, shows the `ignorePaths` JSON for
+  `.dep-guard.json` (issue 215). A path that is a project on any side is
+  never in that JSON, since no entry clears it. Each entry is the exact path
+  in the form the matcher takes (`ignorePathsEntry`, `git-source.ts`): a
+  leading `./` when the path begins with whitespace, which the matcher
+  trims, and escapes for the characters `sanitizeText` strips. Tests: E4 to
+  E8 below, and `a manifest-parse refusal says how to leave a broken fixture
+  out` in `cli.test.ts`, which writes the JSON shown back and scans again.
 - An `ignorePaths` entry whose only effect is dropping a manifest that does
   not parse, on the judged or the comparison side, is a match and is not
   reported as `ignore-path-unmatched` (`scan.ts`).
@@ -1390,7 +1400,7 @@ alone counts a path as a project does not make it fatal, with a control),
 `a root workspace member the walk reaches is always a project (0.15.0)`
 (a symlinked member under `--base` and `--trust-base`, a gitignored member
 present on disk), `subdirectory scans (0.15.0)` (S1 to S10), `every fatal
-parse error in one exit 2 (0.15.0)` (E1 to E3) and `manifest-parse
+parse error in one exit 2 (0.15.0)` (E1 to E8) and `manifest-parse
 messages carry no file content (0.15.0)` (M1 to M3). Bench tests
 (`bench/tests/row-config.test.mjs`): B1 to B4.
 

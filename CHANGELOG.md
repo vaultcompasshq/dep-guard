@@ -10,6 +10,10 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `manifest-parse` refusal now says what to do and what was skipped. It names the file `ignorePaths` goes in (`.dep-guard.json` at the repository root, on the base branch when the run compares with one) and shows the JSON to add for the files it lists, for example `{ "ignorePaths": ["test/configCases/broken/package.json"] }`, and it says how many manifests were found and that none of them was judged. Only a path an entry can clear is in that JSON: the root `package.json`, a workspace member, a manifest beside a lockfile and the other projects still stop the scan whatever `ignorePaths` says, and the message still says so. When more than ten manifests are broken the JSON covers the ten that are listed. Message only: the refusal still stops the scan with exit 2 and the code `manifest-parse`, `--format json` and `--format sarif` still write nothing to stdout for it, and no finding, fingerprint or JSON field changes. A consumer that parses the text sees two new sentences after the list of files (issue 215, first part).
+
 ### Changed
 
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.1, and the README Action example pins the v0.23.1 commit.
