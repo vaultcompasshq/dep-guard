@@ -1199,7 +1199,9 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     ].map((needle) => error.message.indexOf(needle));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(error.message).toContain('fix the file on the base branch, or cover it with ignorePaths there');
+    expect(error.message).toContain(
+      'fix the file on the base branch, or cover it with ignorePaths on the branch being scanned'
+    );
   });
 
   test('E2 eleven broken strays list ten and count the rest', async () => {
@@ -1218,7 +1220,11 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
   });
 
   // Issue 215. The advice is only for a path an ignorePaths entry can clear.
-  const HOW = 'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root';
+  const HOW =
+    'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root ' +
+    'of the branch being scanned';
+  const SKIPPED =
+    'One or more listed paths cannot be written as an exact ignorePaths entry, so fix or rename those files.';
 
   test('E4 a project among the broken files is left out of the JSON to add', async () => {
     await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'] }));
@@ -1243,7 +1249,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     expect(error.message).not.toContain('.dep-guard.json');
   });
 
-  test('E6 on a --base run the JSON goes on the base branch, each path once, and the judged side is counted', async () => {
+  test('E6 on a --base run the JSON goes on the branch being scanned, each path once, and the judged side is counted', async () => {
     await write('package.json', manifestJson({}));
     await write('old/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
@@ -1258,7 +1264,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     expect(error.message.startsWith('3 manifests do not parse and stop the scan: ')).toBe(true);
     expect(error.message.endsWith(
       '3 manifests were found and none of them was judged. ' +
-        `${HOW} on the base branch: { "ignorePaths": ["new/package.json", "old/package.json"] }`
+        `${HOW}: { "ignorePaths": ["new/package.json", "old/package.json"] }`
     )).toBe(true);
   });
 
@@ -1278,7 +1284,9 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
       '1 manifest does not parse and stops the scan: old/package.json (the trust base "base")'
     )).toBe(true);
     expect(error.message.endsWith(
-      `1 manifest was found and it was not judged. ${HOW} on the base branch: { "ignorePaths": ["old/package.json"] }`
+      '1 manifest was found and it was not judged. To leave out a file that is broken on purpose, add its path to ' +
+        '"ignorePaths" in .dep-guard.json at the repository root on the base branch (the trust base "base"): ' +
+        '{ "ignorePaths": ["old/package.json"] }'
     )).toBe(true);
   });
 
@@ -1297,6 +1305,25 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
       Array.from({ length: 10 }, (_, index) => `s${String(index + 1).padStart(2, '0')}/package.json`)
     );
     expect(error.message).toContain('| and 1 more. 12 manifests were found and none of them was judged.');
+  });
+
+  test('E9 a broken file whose path is a directory of manifests on the base side is not offered', async () => {
+    await write('package.json', manifestJson({}));
+    await write('d/package.json/package.json', manifestJson({ 'reeact-definitely-not-real': '1.0.0' }));
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'd'), { recursive: true });
+    await write('d/package.json', BROKEN_PACKAGE_JSON);
+
+    const error = await scanError(() =>
+      scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS })
+    );
+
+    expect(error.message.startsWith('1 manifest does not parse and stops the scan: d/package.json (judged side)')).toBe(
+      true
+    );
+    expect(error.message).not.toContain('"ignorePaths": [');
+    expect(error.message.endsWith(SKIPPED)).toBe(true);
   });
 
   test('E3 a lockfile parse error beside a broken stray keeps its own error and code', async () => {
@@ -3461,7 +3488,8 @@ describe('a change that wires an ignored path into the install (0.16.0)', () => 
       const error = await scanError(stagedScan);
       expect(error.code).toBe('manifest-parse');
       expect(error.message).toContain('build/other/package.json (judged side)');
-      expect(error.message).toContain('fix the file, or cover it with ignorePaths on the base branch');
+      // A staged run reads its config from the working tree, not from HEAD.
+      expect(error.message).toContain('fix the file, or cover it with ignorePaths.');
       expect(error.message).not.toContain('whatever ignorePaths says');
     }
   });

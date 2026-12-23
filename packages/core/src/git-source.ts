@@ -38,6 +38,7 @@ import {
   type ProjectRule,
   type RepoState,
 } from './state.js';
+import { matchingIgnoreEntries } from './ignore-paths.js';
 import { CONTROL_CHARS, withoutByteOrderMark } from './text.js';
 import { DepGuardError, type Diagnostic } from './types.js';
 
@@ -3274,9 +3275,12 @@ function foundButNotJudged(found: number): string {
  * one; and the control and bidi characters the CLI strips from a message are
  * written as escapes, or the entry shown would name a different path.
  */
+function ignorePathsEntryText(relPath: string): string {
+  return relPath.trimStart() === relPath ? relPath : `./${relPath}`;
+}
+
 function ignorePathsEntry(relPath: string): string {
-  const entry = relPath.trimStart() === relPath ? relPath : `./${relPath}`;
-  return JSON.stringify(entry).replace(
+  return JSON.stringify(ignorePathsEntryText(relPath)).replace(
     CONTROL_CHARS,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
@@ -3298,12 +3302,67 @@ function ignorePathsEntry(relPath: string): string {
  * count for a caller that settles a comparison side on its own, after the
  * judged side was loaded; otherwise it is counted here.
  */
+/**
+ * True when the entry ignorePathsEntry writes for relPath is read by the
+ * matcher (matchingIgnoreEntries) as that one file and nothing else: no
+ * `*`, which makes the entry a glob, and no other path this run knows of
+ * that the entry also matches, such as one under a directory of that name
+ * on another side. The matcher's own trimming and "./" handling are
+ * checked by asking it whether the entry matches relPath at all.
+ */
+function writableAsExactEntry(relPath: string, knownPaths: ReadonlySet<string>): boolean {
+  if (relPath.includes('*')) {
+    return false;
+  }
+  const entry = [ignorePathsEntryText(relPath)];
+  if (matchingIgnoreEntries(relPath, entry).length === 0) {
+    return false;
+  }
+  for (const other of knownPaths) {
+    if (other !== relPath && matchingIgnoreEntries(other, entry).length > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const NOT_WRITABLE_AS_ENTRY =
+  'One or more listed paths cannot be written as an exact ignorePaths entry, so fix or rename those files.';
+
+/** Every path a side knows of: its manifests, the ones that did not parse, and its lockfiles. */
+function knownPathsOf(sides: readonly LoadedSide[]): Set<string> {
+  const known = new Set<string>();
+  for (const side of sides) {
+    for (const manifest of side.state.manifests) {
+      known.add(manifest.path);
+    }
+    for (const failure of side.failures) {
+      known.add(failure.path);
+    }
+    for (const lockfile of side.state.lockfileInventory ?? []) {
+      known.add(lockfile.path);
+    }
+  }
+  return known;
+}
+
+interface SettleContext {
+  // How many manifests the judged side holds, for a caller that settles a
+  // comparison side on its own after the judged side was loaded.
+  judgedFound?: number;
+  // The trust base, when the run has one: scan.ts then reads the config,
+  // and so ignorePaths, from that ref (loadTrustedControls). Otherwise it
+  // reads it from the tree being scanned, under --base too (loadConfig).
+  trustBase?: string;
+}
+
 function settleParseFailures(
   sides: readonly LoadedSide[],
   prefix: string,
   diagnostics: Diagnostic[],
-  judgedFound?: number
+  context: SettleContext = {}
 ): void {
+  const { judgedFound, trustBase } = context;
   const comparisons = sides.filter((side) => side.role.kind === 'comparison');
   const ordered = [...sides.filter((side) => side.role.kind === 'judged'), ...comparisons];
 
@@ -3378,8 +3437,10 @@ function settleParseFailures(
         protection !== null
           ? `${protection.text} is a project and stops the scan whatever ignorePaths says`
           : side.role.kind === 'comparison'
-            ? 'fix the file on the base branch, or cover it with ignorePaths there'
-            : comparisons.length > 0
+            ? trustBase !== undefined
+              ? 'fix the file on the base branch, or cover it with ignorePaths there'
+              : 'fix the file on the base branch, or cover it with ignorePaths on the branch being scanned'
+            : trustBase !== undefined
               ? 'fix the file, or cover it with ignorePaths on the base branch'
               : 'fix the file, or cover it with ignorePaths';
       const clauses = [classClause(failure), tail].filter((clause): clause is string => clause !== null);
@@ -3407,15 +3468,23 @@ function settleParseFailures(
       : `${fatal.length} manifests do not parse and stop the scan: `;
   const judged = ordered.find((side) => side.role.kind === 'judged');
   const found = judged === undefined ? judgedFound : judged.state.manifests.length + judged.failures.length;
-  const clearable = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
-  const advice =
-    clearable.length === 0
+  const unprotected = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
+  const knownPaths = knownPathsOf(ordered);
+  const clearable = unprotected.filter((relPath) => writableAsExactEntry(relPath, knownPaths));
+  const where =
+    trustBase === undefined
+      ? 'of the branch being scanned'
+      : `on the base branch (the trust base "${trustBase}")`;
+  const advice = [
+    ...(clearable.length === 0
       ? []
       : [
           'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the ' +
-            `repository root${comparisons.length > 0 ? ' on the base branch' : ''}: ` +
+            `repository root ${where}: ` +
             `{ "ignorePaths": [${clearable.map(ignorePathsEntry).join(', ')}] }`,
-        ];
+        ]),
+    ...(clearable.length < unprotected.length ? [NOT_WRITABLE_AS_ENTRY] : []),
+  ];
   throw new DepGuardError(
     [
       `${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more.`] : [])].join(' | ')}`,
@@ -4064,7 +4133,7 @@ export async function loadRefState(
   // The trust base's own parse failures are decided by its own projects
   // only. It contributes control input (ignorePaths) to the other sides,
   // never project paths.
-  settleParseFailures([side], prefix, diagnostics, judgedFound);
+  settleParseFailures([side], prefix, diagnostics, { judgedFound, trustBase: ref });
   notes?.push(
     ...diagnostics.filter((d) => COMPARISON_SIDE_CODES.has(d.code) || d.code === CLASSIFICATION_INPUT_UNREAD)
   );
@@ -4178,9 +4247,12 @@ export async function refsNameSameTree(repoRoot: string, a: string, b: string): 
 export async function loadStates(
   repoRoot: string,
   mode: ScanMode,
-  options: { isIgnoredPath?: (relPath: string) => boolean } = {}
+  // trustBase: the ref the run reads its config from, when it has one, so
+  // a manifest-parse message names where ignorePaths goes.
+  options: { isIgnoredPath?: (relPath: string) => boolean; trustBase?: string } = {}
 ): Promise<StatePair> {
   const isIgnoredPath = options.isIgnoredPath ?? (() => false);
+  const settle = { trustBase: options.trustBase };
   await assertScannablePath(repoRoot);
   const diagnostics: Diagnostic[] = [];
 
@@ -4196,7 +4268,7 @@ export async function loadStates(
       isIgnoredPath,
       []
     );
-    settleParseFailures([after], prefix, diagnostics);
+    settleParseFailures([after], prefix, diagnostics, settle);
     return { before: null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
   }
 
@@ -4225,7 +4297,7 @@ export async function loadStates(
       isIgnoredPath,
       before === null ? [] : [before]
     );
-    settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics);
+    settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics, settle);
     return { before: before?.state ?? null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
   }
 
@@ -4251,7 +4323,7 @@ export async function loadStates(
     isIgnoredPath,
     [before]
   );
-  settleParseFailures([after, before], prefix, diagnostics);
+  settleParseFailures([after, before], prefix, diagnostics, settle);
   return { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
 }
 

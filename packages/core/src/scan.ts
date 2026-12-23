@@ -1808,7 +1808,7 @@ export async function scan(opts: {
   const corpus = loadCorpus(opts.corpusDir ?? DEFAULT_CORPUS_DIR);
   const isIgnoredPath = (repoPath: string): boolean =>
     matchingIgnoreEntries(repoPath, config.ignorePaths).length > 0;
-  const statePair = await loadStates(opts.repoRoot, opts.mode, { isIgnoredPath });
+  const statePair = await loadStates(opts.repoRoot, opts.mode, { isIgnoredPath, trustBase: controls?.ref });
   statePair.diagnostics.push(...denyListDiagnostics);
 
   // Ported from a sibling scanner's whole-tree "examined zero files is
