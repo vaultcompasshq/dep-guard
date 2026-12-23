@@ -192,9 +192,10 @@ quiet:
   is read, test fixtures and templates included, so a fixture cannot hide
   a dependency; an `ignorePaths` entry on the base branch is how one is
   dropped. A manifest that does not parse stops the scan and names the
-  path. The one way to clear a broken fixture is an `ignorePaths` entry on
-  the base branch, which skips it with a `manifest-unparsed` note, and that
-  works only for a stray. The root `package.json`, a workspace member, a
+  path. The one way to clear a broken fixture is an `ignorePaths` entry,
+  read from the trust base on a run with `--trust-base` and from the tree
+  being scanned otherwise, `--base` included. It skips the file with a
+  `manifest-unparsed` note, and that works only for a stray. The root `package.json`, a workspace member, a
   manifest with a lockfile beside it (npm, pnpm, yarn, bun, `uv.lock`,
   `poetry.lock`, `pdm.lock`, `Pipfile.lock`), one named by such a
   directory's workspace patterns or by a uv workspace's `members`, and the
@@ -204,9 +205,20 @@ quiet:
   installs from some files that are not. A broken manifest on the base
   branch with no entry stops every pull request against it until the base
   is fixed. Every manifest that stops the scan is listed in one error, ten
-  at most, with its side and the reason, for example:
+  at most, with its side and the reason. The error also says how many
+  manifests were found and that none was judged, and shows the JSON to add
+  to `.dep-guard.json` for the listed paths an `ignorePaths` entry can
+  clear as an exact entry, for example on a `--base` run with no trust
+  base:
 
-      dep-guard: 2 manifests do not parse and stop the scan: packages/broken/package.json (judged side): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; a root workspace member is a project and stops the scan whatever ignorePaths says. | test/old/package.json (the --base ref "base"): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; fix the file on the base branch, or cover it with ignorePaths there. (manifest-parse)
+      dep-guard: 2 manifests do not parse and stop the scan: packages/broken/package.json (judged side): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; a root workspace member is a project and stops the scan whatever ignorePaths says. | test/old/package.json (the --base ref "base"): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; fix the file on the base branch, or cover it with ignorePaths on the branch being scanned. 2 manifests were found and none of them was judged. To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root of the branch being scanned: { "ignorePaths": ["test/old/package.json"] } (manifest-parse)
+
+  With `--trust-base` the same sentence ends `at the repository root on the
+  base branch (the trust base "<ref>")`, since the config is read from that
+  ref. A listed path with a `*` in it, or one that an entry would also
+  match other paths by, is never in the JSON: the error says instead that
+  one or more listed paths cannot be written as an exact ignorePaths entry,
+  so fix or rename those files.
 
   `dep-guard scan <path>` reads dependencies and lockfile entries under
   that directory and nothing above it. To decide which manifests under it

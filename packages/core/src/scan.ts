@@ -37,6 +37,7 @@ import {
   loadRefProjects,
   loadRefState,
   loadStates,
+  manifestsFound,
   refsNameSameTree,
   probeManifestOnDisk,
   projectManifestForLockfile,
@@ -1807,7 +1808,7 @@ export async function scan(opts: {
   const corpus = loadCorpus(opts.corpusDir ?? DEFAULT_CORPUS_DIR);
   const isIgnoredPath = (repoPath: string): boolean =>
     matchingIgnoreEntries(repoPath, config.ignorePaths).length > 0;
-  const statePair = await loadStates(opts.repoRoot, opts.mode, { isIgnoredPath });
+  const statePair = await loadStates(opts.repoRoot, opts.mode, { isIgnoredPath, trustBase: controls?.ref });
   statePair.diagnostics.push(...denyListDiagnostics);
 
   // Ported from a sibling scanner's whole-tree "examined zero files is
@@ -1889,7 +1890,7 @@ export async function scan(opts: {
           statePair.before !== null &&
           (await refsNameSameTree(root, opts.mode.ref, controls.ref))
         ? statePair.before
-        : await loadRefState(root, controls.ref, statePair.diagnostics, prefix, isIgnoredPath);
+        : await loadRefState(root, controls.ref, statePair.diagnostics, prefix, isIgnoredPath, manifestsFound(statePair.after));
   // Which npm workspace siblings are exempt from the name checks is decided
   // against each install root's "workspaces" field, and on a pull-request
   // run that field comes from the trust base wherever the base has it, so
@@ -2090,7 +2091,7 @@ export async function scan(opts: {
   if (isPullRequestRun) {
     const reference =
       controls !== null
-        ? trustState ?? (await loadRefState(root, controls.ref, [], prefix, isIgnoredPath))
+        ? trustState ?? (await loadRefState(root, controls.ref, [], prefix, isIgnoredPath, manifestsFound(statePair.after)))
         : opts.mode.kind === 'base'
           ? statePair.before
           : null;

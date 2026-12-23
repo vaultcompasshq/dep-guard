@@ -38,7 +38,8 @@ import {
   type ProjectRule,
   type RepoState,
 } from './state.js';
-import { withoutByteOrderMark } from './text.js';
+import { matchingIgnoreEntries } from './ignore-paths.js';
+import { CONTROL_CHARS, withoutByteOrderMark } from './text.js';
 import { DepGuardError, type Diagnostic } from './types.js';
 
 // Loads the two sides of a scan out of a repository. Everything below
@@ -3256,6 +3257,35 @@ function stoppingUnreadInputs(
     .map((failure) => failure.path);
 }
 
+/** How many manifests this tool found on one side, the ones that did not parse included. */
+export function manifestsFound(state: RepoState): number {
+  return state.manifests.length + (state.notParsed ?? []).length;
+}
+
+function foundButNotJudged(found: number): string {
+  return found === 1
+    ? '1 manifest was found and it was not judged.'
+    : `${found} manifests were found and none of them was judged.`;
+}
+
+/**
+ * An ignorePaths entry that matches exactly this path, as JSON text that
+ * survives sanitizeText. The matcher (normalizeIgnorePattern) trims an entry
+ * and then drops a leading "./", so a path that begins with whitespace needs
+ * one; and the control and bidi characters the CLI strips from a message are
+ * written as escapes, or the entry shown would name a different path.
+ */
+function ignorePathsEntryText(relPath: string): string {
+  return relPath.trimStart() === relPath ? relPath : `./${relPath}`;
+}
+
+function ignorePathsEntry(relPath: string): string {
+  return JSON.stringify(ignorePathsEntryText(relPath)).replace(
+    CONTROL_CHARS,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 /**
  * Decides every parse failure of every side the run loaded, after all of
  * them are loaded, and throws one manifest-parse error listing the fatal
@@ -3265,8 +3295,74 @@ function stoppingUnreadInputs(
  * or when ignorePaths does not cover it: the judged side never makes a
  * comparison-side failure fatal. Every other failure is dropped with
  * manifest-unparsed.
+ *
+ * The error also says how many manifests were found and that none was
+ * judged, and shows the ignorePaths JSON for the listed paths an entry can
+ * clear: never one that is a project on any side. `judgedFound` is that
+ * count for a caller that settles a comparison side on its own, after the
+ * judged side was loaded; otherwise it is counted here.
  */
-function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagnostics: Diagnostic[]): void {
+/**
+ * True when the entry ignorePathsEntry writes for relPath is read by the
+ * matcher (matchingIgnoreEntries) as that one file and nothing else: no
+ * `*`, which makes the entry a glob, and no other path this run knows of
+ * that the entry also matches, such as one under a directory of that name
+ * on another side. The matcher's own trimming and "./" handling are
+ * checked by asking it whether the entry matches relPath at all.
+ */
+function writableAsExactEntry(relPath: string, knownPaths: ReadonlySet<string>): boolean {
+  if (relPath.includes('*')) {
+    return false;
+  }
+  const entry = [ignorePathsEntryText(relPath)];
+  if (matchingIgnoreEntries(relPath, entry).length === 0) {
+    return false;
+  }
+  for (const other of knownPaths) {
+    if (other !== relPath && matchingIgnoreEntries(other, entry).length > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const NOT_WRITABLE_AS_ENTRY =
+  'One or more listed paths cannot be written as an exact ignorePaths entry, so fix or rename those files.';
+
+/** Every path a side knows of: its manifests, the ones that did not parse, and its lockfiles. */
+function knownPathsOf(sides: readonly LoadedSide[]): Set<string> {
+  const known = new Set<string>();
+  for (const side of sides) {
+    for (const manifest of side.state.manifests) {
+      known.add(manifest.path);
+    }
+    for (const failure of side.failures) {
+      known.add(failure.path);
+    }
+    for (const lockfile of side.state.lockfileInventory ?? []) {
+      known.add(lockfile.path);
+    }
+  }
+  return known;
+}
+
+interface SettleContext {
+  // How many manifests the judged side holds, for a caller that settles a
+  // comparison side on its own after the judged side was loaded.
+  judgedFound?: number;
+  // The trust base, when the run has one: scan.ts then reads the config,
+  // and so ignorePaths, from that ref (loadTrustedControls). Otherwise it
+  // reads it from the tree being scanned, under --base too (loadConfig).
+  trustBase?: string;
+}
+
+function settleParseFailures(
+  sides: readonly LoadedSide[],
+  prefix: string,
+  diagnostics: Diagnostic[],
+  context: SettleContext = {}
+): void {
+  const { judgedFound, trustBase } = context;
   const comparisons = sides.filter((side) => side.role.kind === 'comparison');
   const ordered = [...sides.filter((side) => side.role.kind === 'judged'), ...comparisons];
 
@@ -3310,6 +3406,8 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
   };
 
   const fatal: Array<{ sideOrder: number; rank: number; path: string; entry: string }> = [];
+  // Paths a project rule makes fatal on some side, which no entry clears.
+  const protectedPaths = new Set<string>();
   ordered.forEach((side, sideOrder) => {
     const notParsed: string[] = [];
     for (const failure of side.failures) {
@@ -3331,13 +3429,18 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
         notParsed.push(failure.path);
         continue;
       }
+      if (protection !== null) {
+        protectedPaths.add(failure.path);
+      }
       const sideName = side.role.kind === 'judged' ? 'judged side' : side.role.label;
       const tail =
         protection !== null
           ? `${protection.text} is a project and stops the scan whatever ignorePaths says`
           : side.role.kind === 'comparison'
-            ? 'fix the file on the base branch, or cover it with ignorePaths there'
-            : comparisons.length > 0
+            ? trustBase !== undefined
+              ? 'fix the file on the base branch, or cover it with ignorePaths there'
+              : 'fix the file on the base branch, or cover it with ignorePaths on the branch being scanned'
+            : trustBase !== undefined
               ? 'fix the file, or cover it with ignorePaths on the base branch'
               : 'fix the file, or cover it with ignorePaths';
       const clauses = [classClause(failure), tail].filter((clause): clause is string => clause !== null);
@@ -3356,13 +3459,40 @@ function settleParseFailures(sides: readonly LoadedSide[], prefix: string, diagn
   fatal.sort(
     (a, b) => a.sideOrder - b.sideOrder || a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   );
-  const shown = fatal.slice(0, MAX_LISTED_PARSE_FAILURES).map((item) => item.entry);
+  const listed = fatal.slice(0, MAX_LISTED_PARSE_FAILURES);
+  const shown = listed.map((item) => item.entry);
   const rest = fatal.length - shown.length;
   const lead =
     fatal.length === 1
       ? '1 manifest does not parse and stops the scan: '
       : `${fatal.length} manifests do not parse and stop the scan: `;
-  throw new DepGuardError(`${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more`] : [])].join(' | ')}`, 'manifest-parse');
+  const judged = ordered.find((side) => side.role.kind === 'judged');
+  const found = judged === undefined ? judgedFound : judged.state.manifests.length + judged.failures.length;
+  const unprotected = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
+  const knownPaths = knownPathsOf(ordered);
+  const clearable = unprotected.filter((relPath) => writableAsExactEntry(relPath, knownPaths));
+  const where =
+    trustBase === undefined
+      ? 'of the branch being scanned'
+      : `on the base branch (the trust base "${trustBase}")`;
+  const advice = [
+    ...(clearable.length === 0
+      ? []
+      : [
+          'To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the ' +
+            `repository root ${where}: ` +
+            `{ "ignorePaths": [${clearable.map(ignorePathsEntry).join(', ')}] }`,
+        ]),
+    ...(clearable.length < unprotected.length ? [NOT_WRITABLE_AS_ENTRY] : []),
+  ];
+  throw new DepGuardError(
+    [
+      `${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more.`] : [])].join(' | ')}`,
+      ...(found === undefined ? [] : [foundButNotJudged(found)]),
+      ...advice,
+    ].join(' '),
+    'manifest-parse'
+  );
 }
 
 // Every lockfile on one side that does not parse, in one lockfile-parse
@@ -3979,7 +4109,10 @@ export async function loadRefState(
   ref: string,
   notes?: Diagnostic[],
   prefix = '',
-  isIgnoredPath: (relPath: string) => boolean = () => false
+  isIgnoredPath: (relPath: string) => boolean = () => false,
+  // How many manifests the judged side holds (manifestsFound), for the
+  // message when a manifest on this ref stops the scan.
+  judgedFound?: number
 ): Promise<RepoState> {
   if (!isUsableRef(ref)) {
     throw new DepGuardError(`ref "${ref}" is not a usable git ref`, 'git-error');
@@ -4000,7 +4133,7 @@ export async function loadRefState(
   // The trust base's own parse failures are decided by its own projects
   // only. It contributes control input (ignorePaths) to the other sides,
   // never project paths.
-  settleParseFailures([side], prefix, diagnostics);
+  settleParseFailures([side], prefix, diagnostics, { judgedFound, trustBase: ref });
   notes?.push(
     ...diagnostics.filter((d) => COMPARISON_SIDE_CODES.has(d.code) || d.code === CLASSIFICATION_INPUT_UNREAD)
   );
@@ -4114,9 +4247,12 @@ export async function refsNameSameTree(repoRoot: string, a: string, b: string): 
 export async function loadStates(
   repoRoot: string,
   mode: ScanMode,
-  options: { isIgnoredPath?: (relPath: string) => boolean } = {}
+  // trustBase: the ref the run reads its config from, when it has one, so
+  // a manifest-parse message names where ignorePaths goes.
+  options: { isIgnoredPath?: (relPath: string) => boolean; trustBase?: string } = {}
 ): Promise<StatePair> {
   const isIgnoredPath = options.isIgnoredPath ?? (() => false);
+  const settle = { trustBase: options.trustBase };
   await assertScannablePath(repoRoot);
   const diagnostics: Diagnostic[] = [];
 
@@ -4132,7 +4268,7 @@ export async function loadStates(
       isIgnoredPath,
       []
     );
-    settleParseFailures([after], prefix, diagnostics);
+    settleParseFailures([after], prefix, diagnostics, settle);
     return { before: null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
   }
 
@@ -4161,7 +4297,7 @@ export async function loadStates(
       isIgnoredPath,
       before === null ? [] : [before]
     );
-    settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics);
+    settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics, settle);
     return { before: before?.state ?? null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
   }
 
@@ -4187,7 +4323,7 @@ export async function loadStates(
     isIgnoredPath,
     [before]
   );
-  settleParseFailures([after, before], prefix, diagnostics);
+  settleParseFailures([after, before], prefix, diagnostics, settle);
   return { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
 }
 
