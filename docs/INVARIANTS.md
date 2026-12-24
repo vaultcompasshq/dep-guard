@@ -869,10 +869,13 @@ covers and the only one.
 
 The mutable case is `critical` with a comparison base whichever walk read
 it, and `critical` without one when a LOCKFILE entry says it. A mutable
-source a MANIFEST declares, seen with no comparison base, is `high`: the
+source a MANIFEST declares, seen with no comparison base and no trust base,
+is `high`: the
 dependency really does install whatever that ref points at today, but there
 is no evidence that anything moved, and `high` still blocks at the default
-medium threshold. It no longer blocks a full scan under `failOn: critical`,
+medium threshold. A run that names a trust base keeps it `critical`, with
+or without a comparison base. It no longer blocks a full scan under
+`failOn: critical`,
 and that is the one severity issue 216 lowered (`sourceSwapReport` in
 `checks/tamper.ts`, its `readFrom` parameter). The pin
 is git-only: a url source names a tarball at a URL whose bytes can be
