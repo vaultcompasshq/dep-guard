@@ -24,8 +24,7 @@ const LIST_START = 'Current diagnostic codes:';
 // the reason. Anything added here must also be explained in the paragraph
 // under the list in docs/INVARIANTS.md.
 const NOT_DIAGNOSTICS = new Map([
-  ['online-names-unchecked', 'a run.couldNotRun code, never pushed as a diagnostic'],
-  ['online-local-name-unconfirmed', 'a run.couldNotRun code, never pushed as a diagnostic'],
+  ['manifest-parse', 'a run.couldNotRun code, never pushed as a diagnostic'],
   ['audit-limits', 'the label of the folded line in the text report'],
 ]);
 

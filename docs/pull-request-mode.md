@@ -137,6 +137,7 @@ run in that state, derived from what each check reads rather than guessed:
 | Typosquat | runs | runs |
 | Install script | runs for every entry, reported at low, which does not block at the default fail-on | runs |
 | Lockfile tamper | does not run for comparison signals* | runs |
+| Non-registry source | runs over every declared dependency; at a lower severity only when the run names no `--trust-base` either* | runs |
 | Version hygiene | runs | runs |
 | Dependency confusion | runs | runs |
 | Publish age (`--online` only)** | runs, over every resolved dependency in the lockfile | runs, over only the dependencies whose resolved version was added or changed |
@@ -146,20 +147,29 @@ signals need a lockfile entry on both sides of the change, so they are
 skipped with no earlier revision (`packages/core/src/delta.ts`,
 `computeDelta`, which raises the `AUDIT_NO_TAMPER_COMPARISON` diagnostic
 for the primary lockfile and for each extra lockfile with no comparison
-side). Its specifier-based
-git-source and url-source signals read the current manifest specifier only,
-not a comparison, and iterate `delta.changes`
+side). The non-registry-source rule, raised by the same check for a git or
+url source a manifest declares, reads the current manifest specifier only,
+not a comparison, and iterates `delta.changes`
 (`packages/core/src/checks/tamper.ts`, the `for (const change of
 delta.changes)` loop in `tamperCheck`): with no earlier
-revision every dependency reads as a change, so they run over every
+revision every dependency reads as a change, so it runs over every
 dependency; with a `--base`, `computeDelta` skips a dependency whose
 specifier held and whose lock entry did not differ
 (`packages/core/src/delta.ts`, the `specifierHeld` test in `computeDelta`,
-with `lockEntriesDiffer`), so they run only over
-added or changed dependencies there. A git source pinned to a full commit
-is reported at `low` rather than `critical` when there is no earlier
-revision, since the pin cannot be told apart from one that was already
-present (`sourceSwapReport` in `packages/core/src/checks/tamper.ts`).
+with `lockEntriesDiffer`), so it runs only over
+added or changed dependencies there. When there is no earlier revision, a
+git source pinned to a full commit is reported at `low` rather than
+`critical`, since the pin cannot be told apart from one that was already
+present. Any other declared git or url source is reported at `high`, which
+still blocks at the default fail-on, only on a scan with no comparison base
+and no trust base: a full scan with neither flag, or `--staged` before the
+first commit. A run that names `--trust-base` and no `--base` has no
+comparison base either, but it is a pull-request run and the head may be
+what moved the dependency off the registry, so such a source stays
+`critical` there, as it is with a `--base`. The pinned case does not read
+the trust base and is `low` on that run too (`sourceSwapReport` in
+`packages/core/src/checks/tamper.ts`, which reads `trustBaseGiven` from the
+`CheckContext` that `scan` in `packages/core/src/scan.ts` builds).
 
 Install script is downgraded rather than skipped: with no earlier
 revision, `hasComparisonBase` is false, so a dependency that already runs
@@ -196,6 +206,15 @@ GitHub publishes as `refs/pull/N/merge` is a merge commit whose tree, when
 the base has not moved since the fork, *is* the head branch's tree, so
 `--trust-base` pointed at the merge or head SHA would read every control
 input straight back out of the tree under judgment. Pass the base *branch*.
+
+A manifest that does not parse is exit 2 as well. When it is a stray on the
+head only, the other manifests are judged and reported, and the run still
+cannot pass (see [Lockfile support](lockfile-support.md)). The run stops
+with no report when the file is a project on the head, on the `--base` ref
+or on the trust base, so a change cannot delete a lockfile or a workspace
+entry to have its broken manifest treated as a stray. It also stops with no
+report when the trust base itself holds a broken manifest its own
+`ignorePaths` does not cover.
 
 `--format json` gains a `trustBase` block (`ref`, `proposals`,
 `configChanged`, `baselineChanged`, `npmrcChanged`, `configShapeChange`,

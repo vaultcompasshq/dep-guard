@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { tamperCheck } from '../src/checks/tamper.js';
+import { baselineAccepts } from '../src/baseline.js';
 import { fingerprintFinding } from '../src/fingerprint.js';
 import { isBlocking } from '../src/gate.js';
 import { parseManifest } from '../src/manifest.js';
+import { COMPARISON_TAMPER_SIGNALS } from '../src/tamper-signals.js';
 import type { CheckContext, ResolvedConfig } from '../src/checks/types.js';
 import type { Corpus } from '../src/corpus.js';
 import type { DepChange, DependencyDelta, LockEntryChange } from '../src/delta.js';
@@ -80,6 +82,7 @@ interface ContextOptions {
   lockEntryChanges?: LockEntryChange[];
   lockfilePath?: string;
   hasComparisonBase?: boolean;
+  trustBaseGiven?: boolean;
   npmrcChanged?: boolean;
 }
 
@@ -103,6 +106,7 @@ function makeContext(changes: DepChange[], options: ContextOptions = {}): CheckC
     delta,
     npmrcRegistryPins: new Map<string, string>(),
     ...(options.npmrcChanged === undefined ? {} : { npmrcChanged: options.npmrcChanged }),
+    ...(options.trustBaseGiven === undefined ? {} : { trustBaseGiven: options.trustBaseGiven }),
     diagnostics: [] as Diagnostic[],
     allowed: [] as string[],
   };
@@ -1531,8 +1535,10 @@ describe('tamperCheck: a pre-existing pinned git source, seen with no earlier re
     ['no ref at all', 'git+https://git.example.test/owner/repo.git'],
     ['a short SHA', 'git+https://git.example.test/owner/repo.git#49103de'],
     ['a 40-character non-hex ref', 'git+https://git.example.test/owner/repo.git#zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'],
-  ])('%s keeps its blocking severity even with no comparison base', (_label, specifier) => {
-    expect(statePin(specifier).severity).toBe('critical');
+  ])('%s is high with no comparison base, and still blocks at the default threshold', (_label, specifier) => {
+    const finding = statePin(specifier);
+    expect(finding.severity).toBe('high');
+    expect(isBlocking({ ...finding, fingerprint: 'x' }, 'medium')).toBe(true);
   });
 
   test('the mutable-ref message says the installed code can change without the manifest changing', () => {
@@ -1555,7 +1561,7 @@ describe('tamperCheck: a pre-existing pinned git source, seen with no earlier re
       }),
     ];
     const findings = tamperCheck(makeContext(changes, { hasComparisonBase: false }));
-    expect(findings[0].severity).toBe('critical');
+    expect(findings[0].severity).toBe('high');
   });
 
   // The credential rule holds for the new branches too: a ref is read to
@@ -1567,6 +1573,56 @@ describe('tamperCheck: a pre-existing pinned git source, seen with no earlier re
     expect(finding.severity).toBe('low');
     expect(finding.message).not.toContain('ghp_SECRETTOKEN');
     expect(JSON.stringify(finding.details)).not.toContain('ghp_SECRETTOKEN');
+  });
+});
+
+// The high above is for a scan with nothing to compare against and nothing
+// trusted to read from. --trust-base without --base leaves the delta with no
+// comparison base, yet it is a pull-request run: the head may be what moved
+// the dependency off the registry, so the unpinned source keeps the critical
+// it had before issue 216. Only the unpinned manifest cell moves; the pinned
+// demotion reads the comparison base alone, as it always did.
+describe('tamperCheck: a run that names a trust base keeps an unpinned manifest source critical', () => {
+  const SHA = '49103de6ed70804e940637bf3e9e29e4a3f54e64';
+  const npmChange = (protocol: 'git' | 'url', specifier: string): DepChange =>
+    makeChange({ name: 'dep', kind: 'added', protocol, specifier });
+  const requirement = (protocol: 'git' | 'url', specifier: string): DepChange => ({
+    ...makeChange({ name: 'dep', kind: 'added', protocol, specifier, manifestPath: 'requirements.txt' }),
+    python: true,
+    pipGrammar: true,
+  });
+  const UNPINNED: Array<[string, DepChange]> = [
+    ['an npm git source on a branch', npmChange('git', 'git+https://git.example.test/owner/repo.git#main')],
+    ['an npm url source', npmChange('url', 'https://tarballs.example.test/dep.tgz')],
+    ['a requirements.txt git source on a branch', requirement('git', 'git+https://git.example.test/owner/repo.git@main')],
+    ['a requirements.txt url source', requirement('url', 'https://tarballs.example.test/dep.tgz')],
+  ];
+  const severityOf = (change: DepChange, options: ContextOptions): string => {
+    const findings = tamperCheck(makeContext([change], options));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].ruleId).toBe('non-registry-source');
+    return findings[0].severity;
+  };
+
+  test.each(UNPINNED)('%s is critical with a trust base and no comparison base', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: false, trustBaseGiven: true })).toBe('critical');
+  });
+
+  test.each(UNPINNED)('%s is still high with no trust base and no comparison base', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: false, trustBaseGiven: false })).toBe('high');
+    expect(severityOf(change, { hasComparisonBase: false })).toBe('high');
+  });
+
+  test.each(UNPINNED)('%s is critical with a comparison base, trust base or not', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: true, trustBaseGiven: false })).toBe('critical');
+    expect(severityOf(change, { hasComparisonBase: true, trustBaseGiven: true })).toBe('critical');
+  });
+
+  test('a trust base does not move a source pinned to a full commit, which follows the comparison base alone', () => {
+    const pinned = npmChange('git', `git+https://git.example.test/owner/repo.git#${SHA}`);
+    expect(severityOf(pinned, { hasComparisonBase: false, trustBaseGiven: true })).toBe('low');
+    expect(severityOf(pinned, { hasComparisonBase: false, trustBaseGiven: false })).toBe('low');
+    expect(severityOf(pinned, { hasComparisonBase: true, trustBaseGiven: true })).toBe('critical');
   });
 });
 
@@ -1637,23 +1693,23 @@ describe('tamperCheck: what counts as a full commit object id', () => {
   }
 
   test('39 hex characters is not a commit id', () => {
-    expect(severityOf('49103de6ed70804e940637bf3e9e29e4a3f54e6')).toBe('critical');
+    expect(severityOf('49103de6ed70804e940637bf3e9e29e4a3f54e6')).toBe('high');
   });
 
   test('41 hex characters is not a commit id', () => {
-    expect(severityOf('49103de6ed70804e940637bf3e9e29e4a3f54e644')).toBe('critical');
+    expect(severityOf('49103de6ed70804e940637bf3e9e29e4a3f54e644')).toBe('high');
   });
 
   test('63 hex characters is not a commit id', () => {
     expect(
       severityOf('8b1a9953c4611296a827abf8c47804d7c470c39cf17b2a4d1e2f7e5a2c0d3b6')
-    ).toBe('critical');
+    ).toBe('high');
   });
 
   // npm's "#semver:" fragment selects a tag by range. It is a ref
   // selector, not a ref, and what it selects moves as tags are published.
   test('a #semver: range fragment is not a commit id', () => {
-    expect(severityOf('semver:^1.0.0')).toBe('critical');
+    expect(severityOf('semver:^1.0.0')).toBe('high');
   });
 
   test('an uppercase 40-hex commit id is still a commit id', () => {
@@ -1665,8 +1721,8 @@ describe('tamperCheck: what counts as a full commit object id', () => {
   });
 });
 
-// The git-source and url-source signals read a manifest specifier and
-// nothing else, so they are state signals: they say what a dependency IS,
+// A git-source or url-source finding is a state signal, whether the source
+// was read from a manifest or a lockfile: it says what a dependency IS,
 // never that anything happened between two revisions. With no earlier
 // revision behind the scan every dependency reads as added, and spelling
 // that state fact as an event told a first-time adopter their long-standing
@@ -1727,9 +1783,11 @@ describe('tamperCheck: the source-swap signals report state, not an event', () =
 // move a stored baseline. The literal below was produced by dep-guard
 // 0.2.2 scanning a real repository whose manifest declares
 // "github:owner/repo#<40-hex>"; if it moves, every baseline holding this
-// finding silently stops matching.
+// finding silently stops matching. The rule id did move, in issue 216, so
+// the recorded value is matched by the baseline's second lookup, and the
+// finding's own fingerprint is a second literal.
 describe('tamperCheck: the git-source fingerprint survives the severity and kind changes', () => {
-  test('the recorded 0.2.2 fingerprint for a pinned git dependency still matches', () => {
+  test('the recorded 0.2.2 fingerprint for a pinned git dependency is still accepted', () => {
     const changes = [
       makeChange({
         name: '@modelcontextprotocol/conformance',
@@ -1742,8 +1800,12 @@ describe('tamperCheck: the git-source fingerprint survives the severity and kind
     const findings = tamperCheck(makeContext(changes, { hasComparisonBase: false }));
     expect(findings).toHaveLength(1);
     expect(findings[0].details?.signal).toBe('git-source');
+    const recorded = '62fb257534522fc3545cd90db5f299678ff7b630035aff02677f7878864f3233';
+    expect(baselineAccepts(new Set([recorded]), findings[0])).toBe(true);
+    expect(baselineAccepts(new Set([recorded]), { ...findings[0], packageName: 'other' })).toBe(false);
+    expect(fingerprintFinding({ ...findings[0], ruleId: 'lockfile-tamper' })).toBe(recorded);
     expect(fingerprintFinding(findings[0])).toBe(
-      '62fb257534522fc3545cd90db5f299678ff7b630035aff02677f7878864f3233'
+      '38bf836dfd3eb34c628ae1f1d18bbdcc6ab29bf3c60c206ce2afe106054e0e41'
     );
   });
 });
@@ -1790,10 +1852,10 @@ describe('tamperCheck: git source severities read off a parsed manifest', () => 
     const severities = severityByName();
     expect(severities.get('pinned-sha1')).toBe('low');
     expect(severities.get('pinned-sha256')).toBe('low');
-    expect(severities.get('tag-ref')).toBe('critical');
-    expect(severities.get('branch-ref')).toBe('critical');
-    expect(severities.get('no-ref')).toBe('critical');
-    expect(severities.get('url-source')).toBe('critical');
+    expect(severities.get('tag-ref')).toBe('high');
+    expect(severities.get('branch-ref')).toBe('high');
+    expect(severities.get('no-ref')).toBe('high');
+    expect(severities.get('url-source')).toBe('high');
   });
 });
 
@@ -1863,7 +1925,7 @@ describe('tamperCheck: a Python VCS requirement pinned with "@<ref>"', () => {
   ])('%s is not a commit pin', (_label, specifier) => {
     const finding = pythonGitFinding(specifier);
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   // A poetry, [tool.uv.sources] or Pipfile git table pins by its own rev key
@@ -1891,7 +1953,7 @@ describe('tamperCheck: a Python VCS requirement pinned with "@<ref>"', () => {
   ])('a git table with %s is not a commit pin', (_label, specifier, rev) => {
     const finding = tableGitFinding(specifier, rev);
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   // Every Python git dependency carries one provenance or the other; one
@@ -1901,7 +1963,7 @@ describe('tamperCheck: a Python VCS requirement pinned with "@<ref>"', () => {
     (specifier) => {
       const finding = pythonGitFinding(specifier, false);
       expect(finding.details?.commitPinned).toBe(false);
-      expect(finding.severity).toBe('critical');
+      expect(finding.severity).toBe('high');
     }
   );
 
@@ -1914,7 +1976,7 @@ describe('tamperCheck: a Python VCS requirement pinned with "@<ref>"', () => {
     ];
     const findings = tamperCheck(makeContext(changes, { hasComparisonBase: false }));
     expect(findings[0].details?.commitPinned).toBe(false);
-    expect(findings[0].severity).toBe('critical');
+    expect(findings[0].severity).toBe('high');
   });
 
   // A pin only demotes when there is no comparison base, for Python exactly
@@ -2660,5 +2722,264 @@ describe('tamperCheck: a verdict the candidates disagree on is announced', () =>
     });
     tamperCheck(context);
     expect(ambiguities(context)).toHaveLength(1);
+  });
+});
+
+// Every signal this check can raise, with the rule id and the severity it is
+// reported at when the scan compares two revisions and when it has nothing to
+// compare against. A severity here is a gate decision, so a change to any
+// cell has to be made in this table as well as in the check. Only the three
+// manifest rows moved in issue 216: their rule id, and the two unpinned
+// full-scan cells from critical to high.
+describe('tamperCheck: every signal, its rule id and its severity', () => {
+  const SHA = '49103de6ed70804e940637bf3e9e29e4a3f54e64';
+  const CLEAN: LockEntry = {
+    version: '1.0.0',
+    resolvedUrl: 'https://registry.npmjs.org/dep/-/dep-1.0.0.tgz',
+    integrity: 'sha512-clean',
+  };
+  const HASHLESS: LockEntry = { version: '1.0.0', resolvedUrl: CLEAN.resolvedUrl };
+  const at = (resolvedUrl: string, integrity?: string, version = '1.0.0'): LockEntry => ({
+    version,
+    resolvedUrl,
+    ...(integrity === undefined ? {} : { integrity }),
+  });
+  const FACT = { lockfilePath: 'package-lock.json', entryPath: 'node_modules/dep', name: 'dep', valueHash: 'aaaa' };
+
+  interface Row {
+    label: string;
+    signal: string;
+    changes?: DepChange[];
+    entries?: LockEntryChange[];
+    facts?: Partial<DependencyDelta>;
+    onChange: string;
+    // null where the signal compares two revisions, so a full scan never
+    // has the earlier entry it needs.
+    onFullScan: string | null;
+  }
+
+  const declared = (protocol: 'git' | 'url', specifier: string): DepChange[] => [
+    makeChange({ name: 'dep', protocol, specifier }),
+  ];
+  const added = (after: LockEntry): LockEntryChange[] => [makeLockEntryChange('dep', undefined, after)];
+  const moved = (before: LockEntry, after: LockEntry): LockEntryChange[] => [makeLockEntryChange('dep', before, after)];
+
+  const ROWS: Row[] = [
+    {
+      label: 'manifest git source on a branch',
+      signal: 'git-source',
+      changes: declared('git', 'git+https://git.example.test/o/r.git#main'),
+      onChange: 'non-registry-source critical',
+      onFullScan: 'non-registry-source high',
+    },
+    {
+      label: 'manifest git source pinned to a commit',
+      signal: 'git-source',
+      changes: declared('git', `git+https://git.example.test/o/r.git#${SHA}`),
+      onChange: 'non-registry-source critical',
+      onFullScan: 'non-registry-source low',
+    },
+    {
+      label: 'manifest url source',
+      signal: 'url-source',
+      changes: declared('url', 'https://tarballs.example.test/dep.tgz'),
+      onChange: 'non-registry-source critical',
+      onFullScan: 'non-registry-source high',
+    },
+    {
+      label: 'lockfile git source on a branch',
+      signal: 'git-source',
+      entries: added(at('git+ssh://git@git.example.test/o/r.git#main')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'lockfile git source pinned to a commit',
+      signal: 'git-source',
+      entries: added(at(`git+ssh://git@git.example.test/o/r.git#${SHA}`)),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper low',
+    },
+    {
+      label: 'lockfile url source',
+      signal: 'url-source',
+      entries: added(at('https://tarballs.example.test/dep.tgz')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'lockfile url source with a registry-shaped path',
+      signal: 'url-source',
+      entries: added(at('https://tarballs.example.test/dep/-/dep-1.0.0.tgz')),
+      onChange: 'lockfile-tamper high',
+      onFullScan: 'lockfile-tamper high',
+    },
+    {
+      label: 'integrity removed',
+      signal: 'integrity-removed',
+      entries: moved(CLEAN, HASHLESS),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'integrity rewritten',
+      signal: 'integrity-changed',
+      entries: moved(CLEAN, { ...CLEAN, integrity: 'sha512-forged' }),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'integrity downgraded',
+      signal: 'integrity-downgraded',
+      entries: moved(CLEAN, { ...CLEAN, integrity: 'sha1-weak' }),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'tarball repointed',
+      signal: 'tarball-repointed',
+      entries: moved(CLEAN, at('https://registry.npmjs.org/evil/-/evil-1.0.0.tgz', 'sha512-evil')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'hashless tarball repointed',
+      signal: 'tarball-repointed-unverified',
+      entries: moved(HASHLESS, at('https://registry.npmjs.org/evil/-/evil-1.0.0.tgz')),
+      onChange: 'lockfile-tamper high',
+      onFullScan: null,
+    },
+    {
+      label: 'host changed',
+      signal: 'host-changed',
+      entries: moved(CLEAN, at('https://evil.example.test/dep/-/dep-1.0.0.tgz', 'sha512-clean')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'scheme downgraded',
+      signal: 'scheme-downgrade',
+      entries: moved(CLEAN, at('http://registry.npmjs.org/dep/-/dep-1.0.0.tgz', 'sha512-clean')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'local source changed',
+      signal: 'local-source-changed',
+      entries: moved(at('file:vendor/a.tgz'), at('file:vendor/b.tgz')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'resolution unreadable, moved from a readable one',
+      signal: 'resolution-unreadable',
+      entries: moved(CLEAN, at('vendor/payload.tgz', 'sha512-evil')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: null,
+    },
+    {
+      label: 'resolution unreadable on both sides, hashless and held',
+      signal: 'resolution-unreadable',
+      entries: moved(at('vendor/a.tgz'), at('vendor/b.tgz')),
+      onChange: 'lockfile-tamper high',
+      onFullScan: null,
+    },
+    {
+      label: 'a critical the earlier entries disagree about',
+      signal: 'ambiguous-critical',
+      entries: [
+        makeLockEntryChange(
+          'dep',
+          CLEAN,
+          { ...CLEAN, integrity: 'sha512-forged' },
+          { counterpartAmbiguous: true, beforeCandidates: [CLEAN, { ...CLEAN, integrity: 'sha1-old' }] }
+        ),
+      ],
+      onChange: 'lockfile-tamper high',
+      onFullScan: null,
+    },
+    {
+      label: 'a registry URL that names no tarball',
+      signal: 'unparseable-tarball',
+      entries: added(at('https://registry.npmjs.org/not-a-tarball')),
+      onChange: 'lockfile-tamper medium',
+      onFullScan: 'lockfile-tamper medium',
+    },
+    {
+      label: 'a tarball of another package',
+      signal: 'tarball-name-mismatch',
+      entries: added(at('https://registry.npmjs.org/evil/-/evil-1.0.0.tgz')),
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'a tarball of another version',
+      signal: 'tarball-version-mismatch',
+      entries: added(at('https://registry.npmjs.org/dep/-/dep-2.0.0.tgz')),
+      onChange: 'lockfile-tamper high',
+      onFullScan: 'lockfile-tamper high',
+    },
+    {
+      label: 'a name field nothing asks for',
+      signal: 'name-field-unvouched',
+      entries: added({ version: '1.0.0', nameField: 'other' }),
+      onChange: 'lockfile-tamper medium',
+      onFullScan: 'lockfile-tamper medium',
+    },
+    {
+      label: 'a scripts key in the lockfile',
+      signal: 'lockfile-scripts-key',
+      facts: { lockfileScriptKeys: [FACT] },
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'an install flag that is not a boolean',
+      signal: 'lockfile-install-flag-shape',
+      facts: { lockfileInstallFlagShapes: [FACT] },
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'a location dep-guard cannot judge',
+      signal: 'lockfile-location-shape',
+      facts: { lockfileUnreadLocations: [{ ...FACT, fields: ['resolved'] }] },
+      onChange: 'lockfile-tamper critical',
+      onFullScan: 'lockfile-tamper critical',
+    },
+    {
+      label: 'a packages map beside an old lockfileVersion',
+      signal: 'lockfile-version-mismatch',
+      facts: { lockfileVersionMismatches: [{ lockfilePath: 'package-lock.json', lockfileVersion: '1' }] },
+      onChange: 'lockfile-tamper high',
+      onFullScan: 'lockfile-tamper high',
+    },
+  ];
+
+  const stemOf = (signal: unknown): string => String(signal).split(':')[0];
+
+  function reported(row: Row, hasComparisonBase: boolean): string[] {
+    const context = makeContext(row.changes ?? [], { lockEntryChanges: row.entries ?? [], hasComparisonBase });
+    Object.assign(context.delta, row.facts ?? {});
+    return tamperCheck(context)
+      .filter((finding) => stemOf(finding.details?.signal) === row.signal)
+      .map((finding) => `${finding.ruleId} ${finding.severity}`);
+  }
+
+  test.each(ROWS.map((row) => [row.label, row] as const))('%s', (_label, row) => {
+    expect(reported(row, true)).toEqual([row.onChange]);
+    if (row.onFullScan !== null) {
+      expect(reported(row, false)).toEqual([row.onFullScan]);
+    }
+  });
+
+  test('the table holds every signal the check can raise', () => {
+    const source = readFileSync(fileURLToPath(new URL('../src/checks/tamper.ts', import.meta.url)), 'utf8');
+    // The raw signal strings the check writes itself; the comparison signals
+    // are typed against COMPARISON_TAMPER_SIGNALS and come from there.
+    const raw = [...source.matchAll(/signal: [`']([a-z-]+)(?::\$\{[^`]*)?[`']/g)].map((match) => match[1]);
+    expect(raw.length).toBeGreaterThan(5);
+    const known = new Set([...COMPARISON_TAMPER_SIGNALS, ...raw, 'ambiguous-critical', 'git-source', 'url-source']);
+    expect([...new Set(ROWS.map((row) => row.signal))].sort()).toEqual([...known].sort());
   });
 });

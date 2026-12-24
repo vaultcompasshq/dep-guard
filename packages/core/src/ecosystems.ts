@@ -195,15 +195,24 @@ export function summarizeEcosystems(
  * --online (true), --no-online (false) or neither (undefined), which wins
  * over the config's "online" key (scan.ts, resolveOnline); `configOnline` is
  * that key in the config the run read, the trust base's on a --trust-base
- * run; `trustBase` is whether the run had one.
+ * run; `trustBase` is whether the run had one. `manifestNotJudged` is set
+ * when online checks were on and the run skipped them because a manifest did
+ * not parse (scan.ts, issue 215).
  */
 export interface OnlineOffCause {
   cliOnline: boolean | undefined;
   configOnline: boolean;
   trustBase: boolean;
+  manifestNotJudged?: boolean;
 }
 
 function onlineOffWording(cause: OnlineOffCause): { why: string; advice: string } {
+  if (cause.manifestNotJudged === true) {
+    return {
+      why: 'a manifest does not parse, and it may define a private name',
+      advice: 'Fix that manifest, or leave it out with ignorePaths, to run the PyPI existence check.',
+    };
+  }
   if (cause.cliOnline === false) {
     return {
       why: '--no-online was given',

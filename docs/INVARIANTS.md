@@ -76,8 +76,13 @@ where nothing hashes them. The lesson generalises -- the question is never
 "is this a value-bearing subject", it is "can this value move under a
 version bump", and for a path the answer is always yes.
 
-Renaming or splitting a rule id invalidates every baseline that mentions
-it, so it waits for a major version.
+Renaming or splitting a rule id moves every fingerprint that hashed it. From
+1.0 on that waits for a major version. Between 0.x minors
+docs/release/stability-policy.md allows it when the release notes name it,
+and it was done once: a git or url source a manifest declares moved from
+`lockfile-tamper` to `non-registry-source`, with a second baseline lookup so
+that no recorded entry was lost (see "A source a manifest declares has a rule
+of its own" at the end of this file).
 
 ## The delta has two walks, and neither is derivable from the other
 
@@ -88,7 +93,7 @@ security property rather than an implementation detail.
 changed. It carries the specifier, the dependency section, the protocol,
 and the manifest path, and it is what the name-based rules (existence,
 typosquat, confusion's internal-name rule) and the specifier-based rules
-(hygiene, tamper's git-source and url-source signals) need.
+(hygiene, and `non-registry-source`, which `checks/tamper.ts` raises) need.
 
 `lockEntryChanges` is the lockfile walk: which resolved entries differ from
 the before lockfile, entry by entry, whether or not a manifest declares
@@ -116,8 +121,12 @@ any entry a decoy can hide behind, which is exactly how a repointed
 transitive tarball and a same-version decoy both used to scan clean. A fact
 reached by both walks is deduplicated on (manifest path, package name,
 signal) for tamper and confusion, so a tampered direct dependency is
-still one finding. In tamper (and lockfile path, part of its key) a
-collision keeps the WORSE finding, never the first: higher severity, then
+still one finding. Tamper's key also holds the lockfile path and the rule id:
+a manifest's git source and another repository's on the same host carry one
+signal string, and a lockfile finding folded into the manifest's would be
+accepted by the manifest's baseline entry. One source seen by both walks is
+still one finding, because the lockfile walk skips a source the manifest walk
+reported (`sourceReported` in `checks/tamper.ts`). In tamper a collision keeps the WORSE finding, never the first: higher severity, then
 the one not credited as a commit pin, so a pinned declaration above a
 branch declaration of the same dependency cannot hide it (`worseThan` in
 `checks/tamper.ts`; tests under `two declarations of one git dependency
@@ -600,17 +609,24 @@ written when there were six signals, and neither learned about
 check. Both messages are now built from the one declaration, and every
 comparison-derived `details.signal` -- the nine named just above -- is
 produced through a helper typed against that declaration, so one of THOSE
-absent from the list does not compile and cannot go unnamed. Two signals
-in `checks/tamper.ts` are deliberate exceptions, raw strings rather than
-values from that typed helper, because they are not comparison-derived
-signals at all: `AMBIGUOUS_CRITICAL_SIGNAL` (`ambiguous-critical`, tamper.ts
-around line 682) names the dropped-verdict escalation described in "What a
-dropped verdict costs" above, not one of the nine; and the git-source and
-url-source signal (a template string, tamper.ts around line 720) is built
-from the specifier's protocol and host, which are not fixed members of any
-declared list to type against. Both are outside the "coverage lost across
-the board" guarantee this paragraph is about, because neither is a
-comparison signal that could go missing from a `tamper-signals.ts` update.
+absent from the list does not compile and cannot go unnamed. The other
+signals in `checks/tamper.ts` are raw strings rather than values from that
+typed helper, because they are not comparison-derived signals at all:
+`AMBIGUOUS_CRITICAL_SIGNAL` (`ambiguous-critical`), which names the
+dropped-verdict escalation described in "What a dropped verdict costs"
+above; `git-source` and `url-source`, built from a protocol and a host by
+both walks; the tarball and name checks on one entry (`unparseable-tarball`,
+`tarball-name-mismatch`, `tarball-version-mismatch`, `name-field-unvouched`);
+and the lockfile shape facts (`lockfile-scripts-key`,
+`lockfile-install-flag-shape`, `lockfile-location-shape`,
+`lockfile-version-mismatch`). An earlier version of this paragraph said there
+were two. They are outside the "coverage lost across the board" guarantee
+this paragraph is about, because none is a comparison signal that could go
+missing from a `tamper-signals.ts` update. The full list, with each signal's
+rule id and severities, is the table in the `describe` block `tamperCheck:
+every signal, its rule id and its severity` in
+`packages/core/tests/check-tamper.test.ts`; its last test reads the raw
+strings out of the check and fails when the table lacks one.
 
 A diagnostic about ONE entry says which comparisons did not run for that
 entry, which is a different and narrower sentence:
@@ -803,9 +819,12 @@ resolution side, and the lockfile walk is what carries it: for a
 file-resolved entry the manifest walk either exempted the dependency or
 never declared it in the first place.
 
-The other two tamper signals, `git-source` and `url-source`, are the
-mirror image and must be kept out of every lockfile gate. They read a
-manifest specifier and nothing else. The whole check nonetheless sat behind
+Two more signals, `git-source` and `url-source`, are raised by both walks
+under two rule ids: `non-registry-source` when a manifest specifier declares
+the source, `lockfile-tamper` when a lockfile entry's resolved URL is one
+(`lockEntrySource` in `checks/tamper.ts`). The manifest half is the mirror
+image of the comparison signals and must be kept out of every lockfile gate:
+it reads a specifier and needs no lockfile. The whole check nonetheless sat behind
 a "npm or pnpm only" early return, so a specifier rewritten to
 `git+https://evil/...` reported nothing in a yarn, a bun, or a
 lockfile-less repository -- against what the audit-mode diagnostic says in
@@ -814,7 +833,7 @@ ran") and what the yarn and bun loaders promise users ("lockfile-backed
 checks fall back to manifest evidence"). The format gate belongs where the
 resolution comparison begins, and nowhere above it.
 
-Being specifier-only makes those two signals STATE signals, and both
+Those two signals are STATE signals, whichever walk read them, and both
 halves of that word are load-bearing. They say what a dependency IS, never
 that anything happened between two revisions, which has two consequences
 the code now spells out where it used to get both wrong.
@@ -848,10 +867,17 @@ branch here blocks, `added` as well as `changed`, because with a base
 everything reads as added falsely, which is the situation the demotion
 covers and the only one.
 
-The mutable case keeps `critical` in both modes, deliberately and unlike
-the `ambiguous-critical` escalation above: that one is softened to high
-because it cannot assert its fact, whereas this one is certain -- the
-dependency really does install whatever that ref points at today. The pin
+The mutable case is `critical` with a comparison base whichever walk read
+it, and `critical` without one when a LOCKFILE entry says it. A mutable
+source a MANIFEST declares, seen with no comparison base and no trust base,
+is `high`: the
+dependency really does install whatever that ref points at today, but there
+is no evidence that anything moved, and `high` still blocks at the default
+medium threshold. A run that names a trust base keeps it `critical`, with
+or without a comparison base. It no longer blocks a full scan under
+`failOn: critical`,
+and that is the one severity issue 216 lowered (`sourceSwapReport` in
+`checks/tamper.ts`, its `readFrom` parameter). The pin
 is git-only: a url source names a tarball at a URL whose bytes can be
 swapped however hex-shaped its fragment looks.
 
@@ -885,7 +911,8 @@ None of that may touch `details.signal`. The severity, the message, the new
 `commitPinned` detail and `kind` are all outside the fingerprint by design,
 so a baseline recorded against one of these findings survives every one of
 these changes. A test pins the literal sha256 that dep-guard 0.2.2 produced
-for a real pinned git dependency, because folding the pin into the signal
+for a real pinned git dependency, which the baseline's second lookup still
+accepts since the rule id moved, because folding the pin into the signal
 string is exactly the tempting refactor that would silently invalidate
 every such baseline.
 
@@ -1285,8 +1312,9 @@ stops the scan; its dependencies are not read.
 2026-10-13 a lockfile under such a directory was read while the manifest
 beside it was dropped, so none of its names were checked (see "A manifest
 beside a lockfile is a project" below). Every other `package.json` git tracks is read, test fixtures and
-templates included; `ignorePaths` on the comparison side is how one is
-dropped. `pyproject.toml` is parsed as TOML and dependencies come from
+templates included; an `ignorePaths` entry is how one is dropped, read from
+the trust base on a run with `--trust-base` and from the tree being scanned
+otherwise, plain `--base` included. `pyproject.toml` is parsed as TOML and dependencies come from
 `project.dependencies`, `project.optional-dependencies` and the poetry
 tables only.
 
@@ -1306,6 +1334,32 @@ Manifests that do not parse (0.15.0; design
   installable", and no syntax test separates a broken fixture from a file
   bun installs from. A head that adds the entry for its own broken file
   still exits 2 under `--trust-base`.
+- When every manifest that does not parse is a stray, the others are judged
+  and reported, and the run is still exit 2 with `run.couldNotRun` code
+  `manifest-parse` (issue 215). The exit reads no finding and no finding
+  control: `failOn`, the baseline, `allow` and an `ignorePaths` entry for
+  some other path all leave it at 2, and so does a run that found nothing.
+  The findings are those of a run whose `ignorePaths` covered exactly the
+  broken files, before any other effect of such an entry. `loadStates`
+  (`git-source.ts`) hands back a `ManifestHold` only to a caller that asks
+  with `judgeRest`, and `scan` is the only one that does; any other caller
+  gets the throw. The scan stops with no report, as it did before, when any
+  broken manifest is a project, when one is on the trust base
+  (`loadRefState`, and `stopIfTrustBaseForbids` in `scan.ts` when the
+  `--base` ref is the same tree), or when no manifest is left to judge. A
+  `--staged` run with `--trust-base` reads only which paths are projects on
+  that ref, so a broken stray there does not stop it, as before.
+- What such a run must not do: look anything up online (a manifest nobody
+  read may define a private name), write SARIF (an uploader sends whatever is
+  written, and code scanning would close the open alerts of the unread
+  file), or print a line that reads as clean. A reason that would otherwise
+  hold `run.couldNotRun` is said as a diagnostic, and an error thrown while
+  the rest is judged is reported after the broken manifests, under
+  `manifest-parse`.
+- `run.manifests` is on every run: `found` is the sum of `judged`, `ignored`
+  (did not parse, and `ignorePaths` covers it) and `notJudged.count`, all on
+  the judged side, and `notJudged.paths` is not capped. The text report
+  prints the counts on its first line, at zero too.
 - A manifest is a project, and stops the scan when it does not parse
   whatever `ignorePaths` says, when it is the root `package.json`; a root
   workspace member; in a directory with a lockfile dep-guard recognises, of
@@ -1338,10 +1392,17 @@ Manifests that do not parse (0.15.0; design
   its `manifest-skipped-dirname` note says so.
 - Each side computes its own project paths. A judged-side error is fatal
   when the judged side or the `--base` or `HEAD` comparison side counts the
-  path as a project; a comparison-side error only when that side does. The
-  trust base contributes `ignorePaths` only, never project paths; its own
-  errors are decided by its own projects (`settleParseFailures`). Its
-  reasons excuse an `ignorePaths` drop, never make a parse failure fatal
+  path as a project; a comparison-side error only when that side does. For
+  a file `ignorePaths` covers, the trust base contributes the entry only,
+  never project paths; its own errors are decided by its own projects
+  (`settleParseFailures`). For a judged-side stray no entry covers, the
+  trust base's projects count too: a path that is a project there stops the
+  scan with no report (`stopIfTrustBaseForbids`, `scan.ts`; issue 215), and
+  so does any path when that ref's projects could not be read. Without it a
+  head could delete the lockfile beside a project, or its workspace entry,
+  and have its own broken manifest treated as a stray on a run with
+  `--trust-base` and no `--base`. The trust base's reasons excuse an
+  `ignorePaths` drop, and never make the failure of a covered file fatal
   (0.16.0, "ignorePaths cannot cover a path the change wires into the
   install").
 - The project set is computed from the whole listing whatever the scan
@@ -1365,10 +1426,10 @@ Manifests that do not parse (0.15.0; design
   (`npmNameFragment`, `manifest.ts`), and the syntax or shape class is
   decided after the byte order mark is stripped.
 - The same error says how many manifests were found on the judged side (the
-  ones that did not parse included) and that none was judged, and, when a
-  listed path can be cleared by an entry, shows the `ignorePaths` JSON for
-  `.dep-guard.json` (issue 215). A path that is a project on any side is
-  never in that JSON, since no entry clears it. Nor is a path the matcher
+  ones that did not parse included) and how many were judged, none on a run
+  that stops with no report, and, when a listed path can be cleared by an
+  entry, shows the `ignorePaths` JSON for `.dep-guard.json` (issue 215). A
+  path that is a project on any side is never in that JSON, since no entry clears it. Nor is a path the matcher
   would read as more than that one file (`writableAsExactEntry`,
   `git-source.ts`): one with a `*`, which makes the entry a glob, or one
   whose entry also matches another manifest, failure or lockfile path on a
@@ -1412,7 +1473,11 @@ alone counts a path as a project does not make it fatal, with a control),
 (a symlinked member under `--base` and `--trust-base`, a gitignored member
 present on disk), `subdirectory scans (0.15.0)` (S1 to S10), `every fatal
 parse error in one exit 2 (0.15.0)` (E1 to E9) and `manifest-parse
-messages carry no file content (0.15.0)` (M1 to M3). Bench tests
+messages carry no file content (0.15.0)` (M1 to M3), and `strays that do not
+parse: the rest is judged and the run is still exit 2` (P1 to P12, issue
+215). What the text report says on such a run is held by `renderText: the
+manifests judged and not judged` in `output-text.test.ts`, and stdout,
+stderr and the exit code by `cli.test.ts`. Bench tests
 (`bench/tests/row-config.test.mjs`): B1 to B4.
 
 Mutation-checked, each applied, shown red, and reverted (2026-10-18): any
@@ -1454,7 +1519,14 @@ the `--trust-base` test red. Bench: accepting a `config` without
 `configNote` turns B1 red, allowing any config key turns B2 red, checking
 only `.dep-guard.json` turns the B3 `.dep-guard.local.json` row red, and
 treating a missing `configApplied` as no drift turns both B4 direction
-tests red.
+tests red. For issue 215 (2026-12-23), each applied alone and reverted:
+exit 1, or the findings' own exit, on a held run turns P1 to P6, P8 and P12
+or a part of them red; letting `failOn` or the baseline decide it turns only
+the P2 controls test red; treating a broken project as a stray turns the
+P10 `--base` rows, E4, T1, T4, T5 and M3 rows red; ignoring the trust
+base's projects turns ten P10 tests red; not stopping for a trust base that
+is also the `--base` side turns only P9 red; doing the lookups turns only P5
+red; dropping the nothing-judged rule turns only the P3 rows for it red.
 
 Lockfile
 coverage is judged per directory: an unread root lockfile that changed is a
@@ -1723,15 +1795,18 @@ not a finding, because inventing a finding for a package the engine cannot
 name is how a gate becomes noise people learn to skip.
 
 One exit is not a finding and not a diagnostic either (0.16.0, audit B2):
-`run.couldNotRun`, which has three codes: `online-names-unchecked`, a
+`run.couldNotRun`, which has four codes: `online-names-unchecked`, a
 `--base` or `--trust-base` run that left a candidate name unchecked online;
 `online-local-name-unconfirmed` (0.21.0), such a run that withheld from the
 registries a name only the head says is local, whatever `onlineUnchecked`
 says (see "A name the repository defines is never sent to a public
-registry" below); and `deny-lockfile-unread` (0.20.0), a `--base` or
+registry" below); `deny-lockfile-unread` (0.20.0), a `--base` or
 `--trust-base` run with a deny list and an install it could not read (see
-the deny list section below). In all three the run
-scanned, the report is complete, and `exitCode` is 2. It is a separate
+the deny list section below); and `manifest-parse` (issue 215), a run of any
+kind that left out stray manifests that do not parse. In all four the run
+scanned and `exitCode` is 2. In the first three the report is complete;
+under `manifest-parse` it covers the judged manifests only, and says so. It
+is a separate
 field precisely so that this section stays true of every diagnostic,
 including the `online-deadline-exceeded` and `online-check-unreachable`
 notes that accompany it. `evaluateGate` stays 0 or 1.
@@ -1770,6 +1845,7 @@ Current diagnostic codes: `audit-anchor-differs`,
 `npm-lockfile-unverifiable-name`, `npm-lockfile-v1`,
 `npmrc-pin-unparseable`, `online-check-unreachable`,
 `online-deadline-exceeded`, `online-local-name-not-sent`,
+`online-local-name-unconfirmed`, `online-names-unchecked`,
 `path-outside-root`, `pnpm-lockfile-invalid-entry`,
 `pnpm-multi-document-lockfile`, `pnpm-no-install-script-flag`,
 `publish-age-allowed`, `publish-age-package-unknown`,
@@ -1795,10 +1871,11 @@ here must be found that way. `Diagnostic.code` is still typed `string`, so
 that test is the only check there is, and it reads `code:` properties and
 nothing else: a code that reached a diagnostic some other way (assembled
 from parts, or handed over as a bare argument) would be invisible to it and
-would still have to be added here by hand. Three codes a `code:` property
-carries are left out because none is a diagnostic: `online-names-unchecked`
-and `online-local-name-unconfirmed` are `run.couldNotRun` codes and are
-never pushed as diagnostics (`deny-lockfile-unread` is both, and is
+would still have to be added here by hand. Two codes a `code:` property
+carries are left out because neither is a diagnostic: `manifest-parse` is a
+`run.couldNotRun` code and is never pushed as one (`deny-lockfile-unread`,
+`online-names-unchecked` and `online-local-name-unconfirmed` are both, the
+last two only on a run where `manifest-parse` holds the field, and are
 listed), and `audit-limits` is the label the text report gives the line it
 folds an audit run's limits into. The codes a thrown `DepGuardError`
 carries are exit 2 reasons, not diagnostics, and are not listed either.
@@ -1846,8 +1923,8 @@ an allowed name there would count a clean, corpus-known, correctly-pinned
 dependency as a clearance that never happened. `confusion` runs both its
 rules first and records once if either would have fired. This also cannot
 broaden which rules `allow` covers -- it changes nothing about the dropping,
-`lockfile-tamper` is still not subject to `allow` for the reason
-`checks/allow.ts` states, and a rule that does not consult `allow` still
+`lockfile-tamper` and `non-registry-source` are still not subject to `allow`
+for the reason `checks/allow.ts` states, and a rule that does not consult `allow` still
 records nothing. A future check that silences a package by `allow` records
 it for free by using `allowClears` at its finding point; one that calls it
 before the finding condition, or reaches for `isAllowed` directly there, is
@@ -1887,7 +1964,10 @@ The codes, and what each one means:
   workspace packages.
 - `baseline-invalid` -- the baseline file is present but not the shape a
   baseline has. Accepting a broken baseline would accept everything in it.
-- `manifest-parse` -- a manifest is present and unparseable.
+- `manifest-parse` -- a manifest is present and unparseable, and is not a
+  stray that `ignorePaths` covers. When only strays are, the other manifests
+  are judged and reported, and the exit is 2 all the same (see "Manifests
+  that do not parse" above).
 - `lockfile-parse` -- a lockfile is present and unparseable, including a
   lockfile that declares a format version whose required structure is
   missing (an npm lockfile whose version promises a packages map it does
@@ -4137,8 +4217,9 @@ the base's entry erased its findings, exit 0, "no control input changed".
   `projects` while a reference side exists is an internal error
   (`internal-error`), never read as "nothing kept".
 - **Tamper on a base-installed project.** When every judged reason is on
-  the reference side, a `lockfile-tamper` finding is still kept, as `allow`
-  never covers that rule. This includes an entry naming a lockfile itself,
+  the reference side, a `lockfile-tamper` or `non-registry-source` finding is
+  still kept, as `allow` never covers either rule (`isSourceOfBytesFinding` in
+  `source-rules.ts` is the one test for both). This includes an entry naming a lockfile itself,
   whose directory's manifest (the root, for the root lockfile) is a project.
 - **R2.** Every path under an entry, under the scan prefix, that the judged
   side makes a project with a reason the reference side lacks is reported
@@ -5596,8 +5677,8 @@ a string `resolved`; what npm does with a flagged entry's path is inferred, not
 measured. The compared value holds the fields and whether a `resolved` sits
 beside them as well as the values.
 
-- **It is `lockfile-tamper`, critical** (`checks/tamper.ts:1744`, signal
-  `lockfile-location-shape`). The finding names the fields, never their values.
+- **It is `lockfile-tamper`, critical** (`tamperCheck` in `checks/tamper.ts`,
+  signal `lockfile-location-shape`). The finding names the fields, never their values.
   The signal carries the path and a short hash of the values, so a baseline
   accepts those values and not later ones.
 - **It compares as the `scripts` key does.** `lockfileShapeFacts` (`delta.ts:828`)
@@ -5632,13 +5713,15 @@ writes that key. npm 11 was not read.
   packages-map path, new at its path or a changed value, and is deliberately not
   part of `resolutionIdentity`: that pairs by name, so a key copied from another
   path would still read as unchanged. The finding is raised by `tamperCheck`
-  (`checks/tamper.ts:1696`), outside the primary-format gate, because `allow` does
+  (`checks/tamper.ts`), outside the primary-format gate, because `allow` does
   not cover `lockfile-tamper` and a command in the lockfile is not a fact about a
   package. Its signal carries the path, so two copies are two findings, and a
   short hash of the value, so a baseline accepts that value and not a later one.
   The command text is never printed.
 - **A `packages` map beside a version that is not 2 or more is `lockfile-tamper`,
-  high** (`checks/tamper.ts:1765`, `lockfiles/npm.ts:399`). A number below 2,
+  high** (signal `lockfile-version-mismatch`, raised by `tamperCheck` in
+  `checks/tamper.ts` from `ParsedLockfile.packagesVersionMismatch`, which
+  `parseNpmLockfile` in `lockfiles/npm.ts` sets). A number below 2,
   `null`, no field and any value that is neither a number nor a string of digits
   all qualify, whatever npm would make of it. A string of digits reads as its
   number. Audit mode states it; on a delta it is raised only when the comparison
@@ -6017,7 +6100,7 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
 - **A letter left out is not in the class.** `topNameSlip` returns null for
   a name shorter than its target, so an omission falls through to the older
   rules and is reported as it was before 0.22.0: same rule, same target,
-  low, no `details.slip`, the old message. The reason is the measurement
+  low, no `details.slip`, the low message. The reason is the measurement
   below. A substitution, an insertion of a different character and anything
   two edits away are not slips either.
 - **The bounds.** The target is at least `MIN_TOP_NAME_SLIP_TARGET_LENGTH`
@@ -6145,3 +6228,209 @@ withholding tests beside it in `online-asymmetry.test.ts`, `--online
 escalates a confirmed-unpopular low typosquat match to high` in
 `scan-online.test.ts`, and `U15` and `U15b` in `scan-pypi.test.ts` for the
 budget gate at low and at medium.
+
+## A source a manifest declares has a rule of its own (issue 216)
+
+A git or url source written in a `package.json` or a Python file is
+`non-registry-source`. The same two signal strings raised from a lockfile
+entry's resolved URL stay `lockfile-tamper`. Before this both were
+`lockfile-tamper`, so a repository with no lockfile was told its lockfile had
+been tampered with.
+
+- **The walk decides the id, never the presence of a lockfile.** The manifest
+  walk in `tamperCheck` (`checks/tamper.ts`) reports
+  `NON_REGISTRY_SOURCE_RULE`; everything else in that check reports
+  `lockfile-tamper`. The author of a change controls whether a lockfile
+  exists, so an id keyed on that would flip on demand. Pinned by `one source
+  seen by both walks is one finding, and adding a lockfile does not change its
+  id or severity` in `packages/core/tests/scan.test.ts`.
+- **One predicate says which findings those are.** `isManifestDeclaredSource`
+  in `source-rules.ts`, read by `baselineAccepts` in `baseline.ts`, and
+  `isSourceOfBytesFinding` beside it, which is that test or `lockfile-tamper`,
+  read by `applyPathFilters` in `scan.ts`. A protection written as a literal
+  `lockfile-tamper` would have stopped covering these findings when the id
+  moved. Pinned by `H3u a non-registry-source finding on a project the base
+  installs is never dropped` in `packages/core/tests/nested-manifests.test.ts`.
+- **`allow` clears neither rule.** `tamperCheck` never consults it. Pinned by
+  `an allow entry does not clear it` in `packages/core/tests/scan.test.ts`.
+- **One severity moved, and only with no comparison base and no trust
+  base.** An unpinned declared source is `high` there instead of `critical`.
+  Every other cell is what it was, and the table in
+  `packages/core/tests/check-tamper.test.ts` holds each one. A run that
+  names `--trust-base` and no `--base` has no comparison base
+  (`hasComparisonBase` is false, the mode stays `audit`) but is a
+  pull-request run: the head may be what rewrote the dependency, so the
+  source keeps `critical`, as in 0.23.1. `scan` hands `tamperCheck` the fact
+  as `trustBaseGiven` on the `CheckContext`, from the same `controls !== null`
+  the test-path advice reads; `sourceSwapReport` reads it for the unpinned
+  manifest cell only, so a pinned source there is `low` as before. Pinned by
+  the `describe` block `tamperCheck: a run that names a trust base keeps an
+  unpinned manifest source critical` in
+  `packages/core/tests/check-tamper.test.ts`, by `a run that names a trust
+  base and no base keeps an unpinned source critical (%s)` in
+  `packages/core/tests/scan.test.ts`, and at the CLI by `--trust-base HEAD~1
+  --fail-on critical: critical, exit 1` in
+  `packages/cli/tests/trust-base-cli.test.ts`.
+- **`lockfilePath` on such a finding is context, not evidence.** When the
+  project has a lockfile the finding names it in `lockfilePath`; the rule
+  reads the manifest only and never that file. The field is not in the
+  fingerprint. It is in tamper's dedupe key and in the text report's
+  location, which is why it stays.
+- **An entry recorded under the old id still accepts the finding.**
+  `baselineAccepts` looks up the finding's own fingerprint and then, for
+  `non-registry-source` alone, the fingerprint the same finding had under
+  `lockfile-tamper`: same package, same manifest, same signal. It is one way.
+  It reads the one set the scan loaded, which with a trust base is the base
+  ref's. Pinned by the `describe` block `baselineAccepts` in
+  `packages/core/tests/fingerprint.test.ts` and by `an old lockfile-tamper
+  entry accepts a declared git source from the base baseline and never from
+  the head` in `packages/core/tests/trust-base.test.ts`. The second lookup is
+  removed at 1.0.0.
+- **What an entry covers is coarse, as it was.** The signal holds the host and
+  nothing more, and for a shorthand such as `github:owner/repo` it holds no
+  host. So an entry, old or new, accepts any repository and any commit of
+  that package on that host. Pinned as a known limit by `an old entry covers
+  another commit and another repository on the same host, as it did before` in
+  `packages/core/tests/scan.test.ts`.
+- **The two rules never share a finding.** The rule id is part of tamper's
+  dedupe key, so a lockfile entry from another repository on the declared
+  source's host is reported beside it rather than folded into it.
+
+## A test or fixture path is counted, and never judged differently (issue 216)
+
+A manifest under `test/` can be installed by the project's own test job, with
+its install scripts, and whoever opens a pull request chooses the path. So no
+severity, finding or exit depends on one: a lower severity there would be a
+place to hide. The text report and one JSON field say how many blocking
+findings are under such a path, and nothing else reads that fact.
+
+- **The list.** `TEST_PATH_SEGMENTS` in `test-paths.ts` holds eleven whole
+  directory names, compared in ASCII lower case against each directory of the
+  finding's `manifestPath` (`testDirectoryOf`). The file name never counts.
+  `spec`, `e2e`, `example(s)`, `sample(s)`, `demo`, `playground` and
+  `templates` are left out because people install in them.
+- **What is counted.** Findings `isBlocking` accepts at the run's `failOn`,
+  over the run's own `blockingMatches`. A finding below the threshold is not.
+- **One number in JSON, never the advice.** `buildResult` sets
+  `run.testPathFindings` on every run, `check` included, at zero too:
+  `blocking` is the count above, from `countTestPathFindings`. The text line
+  reads that field and `run.blockingMatches` for its "N of M" and counts
+  nothing itself (`testPathReport`), so the two outputs cannot disagree; a
+  result without the field gets no line. The entries are held beside the result
+  (`recordTestPathExclusions`), not on it, since the JSON output is the
+  result object as it is. For the same tree under `test/` and elsewhere, the
+  path and what is hashed from it aside, the JSON differs by that one field
+  and the SARIF not at all: SARIF does not carry the count.
+- **Advice only with no comparison side.** `scan` records entries only when
+  the mode is `audit` and there is no trust base. Neither half is enough:
+  `--trust-base` alone keeps the mode `audit`, and a staged run with no
+  committed `HEAD` has no reference side. On a change, an entry printed
+  beside a manifest the change adds would invite accepting it.
+- **No advice while a manifest is not judged.** A full scan that left a
+  manifest out because it does not parse (`run.manifests.notJudged`, exit 2)
+  records no entries, so the text prints the count line alone; both numbers
+  are for the judged manifests. The file that does not parse comes first, and
+  the refusal's own message says how to clear it.
+- **What gets an entry** (`testPathExclusions`). A manifest that is not in
+  `RepoState.projects`, has no `denied-package` finding, has no lockfile entry
+  reported against it, and that `writableAsExactEntry` can name. The entry is
+  printed by `ignorePathsEntry`, both the ones the `manifest-parse` refusal
+  uses, and stands last on its line. Everything else is counted in one
+  sentence. When a subdirectory scan could not read an input that decides the
+  projects, nothing gets one.
+- **An entry is not a judgment that nothing installs the manifest.** A
+  `tests/package.json` with no lockfile beside it, which a test job installs,
+  passes every condition above. So the line before the JSON says that
+  dep-guard cannot tell whether anything installs from these manifests, and
+  that excluding one stops every check on it.
+- **Why a lockfile entry rules a manifest out.** `attributeLockNames` in
+  `delta.ts` reports a lockfile entry against the first manifest that declares
+  its name, which can be a fixture. On an audit `ignorePaths` drops that
+  finding with the fixture, so an entry for the fixture would clear a finding
+  about what the root lockfile installs. A finding that stands for a merged
+  lockfile one (`details.lockfileFingerprint`) rules its manifest out too.
+- **Directories.** With more than ten manifests, the shortest test directory
+  of each is offered instead, only when there are at most ten of them and
+  every path the scan knows of under each (manifests, ones that did not parse
+  whether `ignorePaths` covers them (`notParsed`) or not (`notJudged`),
+  lockfiles, projects) is a manifest that gets an entry itself. Otherwise the
+  first ten manifests and the count. Never on a subdirectory scan, which does
+  not know what else the directory holds.
+
+Known open. A manifest installed in a way that is not a project reason (a
+Python path source, an `overrides` `file:` target) can be suggested. A
+`.dep-guard.local.json` that sets `ignorePaths` replaces the list the advice
+says to edit. An entry a reader adds also covers what is put there later; on a
+comparison run a path the change wires into the install is still kept (see
+"ignorePaths cannot cover a path the change wires into the install").
+
+Tests: `packages/core/tests/test-paths.test.ts`, `renderText: blocking
+findings under test and fixture paths` in `output-text.test.ts`, and
+`blocking findings under test and fixture paths are counted, and nothing else
+changes (issue 216)` in `cli.test.ts`, which writes the JSON shown back and
+scans again.
+
+## Grouping in the text report never changes machine output or a verdict (issue 217)
+
+A real package that resembles a listed name is reported once per manifest
+that declares it, which in a workspace is the same sentence many times over.
+The text report prints such a repeat as one entry. Nothing else does.
+
+- **Text only.** `groupRepeated` and `renderGroup` in
+  `packages/cli/src/output-text.ts` read the findings and never write to
+  them. JSON and SARIF print every finding, one by one, with its own
+  fingerprint and path, and the section count, the summary count,
+  `blocking=` and the exit code count findings, not entries. A baseline
+  entry therefore still accepts one name in one manifest. One finding per
+  name was rejected for the report's data: the fingerprint includes the
+  manifest path, so it would need either an identity that accepts the name
+  in every future manifest or one that brings an accepted finding back when
+  a manifest is added.
+- **What is grouped.** Only `typosquat` findings that name a target
+  (`resemblanceKey`), and only when severity, name, resembled name and
+  message are all equal. Severity is kept apart by grouping inside one
+  severity section, so a medium is never shown in a low entry. The message
+  is part of the key because an entry prints one message: "It arrived only
+  through the lockfile" is not said of a manifest that declares the name.
+  The values are compared raw, so two names that look alike only once
+  `sanitizeText` has cleaned them stay two entries.
+- **What an entry says.** The usual finding line, ending in how many
+  findings it stands for and in how many manifests, then its paths in
+  code-unit order, then a count of the rest and the option that lists them
+  all (`--format json`). It lists up to `MAX_LISTED_GROUP_LOCATIONS` (5)
+  paths, or up to `MAX_LISTED_BLOCKING_GROUP_LOCATIONS` (50) when the
+  findings block, because the hook and a CI log are text and whoever is
+  blocked needs every path from that run. Blocking is `isBlocking` at
+  `run.failOn`, the gate's own answer, never the severity alone. A lockfile
+  a finding is anchored on counts as a manifest there, as it does in the
+  finding's own `manifestPath`. A finding that repeats nowhere prints the
+  line it always did. An entry stands where its first finding stood.
+- **A path cannot write the report's own lines.** Names, messages and paths
+  go through `sanitizeText`, so none of them starts a line. Each listed path
+  has a line of its own behind a dash, which the overflow line does not
+  have, and the count is always the end of the entry line, after everything
+  the repository wrote.
+- **The low message says what it is worth.** A low resemblance, npm or
+  Python, carries `RESEMBLANCE_ONLY_NOTE` (`checks/typosquat.ts`): "This is
+  a resemblance only. dep-guard has no usage data for this name offline."
+  It is in the finding's message, so all three formats carry it. No medium
+  or critical message has it. When `applyTyposquatAsymmetry` writes the
+  registry's answer into a finding it takes out the second sentence
+  (`NO_USAGE_DATA_SENTENCE`), which would contradict it, and out of one it
+  raises to high the first as well (`RESEMBLANCE_ONLY_SENTENCE`). A finding
+  the registry gave no answer for keeps both. The message does not enter
+  the fingerprint.
+
+Being a published package is not a reason a name is not reported. The corpus
+records that a name existed on the day it was built and nothing more, and an
+attacker's published package is in it too.
+
+Tests: `repeated resemblance findings are grouped` in `output-text.test.ts`,
+both caps and both sides of the threshold included;
+`repeated resemblances are one text entry, while JSON, SARIF, the verdict and
+every fingerprint stay per manifest` in `cli.test.ts`, whose fingerprints were
+recorded before the change; `a medium slip does not call itself a resemblance
+only` in `typosquat-top-name-slip.test.ts`; `a finding left at low keeps "a
+resemblance only" and drops "no usage data"; one raised to high drops both`
+in `online-asymmetry.test.ts`; `flask declared and flaks added` in
+`scan-pypi.test.ts`.

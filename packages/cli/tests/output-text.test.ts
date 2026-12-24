@@ -1,4 +1,4 @@
-import { renderCoverageLines, renderNamesLine, renderText } from '../src/output-text.js';
+import { renderCoverageLines, renderNamesLine, renderTestPathLines, renderText } from '../src/output-text.js';
 import type { EcosystemsSummary, ScanResult } from '@vaultcompass/dep-guard-core';
 
 function ecosystems(): EcosystemsSummary {
@@ -38,6 +38,7 @@ function scanResult(online: ScanResult['run']['online'], names: EcosystemsSummar
       diagnostics: [],
       online,
       ecosystems: names,
+      manifests: { found: 1, judged: 1, ignored: 0, notJudged: { count: 0, paths: [] } },
     },
     exitCode: 0,
   };
@@ -164,7 +165,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(ecosystems()))).toEqual([
       'coverage:',
       '  npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).',
+        'non-registry-source, lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).',
     ]);
   });
 
@@ -193,7 +194,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(ecosystems(), ONLINE))).toEqual([
       'coverage:',
       '  npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'lockfile-tamper, install-script, registered-squat, publish-age.',
+        'non-registry-source, lockfile-tamper, install-script, registered-squat, publish-age.',
     ]);
   });
 
@@ -203,7 +204,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(names, ONLINE))).toEqual([
       'coverage:',
       '  npm: read, no lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'registered-squat, publish-age. Did not run: lockfile-tamper and install-script (no npm or pnpm lockfile found).',
+        'non-registry-source, registered-squat, publish-age. Did not run: lockfile-tamper and install-script (no npm or pnpm lockfile found).',
     ]);
   });
 
@@ -223,7 +224,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(names))).toEqual([
       'coverage:',
       "  pypi: read (1 manifest, 0 lockfiles). Ran: typosquat against this repository's own Python names, " +
-        'tamper for git and url requirements. Did not run: unknown-package (it needs --online; no PyPI corpus ships), ' +
+        'non-registry-source. Did not run: unknown-package (it needs --online; no PyPI corpus ships), ' +
         'lockfile-tamper comparison and install-script (dep-guard reads npm and pnpm lockfiles only; Python ' +
         'lockfiles are read for names). All 4 requirements are pinned exactly; pinned requirements are not a ' +
         'lockfile dep-guard compares.',
@@ -369,6 +370,395 @@ describe('renderText: online summary line', () => {
     );
 
     expect(text).not.toContain('online:');
+  });
+});
+
+describe('renderText: blocking findings under test and fixture paths', () => {
+  const at = (manifestPath: string, severity: ScanResult['findings'][number]['severity'] = 'high') => ({
+    ruleId: 'unknown-package' as const,
+    severity,
+    packageName: 'made-up',
+    message: 'm',
+    manifestPath,
+    fingerprint: 'f',
+  });
+  // The run's own two fields, given apart from the findings.
+  const textOf = (
+    findings: ScanResult['findings'],
+    fields: Pick<ScanResult['run'], 'blockingMatches' | 'testPathFindings'>
+  ): string => {
+    const base = scanResult(OFFLINE);
+    return renderText({ ...base, findings, run: { ...base.run, mode: 'audit', ...fields } });
+  };
+
+  // What is counted is countTestPathFindings, in core's test-paths.test.ts.
+  test('prints run.testPathFindings.blocking of run.blockingMatches, not a recount of the findings', () => {
+    const findings = [at('test/a/package.json'), at('src/b/package.json')];
+    expect(textOf(findings, { blockingMatches: 9, testPathFindings: { blocking: 7 } })).toContain(
+      '\n7 of 9 blocking findings are under test or fixture paths.\n'
+    );
+  });
+
+  test('no line when the field is zero or missing, whatever the findings are', () => {
+    const findings = [at('test/a/package.json')];
+    expect(textOf(findings, { blockingMatches: 1, testPathFindings: { blocking: 0 } })).not.toContain('test or fixture');
+    expect(textOf(findings, { blockingMatches: 1 })).not.toContain('test or fixture');
+  });
+
+  test('a result the scan recorded no exclusions for gets the count and no advice', () => {
+    const text = textOf([at('test/a/package.json')], { blockingMatches: 1, testPathFindings: { blocking: 1 } });
+    expect(text).toContain('\n1 of 1 blocking findings are under test or fixture paths.\n');
+    expect(text).not.toContain('ignorePaths" in');
+  });
+
+  test('the lines, byte for byte', () => {
+    expect(
+      renderTestPathLines({
+        blocking: 14,
+        blockingMatches: 20,
+        exclusions: { entries: ['"test/a/package.json"', '"test/b/package.json"'], directories: false, manifests: 12, notSuggested: 2 },
+      })
+    ).toEqual([
+      '14 of 20 blocking findings are under test or fixture paths.',
+      '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding one ' +
+        'stops every check on it.',
+      '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ' +
+        '{ "ignorePaths": ["test/a/package.json", "test/b/package.json"] }',
+      '  Only 2 of the 12 manifests this applies to are shown.',
+      '  No entry is suggested for 2 of these findings: each is on an installed project or a lockfile, on a manifest ' +
+        'that a denied package or a lockfile entry is reported against, or on a path an entry cannot name exactly.',
+    ]);
+  });
+
+  test('a directory entry says what else it drops', () => {
+    const lines = renderTestPathLines({
+      blocking: 11,
+      blockingMatches: 11,
+      exclusions: { entries: ['"test"'], directories: true, manifests: 11, notSuggested: 0 },
+    });
+    expect(lines).toHaveLength(4);
+    expect(lines[2].endsWith('{ "ignorePaths": ["test"] }')).toBe(true);
+    expect(lines[3]).toBe('  This also drops findings for files added there later.');
+  });
+
+  test('every line is cleaned like the rest of the report', () => {
+    const lines = renderTestPathLines({
+      blocking: 1,
+      blockingMatches: 1,
+      exclusions: { entries: ['"test/\u001b[31m\u202e\na"'], directories: false, manifests: 1, notSuggested: 0 },
+    });
+    expect(lines[2].endsWith('["test/[31m a"] }')).toBe(true);
+  });
+});
+
+// Issue 217: one resemblance repeated in many manifests is one entry in the
+// text report. Text only; the findings themselves are never touched.
+describe('renderText: repeated resemblance findings are grouped', () => {
+  type TextFinding = ScanResult['findings'][number];
+
+  function squat(manifestPath: string, overrides: Partial<TextFinding> = {}): TextFinding {
+    return {
+      ruleId: 'typosquat',
+      severity: 'low',
+      packageName: 'typesync',
+      message: '"typesync" is a near-miss of "typeson".',
+      manifestPath,
+      details: { matchedBy: 'edit-distance', target: 'typeson' },
+      fingerprint: `f:${manifestPath}`,
+      ...overrides,
+    };
+  }
+
+  // The findings part of the report: everything between the manifest count,
+  // which leads every scan, and the first blank line.
+  function findingLines(findings: TextFinding[], failOn: ScanResult['run']['failOn'] = 'medium'): string[] {
+    const result = { ...scanResult(OFFLINE), findings };
+    result.run.failOn = failOn;
+    const [judged, ...lines] = renderText(result).split('\n');
+    expect(judged).toBe('Judged 1 of 1 manifest.');
+    return lines.slice(0, lines.indexOf(''));
+  }
+
+  const manifests = (count: number): string[] =>
+    Array.from({ length: count }, (_, index) => `packages/p${index + 1}/package.json`);
+
+  test('one finding is the line it always was', () => {
+    expect(findingLines([squat('package.json')])).toEqual([
+      'LOW (1)',
+      '  typesync  [low]  typosquat  "typesync" is a near-miss of "typeson". (package.json)',
+    ]);
+  });
+
+  test('up to five manifests are all listed, under one entry that says how many findings it stands for', () => {
+    expect(findingLines(manifests(5).map((path) => squat(path)))).toEqual([
+      'LOW (5)',
+      '  typesync  [low]  typosquat  "typesync" is a near-miss of "typeson". (5 findings in 5 manifests)',
+      '    - packages/p1/package.json',
+      '    - packages/p2/package.json',
+      '    - packages/p3/package.json',
+      '    - packages/p4/package.json',
+      '    - packages/p5/package.json',
+    ]);
+  });
+
+  test('past five the rest are counted, and the line says where every one is listed', () => {
+    expect(findingLines(manifests(8).map((path) => squat(path)))).toEqual([
+      'LOW (8)',
+      '  typesync  [low]  typosquat  "typesync" is a near-miss of "typeson". (8 findings in 8 manifests)',
+      '    - packages/p1/package.json',
+      '    - packages/p2/package.json',
+      '    - packages/p3/package.json',
+      '    - packages/p4/package.json',
+      '    - packages/p5/package.json',
+      '    and 3 more (--format json lists every finding)',
+    ]);
+  });
+
+  // The hook and the CI log are text, so whoever has to fix a blocking
+  // finding gets every path from the run that blocked them. Whether a group
+  // blocks is the gate's answer at the run's own threshold, not its severity.
+  const OVERFLOW = /^ {4}and (\d+) more \(--format json lists every finding\)$/;
+  test.each<[string, TextFinding['severity'], ScanResult['run']['failOn'], number, number, number]>([
+    ['does not block', 'low', 'medium', 5, 5, 0],
+    ['does not block', 'low', 'medium', 6, 5, 1],
+    ['does not block', 'medium', 'high', 6, 5, 1],
+    ['does not block', 'critical', 'none', 6, 5, 1],
+    ['blocks', 'medium', 'medium', 6, 6, 0],
+    ['blocks', 'low', 'low', 6, 6, 0],
+    ['blocks', 'high', 'medium', 50, 50, 0],
+    ['blocks', 'high', 'medium', 51, 50, 1],
+  ])('a group that %s (%s at fail-on %s): of %i paths, %i are listed and %i counted', (_what, severity, failOn, count, listed, rest) => {
+    const lines = findingLines(manifests(count).map((path) => squat(path, { severity })), failOn);
+    expect(lines[1]).toContain(`(${count} findings in ${count} manifests)`);
+    const paths = lines.slice(2).filter((line) => line.startsWith('    - '));
+    expect(paths).toEqual(
+      manifests(count)
+        .sort()
+        .slice(0, listed)
+        .map((path) => `    - ${path}`)
+    );
+    const others = lines.slice(2 + listed);
+    expect(others.map((line) => OVERFLOW.exec(line)?.[1])).toEqual(rest === 0 ? [] : [String(rest)]);
+  });
+
+  test('two findings of one group in one manifest are both counted', () => {
+    expect(findingLines([squat('package.json'), squat('package.json')])[1]).toContain('(2 findings in 1 manifest)');
+  });
+
+  test('a location keeps the lockfile beside the manifest', () => {
+    const lines = findingLines([
+      squat('a/package.json', { lockfilePath: 'a/package-lock.json' }),
+      squat('b/package-lock.json', { lockfilePath: 'b/package-lock.json' }),
+    ]);
+    expect(lines.slice(2)).toEqual(['    - a/package.json, a/package-lock.json', '    - b/package-lock.json']);
+  });
+
+  // The message is made equal on purpose, so only the field under test can
+  // keep the two apart.
+  test.each<[string, Partial<TextFinding>]>([
+    ['name', { packageName: 'typesinc' }],
+    ['resembled name', { details: { target: 'typesync2' } }],
+    ['message', { message: '"typesync" is a near-miss of "typeson". It arrived only through the lockfile.' }],
+  ])('a different %s is a different entry', (_what, overrides) => {
+    const lines = findingLines([squat('a/package.json'), squat('b/package.json', overrides)]);
+    expect(lines).toHaveLength(3);
+    expect(lines[1]).toMatch(/ \(a\/package\.json\)$/);
+    expect(lines[2]).toMatch(/ \(b\/package\.json\)$/);
+  });
+
+  test('a severity is never folded into another: each section has its own entry and marker', () => {
+    const lines = findingLines([
+      squat('a/package.json'),
+      squat('b/package.json', { severity: 'medium' }),
+      squat('c/package.json'),
+      squat('d/package.json', { severity: 'medium' }),
+      squat('e/package.json', { severity: 'critical' }),
+    ]);
+    expect(lines).toEqual([
+      'CRITICAL (1)',
+      '  typesync  [critical]  typosquat  "typesync" is a near-miss of "typeson". (e/package.json)',
+      'MEDIUM (2)',
+      '  typesync  [medium]  typosquat  "typesync" is a near-miss of "typeson". (2 findings in 2 manifests)',
+      '    - b/package.json',
+      '    - d/package.json',
+      'LOW (2)',
+      '  typesync  [low]  typosquat  "typesync" is a near-miss of "typeson". (2 findings in 2 manifests)',
+      '    - a/package.json',
+      '    - c/package.json',
+    ]);
+  });
+
+  test('no other rule is grouped, whatever its details carry, and none joins a typosquat entry', () => {
+    const lines = findingLines([
+      squat('a/package.json'),
+      squat('b/package.json', { ruleId: 'registered-squat' }),
+      squat('c/package.json', { ruleId: 'registered-squat' }),
+    ]);
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toMatch(/ typosquat .*\(a\/package\.json\)$/);
+    expect(lines[2]).toMatch(/ registered-squat .*\(b\/package\.json\)$/);
+    expect(lines[3]).toMatch(/ registered-squat .*\(c\/package\.json\)$/);
+  });
+
+  test('a typosquat finding that names no target is printed alone', () => {
+    expect(
+      findingLines([squat('a/package.json', { details: {} }), squat('b/package.json', { details: {} })])
+    ).toHaveLength(3);
+  });
+
+  test('an entry stands where its first finding stood, and its paths are in code-unit order', () => {
+    const other = (path: string): TextFinding =>
+      squat(path, { packageName: 'millify', message: 'm', details: { target: 'tildify' } });
+    const lines = findingLines([
+      squat('z/package.json'),
+      other('b/package.json'),
+      squat('B/package.json'),
+      other('a/package.json'),
+      squat('a/package.json'),
+    ]);
+    expect(lines).toEqual([
+      'LOW (5)',
+      '  typesync  [low]  typosquat  "typesync" is a near-miss of "typeson". (3 findings in 3 manifests)',
+      '    - B/package.json',
+      '    - a/package.json',
+      '    - z/package.json',
+      '  millify  [low]  typosquat  m (2 findings in 2 manifests)',
+      '    - a/package.json',
+      '    - b/package.json',
+    ]);
+  });
+
+  test('a crafted name or path cannot start a line, forge the count or pass for the overflow line', () => {
+    const name = 'typesync\n  lodash  [low]  typosquat  fine (99 findings in 99 manifests)';
+    const crafted = (path: string): TextFinding => squat(path, { packageName: name, message: `"${name}" is odd.` });
+    const lines = findingLines([
+      crafted('x\n    and 40 more (--format json lists every finding)/package.json'),
+      crafted('y\u001b[2K\u202e/package.json'),
+      crafted('z\r\nLOW (0)/package.json'),
+    ]);
+    // One section line, one entry line and one line per path: nothing in the
+    // input added a line of its own.
+    expect(lines).toHaveLength(5);
+    expect(lines[0]).toBe('LOW (3)');
+    // The tool's own count is always the end of the entry line.
+    expect(lines[1]).toMatch(/ is odd\. \(3 findings in 3 manifests\)$/);
+    // Every path line carries the dash the overflow line never has.
+    expect(lines.slice(2)).toEqual([
+      '    - x     and 40 more (--format json lists every finding)/package.json',
+      '    - y[2K/package.json',
+      '    - z LOW (0)/package.json',
+    ]);
+    expect(lines.join('\n')).not.toMatch(/[\u001b\u202e\r]/);
+  });
+
+  test('two names that only look alike once cleaned stay two entries', () => {
+    const lines = findingLines([squat('a/package.json'), squat('b/package.json', { packageName: 'type\u200bsync' })]);
+    expect(lines).toHaveLength(3);
+  });
+
+  test('the findings, their order and the summary counts are not touched', () => {
+    const result = { ...scanResult(OFFLINE), findings: ['b', 'a', 'c'].map((dir) => squat(`${dir}/package.json`)) };
+    const before = JSON.stringify(result);
+    const text = renderText(result);
+    expect(JSON.stringify(result)).toBe(before);
+    expect(text).toContain('dep-guard base: 3 finding(s), ');
+  });
+});
+
+// Issue 215: the counts lead every report, and a run that left out manifests
+// that do not parse prints nothing that reads as a clean or complete result.
+describe('renderText: the manifests judged and not judged', () => {
+  function withManifests(
+    manifests: ScanResult['run']['manifests'],
+    names: EcosystemsSummary = ecosystems(),
+    online: ScanResult['run']['online'] = OFFLINE
+  ): ScanResult {
+    const result = scanResult(online, names);
+    result.run.manifests = manifests;
+    return result;
+  }
+  function unread(paths: string[], judged = 3, names: EcosystemsSummary = ecosystems()): ScanResult {
+    const result = withManifests(
+      { found: judged + paths.length, judged, ignored: 0, notJudged: { count: paths.length, paths } },
+      names
+    );
+    result.run.couldNotRun = { code: 'manifest-parse', message: 'the refusal' };
+    result.exitCode = 2;
+    return result;
+  }
+
+  test('a complete run prints the counts first, and nothing about unread manifests', () => {
+    const lines = renderText(scanResult(OFFLINE)).split('\n');
+    expect(lines.slice(0, 2)).toEqual(['Judged 1 of 1 manifest.', 'No findings.']);
+    expect(lines.join('\n')).not.toMatch(/NOT judged|INCOMPLETE|cannot pass/);
+  });
+
+  test('the counts print at zero, and manifests ignorePaths covers are counted apart', () => {
+    const none = withManifests({ found: 0, judged: 0, ignored: 0, notJudged: { count: 0, paths: [] } });
+    expect(renderText(none).split('\n')[0]).toBe('Judged 0 of 0 manifests.');
+    const some = withManifests({ found: 3, judged: 1, ignored: 2, notJudged: { count: 0, paths: [] } });
+    expect(renderText(some).split('\n')[0]).toBe('Judged 1 of 3 manifests. 2 did not parse and are covered by ignorePaths.');
+  });
+
+  test('check has no manifests to count and prints no count', () => {
+    const names = ecosystems();
+    names.npm.lockfile = 'not-applicable';
+    const result = withManifests({ found: 0, judged: 0, ignored: 0, notJudged: { count: 0, paths: [] } }, names);
+    expect(renderText(result).split('\n')[0]).toBe('No findings.');
+  });
+
+  test('unread manifests are counted and named before the findings', () => {
+    const lines = renderText(unread(['a/package.json', 'b/package.json'])).split('\n');
+    expect(lines.slice(0, 4)).toEqual([
+      'Judged 3 of 5 manifests. NOT judged (2): a/package.json, b/package.json. This run cannot pass.',
+      'The findings below are for the judged manifests only.',
+      '',
+      'Nothing reported in the judged manifests. This is not a clean result.',
+    ]);
+  });
+
+  test('ten unread paths are named and the rest counted, with the counts first', () => {
+    const paths = Array.from({ length: 12 }, (_, index) => `s${String(index).padStart(2, '0')}/package.json`);
+    const [first] = renderText(unread(paths)).split('\n');
+    expect(first.startsWith('Judged 3 of 15 manifests. NOT judged (12): s00/package.json, ')).toBe(true);
+    expect(first).toContain('s09/package.json and 2 more. This run cannot pass.');
+    expect(first).not.toContain('s10/package.json');
+  });
+
+  test('a manifest unread on the comparison side only still says the run cannot pass', () => {
+    expect(renderText(unread([])).split('\n')[0]).toBe(
+      'Judged 3 of 3 manifests. A manifest on the comparison side does not parse, so the comparison is incomplete. ' +
+        'This run cannot pass.'
+    );
+  });
+
+  test('an unread path is sanitized', () => {
+    const [first] = renderText(unread(['a\u001b[31m\nJudged 9 of 9 manifests./package.json'])).split('\n');
+    expect(first).not.toContain('\u001b');
+    expect(first).toContain('This run cannot pass.');
+  });
+
+  test('no line of an unread run reads as a clean or complete result', () => {
+    const names = ecosystems();
+    names.pypi.manifests = 1;
+    names.pypi.requirements = 4;
+    names.pypi.pinned = 4;
+    const result = unread(['a/package.json'], 3, names);
+    result.run.deny = { entries: 2 };
+    const text = renderText(result);
+
+    expect(text).not.toContain('No findings.');
+    expect(text).not.toContain('\ncoverage:');
+    expect(text).toContain('coverage of the judged manifests only:');
+    expect(text).not.toContain('over every manifest');
+    expect(text).toContain('over every judged manifest');
+    expect(text).not.toContain('All 4 requirements are pinned');
+    expect(text).toContain('All 4 requirements in the judged manifests are pinned');
+    // Passing --online would not run them.
+    expect(text).not.toContain('--online)');
+    expect(text).not.toContain('needs --online');
+    expect(text).toContain('exit=2, INCOMPLETE: judged manifests only');
+    expect(text).toContain('the refusal');
   });
 });
 

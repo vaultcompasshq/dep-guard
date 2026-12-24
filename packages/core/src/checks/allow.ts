@@ -11,7 +11,10 @@
 // quiet off switch. config.ts refuses the same shape in ignorePaths, one
 // key over, for the same reason.
 //
-// The one rule allow does NOT cover is lockfile-tamper.
+// The rules allow does NOT cover, beside the deny list, are the two about
+// where the bytes come from: lockfile-tamper and non-registry-source
+// (source-rules.ts, isSourceOfBytesFinding). Both are raised by
+// checks/tamper.ts, which never reads this file.
 // What an allow entry expresses is knowledge of a PACKAGE: that this name
 // is one the project means to depend on. Where its bytes are fetched from
 // is not a property of the package -- it is a property of the resolution,

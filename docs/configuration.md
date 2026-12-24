@@ -23,9 +23,11 @@
 ```
 
 Two things worth knowing before you use them. `allow` means "ignore this
-package everywhere" -- it silences every rule except lockfile tampering,
-which is a fact about where bytes come from rather than about the package.
-And `ignorePaths` drops findings before the gate sees them, so a pattern
+package everywhere" -- it silences every rule except the deny list and the
+two about where bytes come from rather than about the package:
+`lockfile-tamper`, and `non-registry-source` for a git or url source a
+manifest declares. To accept one of those, put its fingerprint in
+`.dep-guard.baseline.json`. And `ignorePaths` drops findings before the gate sees them, so a pattern
 broad enough to match everything would switch the tool off; patterns made
 only of wildcards are rejected for that reason.
 
@@ -38,8 +40,8 @@ there, says so in an `ignore-path-project-kept` note, and under
 `--trust-base` is reported as a proposal, since the entry no longer covers
 an installed path. The comparison is the base's own: the trust base on a
 `--trust-base` run, otherwise the `--base` ref, or `HEAD` for `--staged`;
-an audit has none and drops as before. `lockfile-tamper` is never dropped
-on a path the base installs, including an entry that names a lockfile
+an audit has none and drops as before. `lockfile-tamper` and
+`non-registry-source` are never dropped on a path the base installs, including an entry that names a lockfile
 itself. The residual: a directory the base branch already installs under
 an ignored path keeps every other finding dropped, so any pull request can
 add a malicious dependency there and pass, with only the
@@ -49,6 +51,37 @@ installed projects. Which manifests count as projects is the list under
 `file:` targets, and Python path sources (`[tool.uv.sources]` path
 entries, poetry path dependencies, pip local paths and `-e`), are not
 project reasons, so a change that wires one in is not kept by this rule.
+
+A finding on a manifest under a test or fixture directory has the same
+severity as one anywhere else, and blocks the same way: a project's own test
+job may install that manifest, and whoever opens a pull request chooses the
+path. When a blocking finding is under one, the text report counts them:
+
+```
+71 of 73 blocking findings are under test or fixture paths.
+```
+
+A directory counts when its whole name, in any ASCII case, is one of `test`,
+`tests`, `__tests__`, `fixture`, `fixtures`, `__fixtures__`, `testdata`,
+`test-data`, `test_data`, `testfixtures` or `__mocks__`. The list decides
+this count and its advice, and nothing else. On a full scan (no `--base`, `--staged` or
+`--trust-base`) the report also shows `ignorePaths` JSON that would exclude
+them: one entry per manifest, up to ten, or, for more than ten, the test
+directories that hold only those manifests. dep-guard cannot tell whether
+anything installs from these manifests (a test job may install from a
+`tests/package.json` with no lockfile beside it), and excluding one stops
+every check on it. The report says so above the JSON. It suggests no
+entry for a project, for a manifest a denied package or a lockfile entry is
+reported against, or for a path an entry cannot name exactly, and says how
+many findings that leaves. Read the entries before adding them. The Python
+path sources and `overrides` targets listed above as known open are not
+recognised as projects here either, and an entry also drops whatever is found
+under that path later. On a run that compares two sides, or that left out a
+manifest that does not parse, only the count prints. The JSON output carries
+the first number, on every run and at zero too, as `run.testPathFindings`:
+`{ "blocking": 71 }`. The second, every blocking finding of the run, is
+`run.blockingMatches`. The JSON never carries the suggested entries. The
+SARIF output carries neither the count nor the entries.
 
 `onlineUnchecked` decides what a `--base` or `--trust-base` run does with
 a candidate name no online step could check: `"fail"`, the default, exits

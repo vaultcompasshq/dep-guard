@@ -67,6 +67,8 @@ against a real diff and against the single name you hand `check`.
 - Lockfile tamper: resolutions moving to another host, integrity hashes
   removed, forged, or downgraded to a weaker algorithm, and tarballs
   repointed within the same host.
+- Non-registry source: a manifest that points a dependency at a git or url
+  source instead of the registry, with or without a lockfile.
 - Version hygiene: wildcard and `latest` specifiers on new dependencies,
   demoted rather than exempted on `@types/*`, which ship no runtime code.
 - Dependency confusion: a scope pinned to a private registry that resolves
@@ -153,8 +155,9 @@ codes will not.
 ```
 
 Both of the keys that can weaken the gate are worth reading twice. `allow`
-silences every rule for a package except lockfile tampering, which is a fact
-about where bytes come from rather than about the package. `ignorePaths`
+silences every rule for a package except the deny list and the two about
+where bytes come from rather than about the package, `lockfile-tamper` and
+`non-registry-source`. `ignorePaths`
 drops findings before the gate ever weighs them, so a pattern broad enough
 to match everything would switch the tool off; patterns made only of
 wildcards are rejected for that reason. An unknown config key is an error,

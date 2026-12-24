@@ -96,6 +96,15 @@ export const MIN_RESEMBLANCE_TARGET_LENGTH = 3;
 export const TOP_NAME_SLIP_MAX_RANK = 500;
 export const MIN_TOP_NAME_SLIP_TARGET_LENGTH = 5;
 
+// The two sentences a low resemblance message carries, npm and Python alike
+// (issue 217): two names look alike, and offline nothing here says whether
+// either is in use. Only the low message has them. online/asymmetry.ts takes
+// the second out of a finding it writes a download count into, and the first
+// as well out of one it raises to high.
+export const RESEMBLANCE_ONLY_SENTENCE = 'This is a resemblance only. ';
+export const NO_USAGE_DATA_SENTENCE = 'dep-guard has no usage data for this name offline. ';
+export const RESEMBLANCE_ONLY_NOTE = RESEMBLANCE_ONLY_SENTENCE + NO_USAGE_DATA_SENTENCE;
+
 export type TopNameSlip = 'transposition' | 'duplication';
 
 type MatchRule =
@@ -772,14 +781,16 @@ export const typosquatCheck: Check = (ctx) => {
       }
     }
 
+    const severity = severityFor(match);
     findings.push({
       ruleId: 'typosquat',
-      severity: severityFor(match),
+      severity,
       packageName: registryName,
       message:
         `"${registryName}"${via} ${describe(match.rule)} "${match.target}"${rankNote}. ` +
         raised +
         arrived +
+        (severity === 'low' ? RESEMBLANCE_ONLY_NOTE : '') +
         'Confirm the name is the package you meant to install.',
       manifestPath: change.manifestPath,
       details,

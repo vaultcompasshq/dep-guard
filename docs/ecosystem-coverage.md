@@ -3,7 +3,7 @@
 | Ecosystem | Files read | Name checks | Lockfile checks |
 |---|---|---|---|
 | npm | `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml` (`yarn.lock`, `bun.lock` noted, not parsed) | unknown-package against the shipped corpus, and the registry with `--online`; typosquat against the shipped popularity list; registered-squat and asymmetry with `--online`. Judged: every added registry or alias manifest dependency (a line whose protocol moves into registry counts as added), and every added npm or pnpm lockfile entry that installs from a registry, whatever any manifest declares, anchored on its lockfile (0.17.0 claimed this but left out any entry whose name some manifest line carried, a `file:` or ignored one included; fixed after 0.17.0). "Added" is by install location: an npm entry at a packages-map path the comparison side did not have is added whatever other paths carry its name, and a changed entry's key is skipped only when the comparison side's entry at that same path installed the key's own package from a registry (pnpm, keyed by registry name, applies the same test to the earlier entries of the name). 0.18.0 paired entries by name and so left out a new nested registry entry beside an alias of the same key; fixed after 0.18.0. A manifest finding and a lockfile finding of one package under one rule are reported once, with both paths. For npm the name an entry installs is its key and, when it differs, its own `name` field (pnpm takes it from the key); the key is left out for that field only when an alias asks for it and nothing the entry states about its location disagrees; registered-squat does not send a lockfile-only name from a lockfile wholly new in the change, or on a run with no comparison side | tamper, install-script, publish-age (`--online`) |
-| Python (PyPI) | requirements files, `pyproject.toml`, `Pipfile`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock` | unknown-package with `--online` only (PyPI existence; no corpus ships); typosquat against the repository's own Python names only | none: Python lockfiles are read for names; their hashes and sources are not judged. A git or url requirement is a tamper git-source or url-source finding, as for npm. Requirements pinned exactly are not a lockfile dep-guard compares |
+| Python (PyPI) | requirements files, `pyproject.toml`, `Pipfile`, `poetry.lock`, `uv.lock`, `pdm.lock`, `Pipfile.lock` | unknown-package with `--online` only (PyPI existence; no corpus ships); typosquat against the repository's own Python names only | none: Python lockfiles are read for names; their hashes and sources are not judged. A git or url requirement is a `non-registry-source` finding, as for npm. Requirements pinned exactly are not a lockfile dep-guard compares |
 | Go | none: `go.mod` and `go.sum` are not read by dep-guard | none | none |
 
 Known false-positive class: typosquat lows on real, established packages
@@ -23,13 +23,32 @@ has a principled answer and is not reported: a published name under the
 same npm scope as the name it resembles (`@unocss/preset-wind4` beside
 `@unocss/preset-wind3`), since only the scope's owner can publish there.
 
+In a workspace the same resemblance is found in every manifest that declares
+the name. The text report prints it once, with the number of findings it
+stands for, up to five of the paths (up to 50 when the findings block at the
+run's `failOn`), and a count of the rest:
+
+    LOW (7)
+      typesync  [low]  typosquat  "typesync" is a near-miss of "typeson" (rank 15988). This is a resemblance only. dep-guard has no usage data for this name offline. Confirm the name is the package you meant to install. (7 findings in 7 manifests)
+        - package.json
+        - packages/a/package.json
+        - packages/b/package.json
+        - packages/c/package.json
+        - packages/d/package.json
+        and 2 more (--format json lists every finding)
+
+Findings share an entry only when the severity, the name, the name it
+resembles and the message are all the same. JSON and SARIF list every
+finding with its own path and fingerprint, and the totals, the exit code and
+the baseline count findings, not entries.
+
 Every run that saw an ecosystem prints a `coverage:` block under the summary
 (and under the `names:` line when there is one): per ecosystem, read or not
 read, which checks ran, and which did not and why.
 
     coverage:
-      npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).
-      pypi: read (2 manifests, 0 lockfiles). Ran: typosquat against this repository's own Python names, tamper for git and url requirements. Did not run: unknown-package (it needs --online; no PyPI corpus ships), lockfile-tamper comparison and install-script (dep-guard reads npm and pnpm lockfiles only; Python lockfiles are read for names). All 9 requirements are pinned exactly; pinned requirements are not a lockfile dep-guard compares.
+      npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, non-registry-source, lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).
+      pypi: read (2 manifests, 0 lockfiles). Ran: typosquat against this repository's own Python names, non-registry-source. Did not run: unknown-package (it needs --online; no PyPI corpus ships), lockfile-tamper comparison and install-script (dep-guard reads npm and pnpm lockfiles only; Python lockfiles are read for names). All 9 requirements are pinned exactly; pinned requirements are not a lockfile dep-guard compares.
       go: not read. go.mod and go.sum are not read by dep-guard (2 files seen).
 
 `lockfile-missing` is a note printed only for a `package.json` with no npm or

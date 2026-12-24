@@ -100,25 +100,31 @@ see below):
   both the flagged scripts and that build.
 - **Lockfile tamper**: resolutions moving to another host, integrity
   hashes removed, forged, or downgraded to a weaker algorithm, and tarballs
-  repointed within the same host. It also reads the declared specifier, so a
-  dependency pointed at a git or url source instead of the registry is
-  reported even in a repository whose lockfile format this tool cannot
-  parse. Every spelling npm reads as git counts: `github:`, `gitlab:`,
+  repointed within the same host. In an npm or pnpm repository a lockfile
+  entry that is newly added from a git or non-registry source is reported
+  here too, even when no manifest declares it.
+- **Non-registry source** (`non-registry-source`): a dependency whose
+  manifest points it at a git or url source instead of the registry. It
+  reads the declared specifier, so it is reported with no lockfile at all,
+  or with one in a format this tool cannot parse. Every spelling npm reads as git counts: `github:`, `gitlab:`,
   `bitbucket:`, `gist:`, `sourcehut:`, a bare `owner/repo` (with or without
   `#ref`), `git+...`, `git://`, `ssh://`, and scp-style `git@github.com:o/r`
   for the hosts npm knows. That covers only what a manifest declares: in a
   yarn or bun repository a transitive dependency that arrives from a git or
-  url source is invisible, because no lockfile entry is read for it. In an
-  npm or pnpm repository a lockfile entry that is newly added from a git or
-  non-registry source is reported even when no manifest declares it. Any revision that MOVES a dependency to a git or url source blocks
-  at `critical`, pinned to a commit or not: an attacker's fork pinned to a
-  commit is still an attacker's fork. The one softened case is a scan with
-  no earlier revision to compare against, where every dependency reads as
+  url source is invisible, because no lockfile entry is read for it. Any
+  revision that MOVES a dependency to a git or url source blocks at
+  `critical`, pinned to a commit or not: an attacker's fork pinned to a
+  commit is still an attacker's fork. The softened case is a scan with no
+  earlier revision to compare against, where every dependency reads as
   newly added whether or not it is. There, a git source already pinned to a
   full commit SHA reports at `low`, because it cannot change under you and
   blocking it would refuse the first commit of every repository that has
-  one. A mutable ref still blocks even in that mode, since what it installs
-  can change without your manifest changing.
+  one. A mutable ref or a url source reports at `high` there: it still
+  blocks at the default `failOn` of `medium`, since what it installs can
+  change without your manifest changing, but not at `failOn: critical`.
+  That `high` is only for a scan with no comparison base and no trust
+  base: a run that names `--trust-base`, with or without `--base`, keeps
+  such a source at `critical`.
 - **Version hygiene**: wildcard and `latest` specifiers on new
   dependencies. Demoted rather than exempted on `@types/*` packages: a
   DefinitelyTyped package ships no runtime code, so an unpinned range on one
@@ -218,6 +224,13 @@ turned on, a non-alias-list match escalates from `low` or `medium` to `high`
 once the candidate's own weekly downloads confirm it is genuinely unpopular,
 not merely smaller than an extremely popular target; see
 [Online checks](docs/online-checks.md).
+
+A `low` match says so in its message: "This is a resemblance only. dep-guard
+has no usage data for this name offline." The text report prints a match
+repeated in several manifests once, with the number of findings and up to
+five of the paths, or up to 50 when the findings block. JSON and SARIF list
+every finding, and the counts, the exit code and the baseline work per
+finding. See [Ecosystem coverage](docs/ecosystem-coverage.md) for a sample.
 
 ## Online checks (`--online`)
 
@@ -534,14 +547,19 @@ human-readable report.
 Exit codes are the contract: 0 clean, 1 findings at or above the threshold,
 2 something went wrong. A gate that cannot read its own
 inputs fails closed rather than reporting clean. Almost every exit 2 stops
-before a report exists. Three do not, each on a `--base` or `--trust-base`
-run: one that left a candidate name unchecked online
+before a report exists. Four do not. One is a run of any kind where stray
+manifests do not parse (`manifest-parse`): the other manifests are judged
+and reported in text and JSON, the report names the ones that were not, no
+SARIF is written, and the exit is 2 whatever was found (see
+[Lockfile support](docs/lockfile-support.md)). So JSON on stdout is not by
+itself a complete run: check the exit code or `run.couldNotRun`. The other
+three are each on a `--base` or `--trust-base` run: one that left a candidate name unchecked online
 (`online-names-unchecked`), one that kept off the registries a name only
 the pull request says is local (`online-local-name-unconfirmed`, which
 `"onlineUnchecked": "note"` does not downgrade; see
 [Online checks](docs/online-checks.md) for both), and one with a deny list
 and an install it cannot read (`deny-lockfile-unread`; see
-[configuration](docs/configuration.md)). Each prints its
+[configuration](docs/configuration.md)). Each of those three prints its
 full report and still exits 2, with `run.couldNotRun` in the JSON and, in
 SARIF, `executionSuccessful: false` and one error notification in the
 single invocation.
