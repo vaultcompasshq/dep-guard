@@ -109,7 +109,9 @@ A nomination grants nothing. The name is accepted only if all of these hold:
   as none, which is how npm withdraws a notice.
 
 A missing figure or date, a date in the future, a failed request, a redirect
-or an answer about another name refuses the nomination and says why. When the
+or an answer about another name refuses the nomination and says why. So does
+a version entry that is not an object, and a version that can still be
+installed with no usable date. When the
 list itself is rebuilt with `--verify`, an accepted name also has to be in
 the registry walk, and the accepted lines are written into the list's header.
 
@@ -120,6 +122,16 @@ each refused nomination and the reason on stderr. A request that failed is a
 reason to run it again; any other refusal stands until the line is taken out
 of the nominations file in a reviewed change. `--verify` prints the same
 `note` lines as `--check-nominations`, on stderr.
+
+Taking the line out is not always the end of it. The ordinary ranking holds
+a name to the registry walk and the floor, not to the age check. When a
+refused name is also in the candidates file or on the list as it stands,
+both modes print a `warning` line for it: with the nomination gone, the
+next rebuild could list the name with no age check at all. Judge that name
+yourself before the list is rebuilt. The comparison is with those two files
+as they are on disk when the nominations are judged, which is before any
+candidates are gathered, so a name only a fresh ranking would propose gets
+no warning.
 
 A nomination comes as its own pull request, apart from the rebuilt list.
 

@@ -175,17 +175,30 @@ function readAge(payload, name, now) {
   let deprecated = 0;
   const versions = own(payload, 'versions');
   for (const version of Object.keys(versions ?? {})) {
+    // The registry describes each version with an object. Anything else in
+    // its place is an answer this cannot read, and one such entry refuses
+    // the name whatever the entries beside it say.
+    const entry = own(versions, version);
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Refusal('the registry gives a version entry that is not an object');
+    }
     // A deprecation notice is text, and npm withdraws one by setting it to
     // the empty string. Any other value is an answer this cannot read.
-    const notice = own(own(versions, version), 'deprecated');
+    const notice = own(entry, 'deprecated');
     if (notice !== undefined && typeof notice !== 'string') {
       throw new Refusal('the registry gives a deprecation notice that is not text');
     }
     installable += 1;
     deprecated += notice === undefined || notice === '' ? 0 : 1;
+    // Every version that can still be installed needs a date. One without
+    // is not taken for an old one: counted as live with no age, it would
+    // let a version nobody can date keep a name from being all deprecated.
     const published = own(time, version);
     const ms = parseRegistryInstant(published);
-    if (ms !== null && (oldest === null || ms < oldest.ms)) {
+    if (ms === null) {
+      throw new Refusal('the registry gives no usable date for a version that can still be installed');
+    }
+    if (oldest === null || ms < oldest.ms) {
       oldest = { ms, published };
     }
   }
@@ -308,6 +321,24 @@ export function renderNominationLines({ accepted, refused }) {
   ];
 }
 
+// One line per refused name that an ordinary source proposes as well.
+// `sources` is a list of { label, names }: the label says where, in words
+// that read after "is also". A name the ranking proposes is held to the walk
+// and the floor only, so with its nomination line gone it could be listed
+// with no age check at all. This says so; it refuses and accepts nothing.
+export function renderRankingWarnings({ refused }, sources) {
+  return [...refused].sort(byName).flatMap(({ name }) => {
+    const where = sources.filter(({ names }) => names.includes(name)).map(({ label }) => label);
+    return where.length === 0
+      ? []
+      : [
+          `warning ${quote(name)} is also ${where.join(' and ')}: taking its nomination line out ` +
+            'would let the ordinary ranking list it WITHOUT the age check, so a person has to ' +
+            'judge this name before the list is rebuilt',
+        ];
+  });
+}
+
 // The names on the list that `name` is one edit away from (a character
 // added, dropped or changed) or one swap of two neighbouring characters
 // away from, in list order, so the most used comes first. The name itself
@@ -323,6 +354,7 @@ export function resemblingNames(name, listed) {
 
 // One or two lines per accepted nomination for whoever reviews it: whether
 // the name is on the list already, and which listed names it is close to.
+// A refused name gets no line here: its refusal is what there is to read.
 // `listed` is the names of the list as shipped, or null when there is no
 // list to read. Nothing here changes what is accepted.
 export function renderReviewerNotes({ accepted }, listed) {

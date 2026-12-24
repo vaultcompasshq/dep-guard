@@ -70,6 +70,7 @@ import {
   checkNominations,
   parseNominations,
   renderNominationLines,
+  renderRankingWarnings,
   renderReviewerNotes,
 } from './lib/nominations.mjs';
 import {
@@ -566,6 +567,25 @@ function reviewerNotes(options, judged) {
   return renderReviewerNotes(judged, listed);
 }
 
+// A warning for each refused nomination whose name an ordinary source has
+// too. The nominations are judged before candidates are gathered, so this
+// compares with what is on disk at that point and asks nothing: the
+// candidates file and the list at --out, each as an earlier run left it, and
+// either only if it is there. Information only; it changes no exit code.
+function rankingWarnings(options, judged) {
+  if (judged.refused.length === 0) {
+    return [];
+  }
+  const namesIn = (file) => parseNameList(readFileSync(file, 'utf8')).names;
+  const sources = [
+    { label: 'in the candidates file', file: options.candidatesFile },
+    { label: 'on the list as it stands', file: options.outFile },
+  ]
+    .filter(({ file }) => existsSync(file))
+    .map(({ label, file }) => ({ label, names: namesIn(file) }));
+  return renderRankingWarnings(judged, sources);
+}
+
 // The mode that only looks. Everything it has to say goes to stdout.
 async function reportNominations(options, fetchOptions, now, stdout) {
   const result = await judgeNominations(options, readNominations(options), fetchOptions, now);
@@ -573,6 +593,7 @@ async function reportNominations(options, fetchOptions, now, stdout) {
     `# Nominations in ${path.relative(REPO_ROOT, options.nominationsFile)}. Nothing was written.`,
     '# --verify also needs the registry walk to have seen an accepted name.',
     ...renderNominationLines(result),
+    ...rankingWarnings(options, result),
     ...reviewerNotes(options, result),
   ];
   stdout(`${lines.join('\n')}\n`);
@@ -621,13 +642,25 @@ function refusedNominationsMessage(options, nominations) {
   return [
     `refresh-top-list: nothing was written, because ${count} ${count === 1 ? 'nomination was' : 'nominations were'} refused:`,
     ...renderNominationLines({ accepted: [], refused: nominations.refused }).map((line) => `  ${line}`),
+    ...rankingWarnings(options, nominations).map((line) => `  ${line}`),
     'A request that failed is a reason to run this again. Any other refusal stands until',
     `the line is taken out of ${path.relative(REPO_ROOT, options.nominationsFile)} in a reviewed change.`,
     '',
   ].join('\n');
 }
 
-async function verifyCandidates(options, fetchOptions, now, nominations, log) {
+// Exported for its test. main is the only caller a run has.
+export async function verifyCandidates(options, fetchOptions, now, nominations, log) {
+  // main stops the run on a refused nomination before it gets here. This is
+  // the same rule a second time, so that a caller that forgets the first
+  // cannot write a list without a name somebody asked for.
+  if (nominations.refused.length > 0) {
+    const count = nominations.refused.length;
+    throw new Error(
+      `verifyCandidates was called with ${count} refused nomination${count === 1 ? '' : 's'}; ` +
+        'a list is not built while any nomination is refused'
+    );
+  }
   const { names: proposed } = parseNameList(readFileSync(options.candidatesFile, 'utf8'));
   if (proposed.length === 0) {
     throw new Error(`${options.candidatesFile} has no candidate names in it`);

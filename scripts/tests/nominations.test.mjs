@@ -13,6 +13,7 @@ import {
   parseNominations,
   parseRegistryInstant,
   renderNominationLines,
+  renderRankingWarnings,
   renderReviewerNotes,
   resemblingNames,
 } from '../lib/nominations.mjs';
@@ -233,12 +234,70 @@ describe('missing or odd registry data refuses the name', () => {
   it.each([
     ['no versions map', { versions: undefined }],
     ['an empty versions map', { versions: {} }],
-    ['no date for the one version', { versions: { '3.0.0': {} } }],
-    ['a date only on an inherited key', { versions: { constructor: {} } }],
   ])('%s', async (_label, over) => {
     expect(await refusal({ registry: doc('some-name', over) })).toBe(
       'the registry gives no dated version that can still be installed'
     );
+  });
+
+  const UNDATED = 'the registry gives no usable date for a version that can still be installed';
+
+  it.each([
+    ['no date for the one version', { versions: { '3.0.0': {} } }],
+    ['a date only on an inherited key', { versions: { constructor: {} } }],
+    [
+      'no date for one version beside a dated, deprecated one',
+      { versions: { '1.0.0': { deprecated: 'x' }, '9.9.9': {} } },
+    ],
+    [
+      'a date that is not one for one version beside a dated one',
+      { versions: { '1.0.0': {}, '1.1.0': {} }, time: { created: OLD, '1.0.0': OLD, '1.1.0': 'long ago' } },
+    ],
+  ])('%s', async (_label, over) => {
+    expect(await refusal({ registry: doc('some-name', over) })).toBe(UNDATED);
+  });
+
+  it.each([
+    ['null', null],
+    ['text', 'deprecated'],
+    ['a number', 7],
+    ['a list', []],
+  ])('a version entry that is %s, not an object', async (_label, entry) => {
+    expect(await refusal({ registry: doc('some-name', { versions: { '1.0.0': entry } }) })).toBe(
+      'the registry gives a version entry that is not an object'
+    );
+    // One odd entry is enough, beside any number of ordinary ones.
+    expect(
+      await refusal({
+        registry: doc('some-name', {
+          versions: { '1.0.0': {}, '1.1.0': entry },
+          time: { created: OLD, '1.0.0': OLD, '1.1.0': OLD },
+        }),
+      })
+    ).toBe('the registry gives a version entry that is not an object');
+  });
+
+  it.each([
+    ['text', '1.0.0'],
+    ['a list', [{}]],
+  ])('a versions map that is %s', async (_label, versions) => {
+    const { accepted } = await check(['some-name'], fakeFetch({ registry: doc('some-name', { versions }) }));
+    expect(accepted).toEqual([]);
+  });
+
+  it('and still accepts an ordinary answer with several dated versions', async () => {
+    const later = daysBefore(20);
+    const { accepted, refused } = await check(
+      ['some-name'],
+      fakeFetch({
+        registry: doc('some-name', {
+          versions: { '1.0.0': { deprecated: 'use 2' }, '2.0.0': { description: 'fine' }, '2.0.1': { deprecated: '' } },
+          time: { created: OLD, modified: later, '1.0.0': OLD, '2.0.0': later, '2.0.1': later },
+        }),
+      })
+    );
+    expect(refused).toEqual([]);
+    expect(accepted.map((entry) => entry.oldestLiveVersion)).toEqual([OLD]);
   });
 
   it('a name whose versions were all unpublished', async () => {
@@ -535,6 +594,61 @@ describe('what the reviewer is told about an accepted name', () => {
       'note there is no list to compare the accepted names with',
     ]);
     expect(renderReviewerNotes({ accepted: [], refused: [] }, listed)).toEqual([]);
+  });
+
+  it('gives no hint for a refused name, beside an accepted one or alone', async () => {
+    // "lodas" is one edit from lodash and on the list: a hint would have a
+    // lot to say about it, and a refused name gets none.
+    const young = daysBefore(100);
+    const result = await check(
+      ['lodas', 'far-away-name'],
+      fakeFetch({
+        registry: (name) =>
+          response(name === 'lodas' ? doc(name, { time: { created: young, '1.0.0': young } }) : doc(name)),
+      })
+    );
+    expect(result.refused.map((entry) => entry.name)).toEqual(['lodas']);
+    expect(renderReviewerNotes(result, listed)).toEqual([
+      'note far-away-name resembles no other name on the list',
+    ]);
+    expect(renderReviewerNotes({ accepted: [], refused: result.refused }, listed)).toEqual([]);
+    expect(renderReviewerNotes({ accepted: [], refused: result.refused }, null)).toEqual([]);
+  });
+});
+
+describe('a refused name the ordinary sources also propose', () => {
+  const refused = [
+    { name: 'zeta', run: 'r', reason: 'x' },
+    { name: 'alpha', run: 'r', reason: 'x' },
+    { name: 'nowhere', run: 'r', reason: 'x' },
+  ];
+  const tail =
+    'taking its nomination line out would let the ordinary ranking list it WITHOUT the age check, ' +
+    'so a person has to judge this name before the list is rebuilt';
+
+  it('is named once, sorted, with every place it was found', () => {
+    const sources = [
+      { label: 'in the candidates file', names: ['alpha', 'other'] },
+      { label: 'on the list as it stands', names: ['zeta', 'alpha'] },
+    ];
+    expect(renderRankingWarnings({ accepted: [], refused }, sources)).toEqual([
+      `warning "alpha" is also in the candidates file and on the list as it stands: ${tail}`,
+      `warning "zeta" is also on the list as it stands: ${tail}`,
+    ]);
+  });
+
+  it('says nothing when no source has the name, or there is no source, or the name was accepted', () => {
+    expect(renderRankingWarnings({ accepted: [], refused }, [{ label: 'on the list', names: ['other'] }])).toEqual([]);
+    expect(renderRankingWarnings({ accepted: [], refused }, [])).toEqual([]);
+    expect(
+      renderRankingWarnings({ accepted: [{ name: 'alpha' }], refused: [] }, [{ label: 'on the list', names: ['alpha'] }])
+    ).toEqual([]);
+  });
+
+  it('keeps a hostile name on one line of plain ASCII', () => {
+    const name = 'x\r\ny\u202e';
+    const [line] = renderRankingWarnings({ accepted: [], refused: [{ name }] }, [{ label: 'on the list', names: [name] }]);
+    expect(line.startsWith('warning "x\\r\\ny\\u202e" is also on the list: ')).toBe(true);
   });
 });
 

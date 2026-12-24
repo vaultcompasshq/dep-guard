@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
 
 import { parseNameList } from '../lib/top-list.mjs';
-import { main } from '../refresh-top-list.mjs';
+import { main, verifyCandidates } from '../refresh-top-list.mjs';
 
 const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const NOW = new Date('2026-12-23T12:00:00.000Z');
@@ -114,6 +114,9 @@ async function run(args) {
 const NOMINATIONS =
   'quiet run 1\nnominee run 1\nnewcomer run 2\n@scope/nominee run 2\nunwalked run 3\nghost run 3\n';
 const ACCEPTABLE = 'nominee run 1\n@scope/nominee run 2\n';
+const WARNING_TAIL =
+  'taking its nomination line out would let the ordinary ranking list it WITHOUT the age check, ' +
+  'so a person has to judge this name before the list is rebuilt';
 
 // Every file under the test directory with its bytes, so "wrote nothing"
 // covers the list, the cache (which carries a timestamp) and anything new.
@@ -176,6 +179,28 @@ describe('--check-nominations', () => {
     expect(stdout).toContain('\naccepted lodsah downloads=40000 ');
   });
 
+  it('warns when a refused name is on the list or in the candidates file already, and only then', async () => {
+    const found = setup({
+      nominations: 'newcomer run 2\nquiet run 1\nghost run 3\n',
+      candidates: ['popular', 'quiet'],
+      listed: ['popular', 'newcomer', 'quiet'],
+    });
+    const before = snapshot(found.dir);
+    const { code, stdout } = await run(['--check-nominations', ...found.args]);
+    expect(code).toBe(1);
+    expect(snapshot(found.dir)).toEqual(before);
+    expect(stdout.split('\n').filter((line) => line.startsWith('warning '))).toEqual([
+      `warning "newcomer" is also on the list as it stands: ${WARNING_TAIL}`,
+      `warning "quiet" is also in the candidates file and on the list as it stands: ${WARNING_TAIL}`,
+    ]);
+
+    const absent = setup({ nominations: 'newcomer run 2\n', listed: ['popular'] });
+    const second = await run(['--check-nominations', ...absent.args]);
+    expect(second.code).toBe(1);
+    expect(second.stdout).toContain('refused "newcomer"');
+    expect(second.stdout).not.toMatch(/warning/i);
+  });
+
   it.each(['--candidates', '--verify'])('does not combine with %s, which writes', async (flag) => {
     const { args } = setup({ nominations: '' });
     const { code, stderr, calls } = await run(['--check-nominations', flag, ...args]);
@@ -236,6 +261,54 @@ describe('--verify with nominations', () => {
     );
     // It stopped before measuring anything for the list.
     expect(calls.filter((url) => url.includes('popular'))).toEqual([]);
+    // And it says what taking the line out would do.
+    const summary = stderr.slice(stderr.indexOf('refresh-top-list: nothing was written'));
+    expect(summary).toContain(`\n  warning "newcomer" is also in the candidates file: ${WARNING_TAIL}\n`);
+  });
+
+  it('warns that the ranking would list a refused name that is on the list already', async () => {
+    const { args, dir } = setup({ nominations: 'newcomer run 2\n', listed: ['popular', 'newcomer'] });
+    const before = snapshot(dir);
+    const { code, stderr } = await run(['--verify', ...args]);
+    expect(code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    expect(stderr).toContain(`\n  warning "newcomer" is also on the list as it stands: ${WARNING_TAIL}\n`);
+  });
+
+  it('gives no such warning for a refused name no other source has', async () => {
+    const { args } = setup({ nominations: 'newcomer run 2\nghost run 3\n', listed: ['popular'] });
+    const { code, stderr } = await run(['--verify', ...args]);
+    expect(code).toBe(1);
+    expect(stderr).toContain('2 nominations were refused');
+    expect(stderr).not.toMatch(/warning/i);
+  });
+
+  it('will not build a list when handed a refused nomination, whatever the caller checked', async () => {
+    const { args, dir } = setup({ nominations: '', listed: ['popular'] });
+    const option = (flag) => args[args.indexOf(flag) + 1];
+    const options = {
+      candidatesFile: option('--candidates-file'),
+      nominationsFile: option('--nominations-file'),
+      outFile: option('--out'),
+      workDir: option('--work-dir'),
+      registry: option('--registry'),
+      downloadsApi: option('--downloads-api'),
+      floor: 10_000,
+      delayMs: 0,
+    };
+    const fetchImpl = fakeFetch();
+    const fetchOptions = { attempts: 1, fetchImpl };
+    const before = snapshot(dir);
+    const refused = [{ name: 'newcomer', run: 'run 2', reason: 'too young' }];
+    await expect(
+      verifyCandidates(options, fetchOptions, NOW, { accepted: [], refused, lines: [] }, () => {})
+    ).rejects.toThrow(/1 refused nomination/);
+    expect(snapshot(dir)).toEqual(before);
+    expect(fetchImpl.calls).toEqual([]);
+
+    // The same call with none refused is an ordinary run.
+    await verifyCandidates(options, fetchOptions, NOW, { accepted: [], refused: [], lines: [] }, () => {});
+    expect(parseNameList(readFileSync(options.outFile, 'utf8')).names).toEqual(['popular']);
   });
 
   it('names every refused nomination with its reason, the unwalked one too', async () => {
