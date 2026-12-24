@@ -196,7 +196,10 @@ under a `node_modules` directory, the only path the name listing skips.
   but a package genuinely nobody uses. When the count is at or above that
   floor the finding keeps its offline severity and records the weekly
   downloads, so an established near-miss is visible as established rather
-  than silent. The count is never a reason to lower a severity.
+  than silent. The count is never a reason to lower a severity. The low
+  message's sentence "This is a resemblance only. dep-guard has no usage
+  data for this name offline." stays on a finding left at `low`, with the
+  count after it, and is taken out of one raised to `high`.
 - **Registered squat.** A new, `medium`-severity finding for a dependency
   published within the last thirty days with fewer than fifty downloads in
   the last week. This exists because the offline existence check reads a

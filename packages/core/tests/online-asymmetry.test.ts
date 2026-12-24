@@ -201,6 +201,37 @@ describe('applyTyposquatAsymmetry', () => {
     expect(findings[0].message).toContain('228000');
   });
 
+  // Issue 217: "This is a resemblance only" is the low message's sentence.
+  // A finding raised to high on its download count is more than that, and
+  // reads as it did before the sentence existed; one that stays low keeps it.
+  test('the resemblance-only sentence leaves a finding raised to high and stays on one left at low', async () => {
+    const low = (packageName: string) =>
+      typosquatFinding({
+        packageName,
+        message:
+          `"${packageName}" is a near-miss of "is-bigint" (rank 503). ` +
+          'This is a resemblance only. dep-guard has no usage data for this name offline. ' +
+          'Confirm the name is the package you meant to install.',
+      });
+    const findings = [low('ip-bigint'), low('iz-bigint')];
+    await applyTyposquatAsymmetry(findings, makeContext(), fakeDeps({ 'ip-bigint': 228_000, 'iz-bigint': 3 }), []);
+    expect(findings.map((finding) => [finding.severity, finding.message])).toEqual([
+      [
+        'low',
+        '"ip-bigint" is a near-miss of "is-bigint" (rank 503). ' +
+          'This is a resemblance only. dep-guard has no usage data for this name offline. ' +
+          'Confirm the name is the package you meant to install. The registry reports 228000 weekly downloads ' +
+          'for this name, at or above the 2000/week floor, so it was not escalated.',
+      ],
+      [
+        'high',
+        '"iz-bigint" is a near-miss of "is-bigint" (rank 503). ' +
+          'Confirm the name is the package you meant to install. The registry reports 3 weekly downloads ' +
+          'for this name, below the 2000/week floor, so it is reported at high.',
+      ],
+    ]);
+  });
+
   test('a second pass over the same finding does not write the download note twice', async () => {
     const findings = [
       typosquatFinding({

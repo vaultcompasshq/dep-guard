@@ -30,7 +30,7 @@ import { pypiDisplayName } from '../python-names.js';
 import type { Finding } from '../types.js';
 import { pypiAllowClears } from './allow.js';
 import { newNames } from './candidates.js';
-import { KEYBOARD_NEIGHBOURS, MIN_RESEMBLANCE_TARGET_LENGTH } from './typosquat.js';
+import { KEYBOARD_NEIGHBOURS, MIN_RESEMBLANCE_TARGET_LENGTH, RESEMBLANCE_ONLY_NOTE } from './typosquat.js';
 import type { Check } from './types.js';
 
 const SHORT_NAME_MAX_LENGTH = 6;
@@ -213,6 +213,7 @@ export const pythonTyposquatCheck: Check = (ctx) => {
       packageName: candidate.name,
       message:
         `${written} ${describe(match.rule)} "${match.target}", another Python name this repository declares. ` +
+        RESEMBLANCE_ONLY_NOTE +
         'Confirm the name is the project you meant to install.',
       manifestPath: candidate.anchorPath,
       details: {

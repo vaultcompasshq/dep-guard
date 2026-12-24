@@ -32,6 +32,7 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
+import { RESEMBLANCE_ONLY_NOTE } from '../checks/typosquat.js';
 import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
@@ -229,5 +230,8 @@ export async function applyTyposquatAsymmetry(
       continue;
     }
     finding.severity = 'high';
+    // The low message's own sentence: a raised finding is no longer a
+    // resemblance only (issue 217).
+    finding.message = finding.message.replace(RESEMBLANCE_ONLY_NOTE, '');
   }
 }

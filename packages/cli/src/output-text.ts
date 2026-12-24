@@ -32,13 +32,76 @@ const SEVERITY_DISPLAY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low']
 // the callers that already import it from this module.
 export { sanitizeText };
 
-function renderFinding(finding: Finding): string {
+function locationOf(finding: Finding): string {
   // A finding anchored on its lockfile names it once (audit 2026-10-28, N-d).
-  const location =
-    finding.lockfilePath && finding.lockfilePath !== finding.manifestPath
-      ? `${finding.manifestPath}, ${finding.lockfilePath}`
-      : finding.manifestPath;
-  return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${sanitizeText(location)})`;
+  return finding.lockfilePath && finding.lockfilePath !== finding.manifestPath
+    ? `${finding.manifestPath}, ${finding.lockfilePath}`
+    : finding.manifestPath;
+}
+
+function renderFindingLine(finding: Finding, where: string): string {
+  return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${where})`;
+}
+
+// How many locations a group lists before it counts the rest.
+const MAX_LISTED_GROUP_LOCATIONS = 5;
+
+// What two typosquat findings of one severity share when they are the same
+// resemblance seen in two manifests (issue 217), or null for a finding that
+// is never grouped. The message is part of it because the entry prints one:
+// "It arrived only through the lockfile" must not be said of a finding it is
+// not true of. Raw values, JSON-encoded, so no name can be written to run
+// into another field or to pass for a name it only resembles once cleaned.
+function resemblanceKey(finding: Finding): string | null {
+  const target = finding.details?.target;
+  if (finding.ruleId !== 'typosquat' || typeof target !== 'string') {
+    return null;
+  }
+  return JSON.stringify([finding.packageName, target, finding.message]);
+}
+
+// The findings of ONE severity section, in report order, with each repeated
+// resemblance gathered at the place its first finding stood. Called per
+// section, which is what keeps a medium out of a low entry.
+function groupRepeated(findings: readonly Finding[]): Finding[][] {
+  const groups: Finding[][] = [];
+  const byKey = new Map<string, Finding[]>();
+  for (const finding of findings) {
+    const key = resemblanceKey(finding);
+    const group = key === null ? undefined : byKey.get(key);
+    if (group !== undefined) {
+      group.push(finding);
+      continue;
+    }
+    const started = [finding];
+    groups.push(started);
+    if (key !== null) {
+      byKey.set(key, started);
+    }
+  }
+  return groups;
+}
+
+// One finding is one line. A group is that line with the count where the
+// path stood, then one line per location: a path is repository content that
+// may hold a comma, a parenthesis or a sentence, and on a line of its own,
+// behind a dash the overflow line does not have, it cannot pass for a second
+// path, for the count or for the overflow line.
+function renderGroup(group: readonly Finding[]): string[] {
+  if (group.length === 1) {
+    return [renderFindingLine(group[0], sanitizeText(locationOf(group[0])))];
+  }
+  const manifests = new Set(group.map((finding) => finding.manifestPath)).size;
+  // Code-unit order, so which five are listed does not depend on the order
+  // the tree was walked in.
+  const locations = group.map(locationOf).sort();
+  const listed = locations.slice(0, MAX_LISTED_GROUP_LOCATIONS);
+  const rest = locations.length - listed.length;
+  return [
+    renderFindingLine(group[0], `${plural(group.length, 'finding')} in ${plural(manifests, 'manifest')}`),
+    ...listed.map((location) => `    - ${sanitizeText(location)}`),
+    ...(rest > 0 ? [`    and ${rest} more (--format json lists every finding)`] : []),
+  ];
 }
 
 // Diagnostics are informational, never alarming -- check-single-name-only
@@ -254,8 +317,8 @@ export function renderText(result: ScanResult): string {
         continue;
       }
       lines.push(`${severity.toUpperCase()} (${findings.length})`);
-      for (const finding of findings) {
-        lines.push(renderFinding(finding));
+      for (const group of groupRepeated(findings)) {
+        lines.push(...renderGroup(group));
       }
     }
   }
