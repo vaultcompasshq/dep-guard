@@ -1976,6 +1976,28 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
       true
     );
     expect(error.message).not.toContain('"ignorePaths": [');
+    expect(error.message).toContain('; fix or rename the file. ');
+    expect(error.message).not.toContain('cover it with ignorePaths');
+    expect(error.message.endsWith(SKIPPED)).toBe(true);
+  });
+
+  test('E10 a path with a * in it broken on the base side is told to fix or rename it on the base branch', async () => {
+    await write('package.json', manifestJson({}));
+    await write('fix/*/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'fix'), { recursive: true });
+    await commitAll('head');
+
+    const error = await heldRun(() =>
+      scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS })
+    );
+
+    expect(error.message.startsWith('1 manifest does not parse, so this run cannot pass: fix/*/package.json (the --base ref "base")')).toBe(
+      true
+    );
+    expect(error.message).toContain('; fix or rename the file on the base branch. ');
+    expect(error.message).not.toContain('cover it with ignorePaths');
     expect(error.message.endsWith(SKIPPED)).toBe(true);
   });
 

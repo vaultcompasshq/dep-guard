@@ -3521,7 +3521,7 @@ function settleParseFailures(
         protectedPaths.add(failure.path);
       }
       const sideName = side.role.kind === 'judged' ? 'judged side' : side.role.label;
-      const fix = side.role.kind === 'comparison' ? 'fix the file on the base branch' : 'fix the file';
+      const where = side.role.kind === 'comparison' ? ' on the base branch' : '';
       // Where an ignorePaths entry that covers the file would go.
       const entryGoes =
         side.role.kind === 'comparison'
@@ -3535,8 +3535,8 @@ function settleParseFailures(
         protection !== null
           ? `${protection.text} is a project and stops the scan whatever ignorePaths says`
           : writableAsExactEntry(failure.path, knownPaths)
-            ? `${fix}, or cover it with ignorePaths${entryGoes}`
-            : fix;
+            ? `fix the file${where}, or cover it with ignorePaths${entryGoes}`
+            : `fix or rename the file${where}`;
       const clauses = [classClause(failure), tail].filter((clause): clause is string => clause !== null);
       fatal.push({
         sideOrder,

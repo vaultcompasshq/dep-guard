@@ -1784,7 +1784,8 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
   }, CLI_TIMEOUT_MS);
 
   // A path that cannot be written as an exact entry is not told to use one.
-  // The per-file text keeps "fix the file"; every other path is unchanged.
+  // The per-file text says "fix or rename the file", as the closing sentence
+  // does; every other path is unchanged.
   const NOT_JSON_WHY =
     'not valid JSON; some package managers accept JSON with comments, trailing commas or text after ' +
     'the value, so this file may still install; ';
@@ -1799,7 +1800,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toBe(
       'dep-guard: 2 manifests do not parse, so this run cannot pass: broken/package.json (judged side): ' +
-        `${NOT_JSON_REASON} | fix/*/package.json (judged side): ${NOT_JSON_WHY}fix the file. ` +
+        `${NOT_JSON_REASON} | fix/*/package.json (judged side): ${NOT_JSON_WHY}fix or rename the file. ` +
         `1 of 3 manifests were judged, ${JUDGED_ONLY} ` +
         `${HOW}{ "ignorePaths": ["broken/package.json"] } ${SKIPPED} (manifest-parse)\n`
     );
@@ -1818,7 +1819,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toBe(
       'dep-guard: 1 manifest does not parse, so this run cannot pass: d/package.json (judged side): ' +
-        `${NOT_JSON_WHY}fix the file. 1 of 2 manifests were judged, ${JUDGED_ONLY} ${SKIPPED} (manifest-parse)\n`
+        `${NOT_JSON_WHY}fix or rename the file. 1 of 2 manifests were judged, ${JUDGED_ONLY} ${SKIPPED} (manifest-parse)\n`
     );
   }, CLI_TIMEOUT_MS);
 
@@ -1837,7 +1838,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
 
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toContain(
-      `fix/*/package.json (the ${label} "base"): ${NOT_JSON_WHY}fix the file on the base branch. `
+      `fix/*/package.json (the ${label} "base"): ${NOT_JSON_WHY}fix or rename the file on the base branch. `
     );
     expect(run.stderr).not.toContain('cover it with ignorePaths');
     expect(run.stderr.endsWith(`${SKIPPED} (manifest-parse)\n`)).toBe(true);
@@ -1854,7 +1855,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     const run = await scanWith('--trust-base', 'base');
 
     expect(run.exitCode).toBe(2);
-    expect(run.stderr).toContain(`fix/*/package.json (judged side): ${NOT_JSON_WHY}fix the file. `);
+    expect(run.stderr).toContain(`fix/*/package.json (judged side): ${NOT_JSON_WHY}fix or rename the file. `);
     expect(run.stderr).not.toContain('cover it with ignorePaths');
   }, CLI_TIMEOUT_MS);
 
