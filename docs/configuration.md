@@ -50,6 +50,33 @@ installed projects. Which manifests count as projects is the list under
 entries, poetry path dependencies, pip local paths and `-e`), are not
 project reasons, so a change that wires one in is not kept by this rule.
 
+A finding on a manifest under a test or fixture directory has the same
+severity as one anywhere else, and blocks the same way: a project's own test
+job may install that manifest, and whoever opens a pull request chooses the
+path. When a blocking finding is under one, the text report counts them:
+
+```
+71 of 73 blocking findings are under test or fixture paths.
+```
+
+A directory counts when its whole name, in any ASCII case, is one of `test`,
+`tests`, `__tests__`, `fixture`, `fixtures`, `__fixtures__`, `testdata`,
+`test-data`, `test_data`, `testfixtures` or `__mocks__`. The list decides
+this count and its advice, and nothing else. On a full scan (no `--base`, `--staged` or
+`--trust-base`) the report also shows the `ignorePaths` JSON for the ones
+that can be left out: one entry per manifest, up to ten, or, for more than
+ten, the test directories that hold only those manifests. It suggests no
+entry for a project, for a manifest a denied package or a lockfile entry is
+reported against, or for a path an entry cannot name exactly, and says how
+many findings that leaves. Read the entries before adding them. The Python
+path sources and `overrides` targets listed above as known open are not
+recognised as projects here either, and an entry also drops whatever is found
+under that path later. On a run that compares two sides only the count
+prints. The JSON output carries the same two numbers, on every run and at
+zero too, as `run.testPathFindings`: `{ "blocking": 71, "total": 73 }`, where
+`total` is every blocking finding of the run, wherever it is. It never
+carries the suggested entries. The SARIF output carries neither.
+
 `onlineUnchecked` decides what a `--base` or `--trust-base` run does with
 a candidate name no online step could check: `"fail"`, the default, exits
 2 listing the names; `"note"` keeps a diagnostic. It has no command-line

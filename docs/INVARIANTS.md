@@ -6126,3 +6126,65 @@ withholding tests beside it in `online-asymmetry.test.ts`, `--online
 escalates a confirmed-unpopular low typosquat match to high` in
 `scan-online.test.ts`, and `U15` and `U15b` in `scan-pypi.test.ts` for the
 budget gate at low and at medium.
+
+## A test or fixture path is counted, and never judged differently (issue 216)
+
+A manifest under `test/` can be installed by the project's own test job, with
+its install scripts, and whoever opens a pull request chooses the path. So no
+severity, finding or exit depends on one: a lower severity there would be a
+place to hide. The text report and one JSON field say how many blocking
+findings are under such a path, and nothing else reads that fact.
+
+- **The list.** `TEST_PATH_SEGMENTS` in `test-paths.ts` holds eleven whole
+  directory names, compared in ASCII lower case against each directory of the
+  finding's `manifestPath` (`testDirectoryOf`). The file name never counts.
+  `spec`, `e2e`, `example(s)`, `sample(s)`, `demo`, `playground` and
+  `templates` are left out because people install in them.
+- **What is counted.** Findings `isBlocking` accepts at the run's `failOn`,
+  over the run's own `blockingMatches`. A finding below the threshold is not.
+- **Two numbers in JSON, never the advice.** `buildResult` sets
+  `run.testPathFindings` on every run, `check` included, at zero too:
+  `blocking` is the count above and `total` every blocking finding of the
+  run. `countTestPathFindings` computes both, and the text line prints what
+  the same function returns. The entries are held beside the result
+  (`recordTestPathExclusions`), not on it, since the JSON output is the
+  result object as it is. For the same tree under `test/` and elsewhere, the
+  path and what is hashed from it aside, the JSON differs by that one field
+  and the SARIF not at all: SARIF does not carry the counts.
+- **Advice only with no comparison side.** `scan` records entries only when
+  the mode is `audit` and there is no trust base. Neither half is enough:
+  `--trust-base` alone keeps the mode `audit`, and a staged run with no
+  committed `HEAD` has no reference side. On a change, an entry printed
+  beside a manifest the change adds would invite accepting it.
+- **What gets an entry** (`testPathExclusions`). A manifest that is not in
+  `RepoState.projects`, has no `denied-package` finding, has no lockfile entry
+  reported against it, and that `writableAsExactEntry` can name. The entry is
+  printed by `ignorePathsEntry`, both the ones the `manifest-parse` refusal
+  uses, and stands last on its line. Everything else is counted in one
+  sentence. When a subdirectory scan could not read an input that decides the
+  projects, nothing gets one.
+- **Why a lockfile entry rules a manifest out.** `attributeLockNames` in
+  `delta.ts` reports a lockfile entry against the first manifest that declares
+  its name, which can be a fixture. On an audit `ignorePaths` drops that
+  finding with the fixture, so an entry for the fixture would clear a finding
+  about what the root lockfile installs. A finding that stands for a merged
+  lockfile one (`details.lockfileFingerprint`) rules its manifest out too.
+- **Directories.** With more than ten manifests, the shortest test directory
+  of each is offered instead, only when there are at most ten of them and
+  every path the scan knows of under each (manifests, unparsed ones,
+  lockfiles, projects) is a manifest that gets an entry itself. Otherwise the
+  first ten manifests and the count. Never on a subdirectory scan, which does
+  not know what else the directory holds.
+
+Known open. A manifest installed in a way that is not a project reason (a
+Python path source, an `overrides` `file:` target) can be suggested. A
+`.dep-guard.local.json` that sets `ignorePaths` replaces the list the advice
+says to edit. An entry a reader adds also covers what is put there later; on a
+comparison run a path the change wires into the install is still kept (see
+"ignorePaths cannot cover a path the change wires into the install").
+
+Tests: `packages/core/tests/test-paths.test.ts`, `renderText: blocking
+findings under test and fixture paths` in `output-text.test.ts`, and
+`blocking findings under test and fixture paths are counted, and nothing else
+changes (issue 216)` in `cli.test.ts`, which writes the JSON shown back and
+scans again.

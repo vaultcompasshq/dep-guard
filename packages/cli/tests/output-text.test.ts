@@ -1,4 +1,4 @@
-import { renderCoverageLines, renderNamesLine, renderText } from '../src/output-text.js';
+import { renderCoverageLines, renderNamesLine, renderTestPathLines, renderText } from '../src/output-text.js';
 import type { EcosystemsSummary, ScanResult } from '@vaultcompass/dep-guard-core';
 
 function ecosystems(): EcosystemsSummary {
@@ -369,6 +369,81 @@ describe('renderText: online summary line', () => {
     );
 
     expect(text).not.toContain('online:');
+  });
+});
+
+describe('renderText: blocking findings under test and fixture paths', () => {
+  const at = (manifestPath: string, severity: ScanResult['findings'][number]['severity'] = 'high') => ({
+    ruleId: 'unknown-package' as const,
+    severity,
+    packageName: 'made-up',
+    message: 'm',
+    manifestPath,
+    fingerprint: 'f',
+  });
+  const textOf = (findings: ScanResult['findings'], failOn: ScanResult['run']['failOn'] = 'medium'): string => {
+    const base = scanResult(OFFLINE);
+    const blockingMatches = failOn === 'none' ? 0 : findings.filter((entry) => entry.severity !== 'low').length;
+    return renderText({ ...base, findings, run: { ...base.run, mode: 'audit', failOn, blockingMatches } });
+  };
+
+  test('counts blocking findings only, and only under the listed directory names', () => {
+    const text = textOf([
+      at('test/a/package.json'),
+      at('pkg/__fixtures__/b/package.json', 'critical'),
+      at('test/c/package.json', 'low'),
+      at('playground/d/package.json'),
+      at('src/contest/package.json'),
+    ]);
+    expect(text).toContain('\n2 of 4 blocking findings are under test or fixture paths.\n');
+  });
+
+  test('no line when no blocking finding is under one', () => {
+    expect(textOf([at('src/a/package.json')])).not.toContain('test or fixture');
+    expect(textOf([at('test/a/package.json', 'low')])).not.toContain('test or fixture');
+    expect(textOf([at('test/a/package.json')], 'none')).not.toContain('test or fixture');
+    expect(renderText(scanResult(OFFLINE))).not.toContain('test or fixture');
+  });
+
+  test('a result the scan recorded no exclusions for gets the count and no advice', () => {
+    expect(textOf([at('test/a/package.json')])).not.toContain('ignorePaths" in');
+  });
+
+  test('the lines, byte for byte', () => {
+    expect(
+      renderTestPathLines({
+        blocking: 14,
+        total: 20,
+        exclusions: { entries: ['"test/a/package.json"', '"test/b/package.json"'], directories: false, manifests: 12, notSuggested: 2 },
+      })
+    ).toEqual([
+      '14 of 20 blocking findings are under test or fixture paths.',
+      '  To exclude the ones on manifests dep-guard does not count as installed projects, add to "ignorePaths" ' +
+        'in .dep-guard.json at the repository root: { "ignorePaths": ["test/a/package.json", "test/b/package.json"] }',
+      '  Only 2 of the 12 manifests this applies to are shown.',
+      '  No entry is suggested for 2 of these findings: each is on an installed project or a lockfile, on a manifest ' +
+        'that a denied package or a lockfile entry is reported against, or on a path an entry cannot name exactly.',
+    ]);
+  });
+
+  test('a directory entry says what else it drops', () => {
+    const lines = renderTestPathLines({
+      blocking: 11,
+      total: 11,
+      exclusions: { entries: ['"test"'], directories: true, manifests: 11, notSuggested: 0 },
+    });
+    expect(lines).toHaveLength(3);
+    expect(lines[1].endsWith('{ "ignorePaths": ["test"] }')).toBe(true);
+    expect(lines[2]).toBe('  This also drops findings for files added there later.');
+  });
+
+  test('every line is cleaned like the rest of the report', () => {
+    const lines = renderTestPathLines({
+      blocking: 1,
+      total: 1,
+      exclusions: { entries: ['"test/\u001b[31m\u202e\na"'], directories: false, manifests: 1, notSuggested: 0 },
+    });
+    expect(lines[1].endsWith('["test/[31m a"] }')).toBe(true);
   });
 });
 
