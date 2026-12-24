@@ -2794,7 +2794,7 @@ still names one exact release.
 `scripts/data/top-packages.txt` is the list typosquat reads, and it is the
 only corpus artifact that grants something rather than describing it. A
 name in it is permanently exempt from being reported as a squat of
-anything, so getting a name onto it buys immunity from the rule. Four
+anything, so getting a name onto it buys immunity from the rule. Five
 constraints follow, and none of them are conveniences.
 
 - **Every name is verified twice, independently, before it is listed.** It
@@ -2805,8 +2805,50 @@ constraints follow, and none of them are conveniences.
 - **The floor is ten thousand downloads in the last week.** It is orders of
   magnitude above what a package with no adopters receives and cannot be
   reached by publishing alone, so clearing it means real installs. It is a
-  bar and not a proof: counts can be bought, which is why the other three
+  bar and not a proof: counts can be bought, which is why the other
   constraints exist.
+- **A name we put forward ourselves enters only by a reviewed nomination
+  that passed both the floor and an age check.** Nominations live in
+  `scripts/data/popularity-nominations.txt`, each with the recorded run that
+  reported the name wrongly, and never come from a package's author.
+  `checkNominations` in `scripts/lib/nominations.mjs` accepts one only at
+  ten thousand downloads or more in the last week AND over 366 days on npm,
+  by its creation date and by its oldest version still published. The floor
+  is not lowered by `--floor`, and the figure is measured on that run, never
+  taken from the cache. The measured week has to be seven days long and to
+  have ended no more than `MAX_DOWNLOAD_WEEK_AGE_DAYS` (10) days before the
+  run, counted from 00:00 UTC on its last day, so an answer about a week
+  years ago is refused. A name whose every installable version is deprecated
+  is refused, and so is one with a deprecation notice that is not text; an
+  empty notice counts as none. Missing or odd data, a failed request, a
+  redirect or an answer about another name refuses it. The file is not
+  merged into the candidates.
+  **A refused nomination stops `--verify`.** `gateNominations` in
+  `scripts/refresh-top-list.mjs` judges the nominations before anything else
+  in the run, and still requires the registry walk to have seen an accepted
+  one. If any is refused, `main` prints each refused nomination with its
+  reason (`refusedNominationsMessage`) and returns 1 before candidates are
+  gathered, before a download is measured, and before the cache or the list
+  is written, so the outputs are left as they were. `--check-nominations`
+  writes nothing. For each accepted name both modes print `note` lines
+  (`renderReviewerNotes`, `resemblingNames`): whether it is already on the
+  list, and which listed names it is one edit or one swap of neighbouring
+  characters away from, measured with the built core's `bandedDistance` and
+  `topNameSlip`. A note is information and never a refusal. Held by
+  `scripts/tests/nominations.test.mjs` and
+  `scripts/tests/refresh-top-list.test.mjs`. The age check covers this source
+  only: the ranking, the sweep and the seed can still propose a young name.
+  Nor does it stop:
+  - an old squat with bought downloads;
+  - a parked name, where a placeholder version such as `0.0.1` went up years
+    ago and the first real version days ago: it is accepted, because the
+    oldest installable version is old;
+  - a package whose maintainers changed recently while its old versions
+    remain installable: nothing here reads who publishes a name;
+  - a listed package that changes hands later.
+
+  The first three are for the human reviewer of the nomination to judge, and
+  the notes are there to help. Nothing here covers the last.
 - **No third-party fetch at build time.** The list is checked in, reviewed
   and diffed like source. A public ranking may nominate candidates, but it
   is vendored into the repository with its version and integrity recorded

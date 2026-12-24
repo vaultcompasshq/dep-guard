@@ -601,7 +601,9 @@ it wrongly would have bought immunity. Every name in it exists in a registry
 walk this project ran, and cleared a measured floor of ten thousand
 downloads in the last week from npm's own downloads API, at the time the
 file was built. Its header records both, and
-`scripts/refresh-top-list.mjs` is what rebuilds it.
+`scripts/refresh-top-list.mjs` is what rebuilds it. A name our own runs
+reported wrongly can be nominated for it, which grants nothing by itself:
+[CONTRIBUTING.md](./CONTRIBUTING.md) says how, and what is checked.
 
 ## How it compares
 
