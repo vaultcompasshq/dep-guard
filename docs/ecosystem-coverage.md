@@ -23,6 +23,25 @@ has a principled answer and is not reported: a published name under the
 same npm scope as the name it resembles (`@unocss/preset-wind4` beside
 `@unocss/preset-wind3`), since only the scope's owner can publish there.
 
+In a workspace the same resemblance is found in every manifest that declares
+the name. The text report prints it once, with the number of findings it
+stands for, up to five of the paths (up to 50 when the findings block at the
+run's `failOn`), and a count of the rest:
+
+    LOW (7)
+      typesync  [low]  typosquat  "typesync" is a near-miss of "typeson" (rank 15988). This is a resemblance only. dep-guard has no usage data for this name offline. Confirm the name is the package you meant to install. (7 findings in 7 manifests)
+        - package.json
+        - packages/a/package.json
+        - packages/b/package.json
+        - packages/c/package.json
+        - packages/d/package.json
+        and 2 more (--format json lists every finding)
+
+Findings share an entry only when the severity, the name, the name it
+resembles and the message are all the same. JSON and SARIF list every
+finding with its own path and fingerprint, and the totals, the exit code and
+the baseline count findings, not entries.
+
 Every run that saw an ecosystem prints a `coverage:` block under the summary
 (and under the `names:` line when there is one): per ecosystem, read or not
 read, which checks ran, and which did not and why.

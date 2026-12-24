@@ -6078,7 +6078,7 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
 - **A letter left out is not in the class.** `topNameSlip` returns null for
   a name shorter than its target, so an omission falls through to the older
   rules and is reported as it was before 0.22.0: same rule, same target,
-  low, no `details.slip`, the old message. The reason is the measurement
+  low, no `details.slip`, the low message. The reason is the measurement
   below. A substitution, an insertion of a different character and anything
   two edits away are not slips either.
 - **The bounds.** The target is at least `MIN_TOP_NAME_SLIP_TARGET_LENGTH`
@@ -6254,3 +6254,142 @@ been tampered with.
 - **The two rules never share a finding.** The rule id is part of tamper's
   dedupe key, so a lockfile entry from another repository on the declared
   source's host is reported beside it rather than folded into it.
+
+## A test or fixture path is counted, and never judged differently (issue 216)
+
+A manifest under `test/` can be installed by the project's own test job, with
+its install scripts, and whoever opens a pull request chooses the path. So no
+severity, finding or exit depends on one: a lower severity there would be a
+place to hide. The text report and one JSON field say how many blocking
+findings are under such a path, and nothing else reads that fact.
+
+- **The list.** `TEST_PATH_SEGMENTS` in `test-paths.ts` holds eleven whole
+  directory names, compared in ASCII lower case against each directory of the
+  finding's `manifestPath` (`testDirectoryOf`). The file name never counts.
+  `spec`, `e2e`, `example(s)`, `sample(s)`, `demo`, `playground` and
+  `templates` are left out because people install in them.
+- **What is counted.** Findings `isBlocking` accepts at the run's `failOn`,
+  over the run's own `blockingMatches`. A finding below the threshold is not.
+- **One number in JSON, never the advice.** `buildResult` sets
+  `run.testPathFindings` on every run, `check` included, at zero too:
+  `blocking` is the count above, from `countTestPathFindings`. The text line
+  reads that field and `run.blockingMatches` for its "N of M" and counts
+  nothing itself (`testPathReport`), so the two outputs cannot disagree; a
+  result without the field gets no line. The entries are held beside the result
+  (`recordTestPathExclusions`), not on it, since the JSON output is the
+  result object as it is. For the same tree under `test/` and elsewhere, the
+  path and what is hashed from it aside, the JSON differs by that one field
+  and the SARIF not at all: SARIF does not carry the count.
+- **Advice only with no comparison side.** `scan` records entries only when
+  the mode is `audit` and there is no trust base. Neither half is enough:
+  `--trust-base` alone keeps the mode `audit`, and a staged run with no
+  committed `HEAD` has no reference side. On a change, an entry printed
+  beside a manifest the change adds would invite accepting it.
+- **No advice while a manifest is not judged.** A full scan that left a
+  manifest out because it does not parse (`run.manifests.notJudged`, exit 2)
+  records no entries, so the text prints the count line alone; both numbers
+  are for the judged manifests. The file that does not parse comes first, and
+  the refusal's own message says how to clear it.
+- **What gets an entry** (`testPathExclusions`). A manifest that is not in
+  `RepoState.projects`, has no `denied-package` finding, has no lockfile entry
+  reported against it, and that `writableAsExactEntry` can name. The entry is
+  printed by `ignorePathsEntry`, both the ones the `manifest-parse` refusal
+  uses, and stands last on its line. Everything else is counted in one
+  sentence. When a subdirectory scan could not read an input that decides the
+  projects, nothing gets one.
+- **An entry is not a judgment that nothing installs the manifest.** A
+  `tests/package.json` with no lockfile beside it, which a test job installs,
+  passes every condition above. So the line before the JSON says that
+  dep-guard cannot tell whether anything installs from these manifests, and
+  that excluding one stops every check on it.
+- **Why a lockfile entry rules a manifest out.** `attributeLockNames` in
+  `delta.ts` reports a lockfile entry against the first manifest that declares
+  its name, which can be a fixture. On an audit `ignorePaths` drops that
+  finding with the fixture, so an entry for the fixture would clear a finding
+  about what the root lockfile installs. A finding that stands for a merged
+  lockfile one (`details.lockfileFingerprint`) rules its manifest out too.
+- **Directories.** With more than ten manifests, the shortest test directory
+  of each is offered instead, only when there are at most ten of them and
+  every path the scan knows of under each (manifests, ones that did not parse
+  whether `ignorePaths` covers them (`notParsed`) or not (`notJudged`),
+  lockfiles, projects) is a manifest that gets an entry itself. Otherwise the
+  first ten manifests and the count. Never on a subdirectory scan, which does
+  not know what else the directory holds.
+
+Known open. A manifest installed in a way that is not a project reason (a
+Python path source, an `overrides` `file:` target) can be suggested. A
+`.dep-guard.local.json` that sets `ignorePaths` replaces the list the advice
+says to edit. An entry a reader adds also covers what is put there later; on a
+comparison run a path the change wires into the install is still kept (see
+"ignorePaths cannot cover a path the change wires into the install").
+
+Tests: `packages/core/tests/test-paths.test.ts`, `renderText: blocking
+findings under test and fixture paths` in `output-text.test.ts`, and
+`blocking findings under test and fixture paths are counted, and nothing else
+changes (issue 216)` in `cli.test.ts`, which writes the JSON shown back and
+scans again.
+
+## Grouping in the text report never changes machine output or a verdict (issue 217)
+
+A real package that resembles a listed name is reported once per manifest
+that declares it, which in a workspace is the same sentence many times over.
+The text report prints such a repeat as one entry. Nothing else does.
+
+- **Text only.** `groupRepeated` and `renderGroup` in
+  `packages/cli/src/output-text.ts` read the findings and never write to
+  them. JSON and SARIF print every finding, one by one, with its own
+  fingerprint and path, and the section count, the summary count,
+  `blocking=` and the exit code count findings, not entries. A baseline
+  entry therefore still accepts one name in one manifest. One finding per
+  name was rejected for the report's data: the fingerprint includes the
+  manifest path, so it would need either an identity that accepts the name
+  in every future manifest or one that brings an accepted finding back when
+  a manifest is added.
+- **What is grouped.** Only `typosquat` findings that name a target
+  (`resemblanceKey`), and only when severity, name, resembled name and
+  message are all equal. Severity is kept apart by grouping inside one
+  severity section, so a medium is never shown in a low entry. The message
+  is part of the key because an entry prints one message: "It arrived only
+  through the lockfile" is not said of a manifest that declares the name.
+  The values are compared raw, so two names that look alike only once
+  `sanitizeText` has cleaned them stay two entries.
+- **What an entry says.** The usual finding line, ending in how many
+  findings it stands for and in how many manifests, then its paths in
+  code-unit order, then a count of the rest and the option that lists them
+  all (`--format json`). It lists up to `MAX_LISTED_GROUP_LOCATIONS` (5)
+  paths, or up to `MAX_LISTED_BLOCKING_GROUP_LOCATIONS` (50) when the
+  findings block, because the hook and a CI log are text and whoever is
+  blocked needs every path from that run. Blocking is `isBlocking` at
+  `run.failOn`, the gate's own answer, never the severity alone. A lockfile
+  a finding is anchored on counts as a manifest there, as it does in the
+  finding's own `manifestPath`. A finding that repeats nowhere prints the
+  line it always did. An entry stands where its first finding stood.
+- **A path cannot write the report's own lines.** Names, messages and paths
+  go through `sanitizeText`, so none of them starts a line. Each listed path
+  has a line of its own behind a dash, which the overflow line does not
+  have, and the count is always the end of the entry line, after everything
+  the repository wrote.
+- **The low message says what it is worth.** A low resemblance, npm or
+  Python, carries `RESEMBLANCE_ONLY_NOTE` (`checks/typosquat.ts`): "This is
+  a resemblance only. dep-guard has no usage data for this name offline."
+  It is in the finding's message, so all three formats carry it. No medium
+  or critical message has it. When `applyTyposquatAsymmetry` writes the
+  registry's answer into a finding it takes out the second sentence
+  (`NO_USAGE_DATA_SENTENCE`), which would contradict it, and out of one it
+  raises to high the first as well (`RESEMBLANCE_ONLY_SENTENCE`). A finding
+  the registry gave no answer for keeps both. The message does not enter
+  the fingerprint.
+
+Being a published package is not a reason a name is not reported. The corpus
+records that a name existed on the day it was built and nothing more, and an
+attacker's published package is in it too.
+
+Tests: `repeated resemblance findings are grouped` in `output-text.test.ts`,
+both caps and both sides of the threshold included;
+`repeated resemblances are one text entry, while JSON, SARIF, the verdict and
+every fingerprint stay per manifest` in `cli.test.ts`, whose fingerprints were
+recorded before the change; `a medium slip does not call itself a resemblance
+only` in `typosquat-top-name-slip.test.ts`; `a finding left at low keeps "a
+resemblance only" and drops "no usage data"; one raised to high drops both`
+in `online-asymmetry.test.ts`; `flask declared and flaks added` in
+`scan-pypi.test.ts`.

@@ -110,6 +110,12 @@ import { fetchPypiProject } from './online/pypi-client.js';
 import { checkPypiExistence, type PypiExistenceStats } from './online/pypi-existence.js';
 import { applyUvSources, judgedPythonControls, PythonIndexRule } from './python-sources.js';
 import { loadPythonControls } from './python-trust.js';
+import {
+  countTestPathFindings,
+  recordTestPathExclusions,
+  testPathExclusions,
+  type TestPathCounts,
+} from './test-paths.js';
 
 // The version of this installed package, for a message that has to say which
 // dep-guard read the repository. package.json sits one level above both src/
@@ -471,6 +477,11 @@ export interface ScanResult {
     // entries it applied. Absent otherwise, so a run without a list
     // serialises exactly as it did before the list existed.
     deny?: { entries: number };
+    // How many of the blockingMatches are under a test or fixture path
+    // (test-paths.ts). A count only: nothing is judged differently there.
+    // scan() and check always set it, at zero too; optional in the type only
+    // so a result built by hand need not.
+    testPathFindings?: TestPathCounts;
   };
   // 0 or 1 from the gate; 2 only for run.couldNotRun. Every other
   // could-not-run throws before a result exists.
@@ -1739,6 +1750,7 @@ function buildResult(
       manifests: info.manifests,
       ...(info.couldNotRun === undefined || info.couldNotRun === null ? {} : { couldNotRun: info.couldNotRun }),
       ...((config.deny ?? []).length === 0 ? {} : { deny: { entries: (config.deny ?? []).length } }),
+      testPathFindings: countTestPathFindings(findings, config.failOn),
     },
     // evaluateGate stays 0 or 1; the one could-not-run that reaches a
     // built result widens the exit here.
@@ -2320,7 +2332,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   const findings = collapse.findings;
   const suppressed = filtered.suppressed + collapse.suppressed;
 
-  return buildResult(
+  const result = buildResult(
     findings,
     suppressed,
     ignored,
@@ -2340,6 +2352,25 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
     controls,
     filtered
   );
+  // Only on a run with no comparison side: --trust-base alone keeps the mode
+  // "audit", and a staged run with no HEAD has no reference side, so neither
+  // of those says it. On a change, showing how to exclude a manifest beside
+  // the finding on it would invite excluding what the change adds. Nor on a
+  // run that left a manifest unjudged (exit 2): that file comes first, and
+  // the scan does not know what is in it.
+  if (opts.mode.kind === 'audit' && controls === null && held.hold === null) {
+    recordTestPathExclusions(
+      result,
+      testPathExclusions({
+        findings,
+        failOn: config.failOn,
+        state: statePair.after,
+        lockEntryManifests: new Set(delta.lockEntryChanges.map((change) => change.manifestPath)),
+        prefix,
+      })
+    );
+  }
+  return result;
 }
 
 const SYNTHETIC_MANIFEST_PATH = 'package.json';

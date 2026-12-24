@@ -3,8 +3,8 @@
 // verbatim -- but cli.ts's stderr notes in JSON mode reuse
 // renderDiagnosticLine, so this module owns sanitization for both output
 // paths where free-text repository content reaches a terminal.
-import { sanitizeText } from '@vaultcompass/dep-guard-core';
-import type { Diagnostic, Finding, ScanResult, Severity } from '@vaultcompass/dep-guard-core';
+import { isBlocking, sanitizeText, testPathReport } from '@vaultcompass/dep-guard-core';
+import type { Diagnostic, Finding, ScanResult, Severity, TestPathReport } from '@vaultcompass/dep-guard-core';
 
 // Worst first, so a human scanning the report top-to-bottom sees the
 // thing that would block the run before anything else.
@@ -32,13 +32,81 @@ const SEVERITY_DISPLAY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low']
 // the callers that already import it from this module.
 export { sanitizeText };
 
-function renderFinding(finding: Finding): string {
+function locationOf(finding: Finding): string {
   // A finding anchored on its lockfile names it once (audit 2026-10-28, N-d).
-  const location =
-    finding.lockfilePath && finding.lockfilePath !== finding.manifestPath
-      ? `${finding.manifestPath}, ${finding.lockfilePath}`
-      : finding.manifestPath;
-  return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${sanitizeText(location)})`;
+  return finding.lockfilePath && finding.lockfilePath !== finding.manifestPath
+    ? `${finding.manifestPath}, ${finding.lockfilePath}`
+    : finding.manifestPath;
+}
+
+function renderFindingLine(finding: Finding, where: string): string {
+  return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${where})`;
+}
+
+// How many locations a group lists before it counts the rest. A group that
+// blocks the run lists far more: the pre-commit hook and the CI log are
+// text, and whoever has to fix the finding needs every path from that run.
+const MAX_LISTED_GROUP_LOCATIONS = 5;
+const MAX_LISTED_BLOCKING_GROUP_LOCATIONS = 50;
+
+// What two typosquat findings of one severity share when they are the same
+// resemblance seen in two manifests (issue 217), or null for a finding that
+// is never grouped. The message is part of it because the entry prints one:
+// "It arrived only through the lockfile" must not be said of a finding it is
+// not true of. Raw values, JSON-encoded, so no name can be written to run
+// into another field or to pass for a name it only resembles once cleaned.
+function resemblanceKey(finding: Finding): string | null {
+  const target = finding.details?.target;
+  if (finding.ruleId !== 'typosquat' || typeof target !== 'string') {
+    return null;
+  }
+  return JSON.stringify([finding.packageName, target, finding.message]);
+}
+
+// The findings of ONE severity section, in report order, with each repeated
+// resemblance gathered at the place its first finding stood. Called per
+// section, which is what keeps a medium out of a low entry.
+function groupRepeated(findings: readonly Finding[]): Finding[][] {
+  const groups: Finding[][] = [];
+  const byKey = new Map<string, Finding[]>();
+  for (const finding of findings) {
+    const key = resemblanceKey(finding);
+    const group = key === null ? undefined : byKey.get(key);
+    if (group !== undefined) {
+      group.push(finding);
+      continue;
+    }
+    const started = [finding];
+    groups.push(started);
+    if (key !== null) {
+      byKey.set(key, started);
+    }
+  }
+  return groups;
+}
+
+// One finding is one line. A group is that line with the count where the
+// path stood, then one line per location: a path is repository content that
+// may hold a comma, a parenthesis or a sentence, and on a line of its own,
+// behind a dash the overflow line does not have, it cannot pass for a second
+// path, for the count or for the overflow line. Whether the group blocks is
+// the gate's own answer (isBlocking) at the threshold the run used.
+function renderGroup(group: readonly Finding[], failOn: ScanResult['run']['failOn']): string[] {
+  if (group.length === 1) {
+    return [renderFindingLine(group[0], sanitizeText(locationOf(group[0])))];
+  }
+  const manifests = new Set(group.map((finding) => finding.manifestPath)).size;
+  // Code-unit order, so which paths are listed does not depend on the order
+  // the tree was walked in.
+  const locations = group.map(locationOf).sort();
+  const blocks = group.some((finding) => isBlocking(finding, failOn));
+  const listed = locations.slice(0, blocks ? MAX_LISTED_BLOCKING_GROUP_LOCATIONS : MAX_LISTED_GROUP_LOCATIONS);
+  const rest = locations.length - listed.length;
+  return [
+    renderFindingLine(group[0], `${plural(group.length, 'finding')} in ${plural(manifests, 'manifest')}`),
+    ...listed.map((location) => `    - ${sanitizeText(location)}`),
+    ...(rest > 0 ? [`    and ${rest} more (--format json lists every finding)`] : []),
+  ];
 }
 
 // Diagnostics are informational, never alarming -- check-single-name-only
@@ -284,6 +352,43 @@ function renderDiagnosticLines(result: ScanResult): string[] {
   return lines;
 }
 
+/**
+ * How many blocking findings are under test or fixture paths and, on a full
+ * scan, the ignorePaths JSON that excludes the ones core says it may suggest
+ * (test-paths.ts). Fixed text and counts, except the entries: they arrive as
+ * JSON string literals and stand last on their line, so a path cannot read
+ * as part of a sentence.
+ */
+export function renderTestPathLines(report: TestPathReport): string[] {
+  const lines = [`${report.blocking} of ${report.blockingMatches} blocking findings are under test or fixture paths.`];
+  const { exclusions } = report;
+  if (exclusions === null) {
+    return lines;
+  }
+  const { entries, directories, manifests, notSuggested } = exclusions;
+  if (entries.length > 0) {
+    lines.push(
+      '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding ' +
+        'one stops every check on it.',
+      '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ' +
+        `{ "ignorePaths": [${entries.join(', ')}] }`
+    );
+    if (directories) {
+      lines.push('  This also drops findings for files added there later.');
+    } else if (manifests > entries.length) {
+      lines.push(`  Only ${entries.length} of the ${manifests} manifests this applies to are shown.`);
+    }
+  }
+  if (notSuggested > 0) {
+    lines.push(
+      `  No entry is suggested for ${notSuggested} of these findings: each is on an installed project or a lockfile, ` +
+        'on a manifest that a denied package or a lockfile entry is reported against, or on a path an entry cannot ' +
+        'name exactly.'
+    );
+  }
+  return lines.map(sanitizeText);
+}
+
 export function renderText(result: ScanResult): string {
   const unread = manifestsUnread(result);
   const lines: string[] = renderManifestLines(result);
@@ -305,14 +410,20 @@ export function renderText(result: ScanResult): string {
         continue;
       }
       lines.push(`${severity.toUpperCase()} (${findings.length})`);
-      for (const finding of findings) {
-        lines.push(renderFinding(finding));
+      for (const group of groupRepeated(findings)) {
+        lines.push(...renderGroup(group, result.run.failOn));
       }
     }
   }
 
+  const testPaths = testPathReport(result);
+  if (testPaths !== null) {
+    lines.push('');
+    lines.push(...renderTestPathLines(testPaths));
+  }
+
   // A run that scanned and still could not stand behind its verdict (exit
-  // 2 with a report): the one line right after the findings. The names in
+  // 2 with a report): the one line after the findings. The names in
   // it are repository content, so it is sanitized like a finding.
   if (result.run.couldNotRun !== undefined) {
     lines.push('');

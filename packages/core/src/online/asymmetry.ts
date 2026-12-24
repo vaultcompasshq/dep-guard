@@ -32,6 +32,7 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
+import { NO_USAGE_DATA_SENTENCE, RESEMBLANCE_ONLY_SENTENCE } from '../checks/typosquat.js';
 import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
@@ -225,9 +226,14 @@ export async function applyTyposquatAsymmetry(
     if (!finding.message.includes(note)) {
       finding.message += note;
     }
+    // The low message's sentence about having no usage data offline: not
+    // said beside the registry's answer (issue 217).
+    finding.message = finding.message.replace(NO_USAGE_DATA_SENTENCE, '');
     if (downloads >= ASYMMETRY_DOWNLOAD_FLOOR) {
       continue;
     }
     finding.severity = 'high';
+    // A raised finding is no longer a resemblance only; one left at low is.
+    finding.message = finding.message.replace(RESEMBLANCE_ONLY_SENTENCE, '');
   }
 }
