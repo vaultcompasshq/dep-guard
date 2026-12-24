@@ -43,7 +43,7 @@ export type {
   PypiEcosystemSummary,
   PypiNotChecked,
 } from './ecosystems.js';
-export type { ScanMode } from './git-source.js';
+export type { ManifestCounts, ScanMode } from './git-source.js';
 // Pull-request mode's public types. The CLI renders a proposal list and a
 // shape change, and a consumer reading trustBase out of the JSON should
 // get a named union rather than four string literals it has to rediscover

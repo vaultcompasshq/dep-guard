@@ -38,6 +38,7 @@ function scanResult(online: ScanResult['run']['online'], names: EcosystemsSummar
       diagnostics: [],
       online,
       ecosystems: names,
+      manifests: { found: 1, judged: 1, ignored: 0, notJudged: { count: 0, paths: [] } },
     },
     exitCode: 0,
   };
@@ -369,6 +370,103 @@ describe('renderText: online summary line', () => {
     );
 
     expect(text).not.toContain('online:');
+  });
+});
+
+// Issue 215: the counts lead every report, and a run that left out manifests
+// that do not parse prints nothing that reads as a clean or complete result.
+describe('renderText: the manifests judged and not judged', () => {
+  function withManifests(
+    manifests: ScanResult['run']['manifests'],
+    names: EcosystemsSummary = ecosystems(),
+    online: ScanResult['run']['online'] = OFFLINE
+  ): ScanResult {
+    const result = scanResult(online, names);
+    result.run.manifests = manifests;
+    return result;
+  }
+  function unread(paths: string[], judged = 3, names: EcosystemsSummary = ecosystems()): ScanResult {
+    const result = withManifests(
+      { found: judged + paths.length, judged, ignored: 0, notJudged: { count: paths.length, paths } },
+      names
+    );
+    result.run.couldNotRun = { code: 'manifest-parse', message: 'the refusal' };
+    result.exitCode = 2;
+    return result;
+  }
+
+  test('a complete run prints the counts first, and nothing about unread manifests', () => {
+    const lines = renderText(scanResult(OFFLINE)).split('\n');
+    expect(lines.slice(0, 2)).toEqual(['Judged 1 of 1 manifest.', 'No findings.']);
+    expect(lines.join('\n')).not.toMatch(/NOT judged|INCOMPLETE|cannot pass/);
+  });
+
+  test('the counts print at zero, and manifests ignorePaths covers are counted apart', () => {
+    const none = withManifests({ found: 0, judged: 0, ignored: 0, notJudged: { count: 0, paths: [] } });
+    expect(renderText(none).split('\n')[0]).toBe('Judged 0 of 0 manifests.');
+    const some = withManifests({ found: 3, judged: 1, ignored: 2, notJudged: { count: 0, paths: [] } });
+    expect(renderText(some).split('\n')[0]).toBe('Judged 1 of 3 manifests. 2 did not parse and are covered by ignorePaths.');
+  });
+
+  test('check has no manifests to count and prints no count', () => {
+    const names = ecosystems();
+    names.npm.lockfile = 'not-applicable';
+    const result = withManifests({ found: 0, judged: 0, ignored: 0, notJudged: { count: 0, paths: [] } }, names);
+    expect(renderText(result).split('\n')[0]).toBe('No findings.');
+  });
+
+  test('unread manifests are counted and named before the findings', () => {
+    const lines = renderText(unread(['a/package.json', 'b/package.json'])).split('\n');
+    expect(lines.slice(0, 4)).toEqual([
+      'Judged 3 of 5 manifests. NOT judged (2): a/package.json, b/package.json. This run cannot pass.',
+      'The findings below are for the judged manifests only.',
+      '',
+      'Nothing reported in the judged manifests. This is not a clean result.',
+    ]);
+  });
+
+  test('ten unread paths are named and the rest counted, with the counts first', () => {
+    const paths = Array.from({ length: 12 }, (_, index) => `s${String(index).padStart(2, '0')}/package.json`);
+    const [first] = renderText(unread(paths)).split('\n');
+    expect(first.startsWith('Judged 3 of 15 manifests. NOT judged (12): s00/package.json, ')).toBe(true);
+    expect(first).toContain('s09/package.json and 2 more. This run cannot pass.');
+    expect(first).not.toContain('s10/package.json');
+  });
+
+  test('a manifest unread on the comparison side only still says the run cannot pass', () => {
+    expect(renderText(unread([])).split('\n')[0]).toBe(
+      'Judged 3 of 3 manifests. A manifest on the comparison side does not parse, so the comparison is incomplete. ' +
+        'This run cannot pass.'
+    );
+  });
+
+  test('an unread path is sanitized', () => {
+    const [first] = renderText(unread(['a\u001b[31m\nJudged 9 of 9 manifests./package.json'])).split('\n');
+    expect(first).not.toContain('\u001b');
+    expect(first).toContain('This run cannot pass.');
+  });
+
+  test('no line of an unread run reads as a clean or complete result', () => {
+    const names = ecosystems();
+    names.pypi.manifests = 1;
+    names.pypi.requirements = 4;
+    names.pypi.pinned = 4;
+    const result = unread(['a/package.json'], 3, names);
+    result.run.deny = { entries: 2 };
+    const text = renderText(result);
+
+    expect(text).not.toContain('No findings.');
+    expect(text).not.toContain('\ncoverage:');
+    expect(text).toContain('coverage of the judged manifests only:');
+    expect(text).not.toContain('over every manifest');
+    expect(text).toContain('over every judged manifest');
+    expect(text).not.toContain('All 4 requirements are pinned');
+    expect(text).toContain('All 4 requirements in the judged manifests are pinned');
+    // Passing --online would not run them.
+    expect(text).not.toContain('--online)');
+    expect(text).not.toContain('needs --online');
+    expect(text).toContain('exit=2, INCOMPLETE: judged manifests only');
+    expect(text).toContain('the refusal');
   });
 });
 

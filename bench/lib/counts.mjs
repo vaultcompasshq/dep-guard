@@ -79,6 +79,10 @@ export const DIAGNOSTIC_CODES = Object.freeze([
   'lockfile-unread-comparison-side',
   'lockfile-unread-sibling',
   'manifest-alias-empty',
+  // Not a diagnostic: the run.couldNotRun code of a run that left out stray
+  // manifests that do not parse. Named for the reason given at
+  // online-names-unchecked below.
+  'manifest-parse',
   'manifest-skipped-dirname',
   'manifest-unparsed',
   'multiple-lockfiles',
@@ -89,12 +93,14 @@ export const DIAGNOSTIC_CODES = Object.freeze([
   'online-check-unreachable',
   'online-deadline-exceeded',
   'online-local-name-not-sent',
-  // Not a diagnostic: the run.couldNotRun code of a pull-request run that
-  // withheld a name only the change's own data says is local (0.21.0).
+  // The run.couldNotRun code of a pull-request run that withheld a name only
+  // the change's own data says is local (0.21.0). A diagnostic only when
+  // manifest-parse holds that field.
   'online-local-name-unconfirmed',
-  // Not a diagnostic: the run.couldNotRun code of a pull-request run that
-  // left a candidate name unchecked online (0.16.0). Named because the
-  // source scan above cannot tell the two apart, and a stale entry is free.
+  // The run.couldNotRun code of a pull-request run that left a candidate
+  // name unchecked online (0.16.0), and a diagnostic only when
+  // manifest-parse holds that field. Every couldNotRun code is named here,
+  // because the source scan above cannot tell it from a diagnostic.
   'online-names-unchecked',
   'path-outside-root',
   'pnpm-lockfile-invalid-entry',
