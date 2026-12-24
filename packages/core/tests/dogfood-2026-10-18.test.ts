@@ -57,7 +57,7 @@ async function loadError(): Promise<DepGuardError> {
 const NPM_LOCK = JSON.stringify({ name: 'w', lockfileVersion: 3, packages: { '': { name: 'w' } } });
 
 function sourceFinding(result: ScanResult, name: string) {
-  const found = result.findings.filter((finding) => finding.ruleId === 'lockfile-tamper' && finding.packageName === name);
+  const found = result.findings.filter((finding) => finding.ruleId === 'non-registry-source' && finding.packageName === name);
   expect(found).toHaveLength(1);
   return found[0];
 }
@@ -102,7 +102,7 @@ describe('a PEP 508 git requirement pinned by full commit id (pydantic-ai)', () 
     const finding = sourceFinding(await audit(), 'strict-no-cover');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   // pip ignores a fragment that is not egg= or subdirectory= and installs
@@ -124,7 +124,7 @@ describe('a PEP 508 git requirement pinned by full commit id (pydantic-ai)', () 
     const finding = sourceFinding(await audit(), 'strict-no-cover');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   test('a requirements line "#<sha>" is not a commit pin', async () => {
@@ -133,7 +133,7 @@ describe('a PEP 508 git requirement pinned by full commit id (pydantic-ai)', () 
     const finding = sourceFinding(await audit(), 'strict-no-cover');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   test('a poetry git dependency with a full rev is a commit pin', async () => {
@@ -196,7 +196,7 @@ describe('a PEP 508 git requirement pinned by full commit id (pydantic-ai)', () 
 
 function onlyGitSourceFinding(result: ScanResult) {
   const found = result.findings.filter(
-    (finding) => finding.ruleId === 'lockfile-tamper' && finding.details?.protocol === 'git'
+    (finding) => finding.ruleId === 'non-registry-source' && finding.details?.protocol === 'git'
   );
   expect(found).toHaveLength(1);
   return found[0];
@@ -216,7 +216,7 @@ describe('an editable URL in a TOML requirement list ends at whitespace or ";"',
     const finding = onlyGitSourceFinding(await audit());
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   test('text after a ";" cannot supply an "@<sha>" pin', async () => {
@@ -225,7 +225,7 @@ describe('an editable URL in a TOML requirement list ends at whitespace or ";"',
     const finding = onlyGitSourceFinding(await audit());
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   test('an editable URL pinned "@<sha>" with a trailing marker is still a pin', async () => {
@@ -273,7 +273,7 @@ describe('a poetry, uv or Pipfile git table pins only by its own rev key', () =>
     const finding = sourceFinding(await audit(), 'widget');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   test.each([
@@ -313,7 +313,7 @@ describe('a poetry, uv or Pipfile git table pins only by its own rev key', () =>
     const finding = sourceFinding(await audit(), 'widget');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 
   // A Pipfile "file" value that is a URL is passed to pip as written, so it
@@ -351,7 +351,7 @@ async function againstBase(): Promise<ScanResult> {
 }
 
 function widgetFindings(result: ScanResult) {
-  return result.findings.filter((finding) => finding.ruleId === 'lockfile-tamper' && finding.packageName === 'widget');
+  return result.findings.filter((finding) => finding.ruleId === 'non-registry-source' && finding.packageName === 'widget');
 }
 
 // poetry resolves a git table's reference as branch, then tag, then rev, so
@@ -370,7 +370,7 @@ describe('a git table with a rev beside a branch or tag is not pinned', () => {
     const finding = sourceFinding(await audit(), 'widget');
 
     expect(finding.details?.commitPinned).toBe(false);
-    expect(finding.severity).toBe('critical');
+    expect(finding.severity).toBe('high');
   });
 });
 
@@ -398,7 +398,7 @@ describe('a git dependency with several marker items is pinned only if every ite
     expect(findings.length).toBeGreaterThan(0);
     for (const finding of findings) {
       expect(finding.details?.commitPinned).toBe(false);
-      expect(finding.severity).toBe('critical');
+      expect(finding.severity).toBe('high');
     }
   });
 
@@ -470,7 +470,7 @@ describe('two declarations of one git dependency report the worse of the two', (
 
     expect(findings).toHaveLength(1);
     expect(findings[0].details?.commitPinned).toBe(false);
-    expect(findings[0].severity).toBe('critical');
+    expect(findings[0].severity).toBe('high');
   });
 
   test('requirements.txt with both marker lines pinned is a commit pin', async () => {

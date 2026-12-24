@@ -4,7 +4,8 @@ The engine behind [dep-guard](https://github.com/vaultcompasshq/dep-guard).
 It reads a dependency change -- a staged diff, a branch against a base ref,
 or the whole working tree -- and scores it against six offline,
 deterministic checks: unknown or hallucinated package names, typosquats,
-newly acquired install scripts, lockfile tampering, version hygiene, and
+newly acquired install scripts, lockfile tampering (with git and url sources
+a manifest declares, under a rule id of their own), version hygiene, and
 dependency confusion. Two further checks are available over the network when
 a caller opts into them.
 

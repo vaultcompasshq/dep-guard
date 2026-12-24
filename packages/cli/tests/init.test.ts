@@ -809,7 +809,7 @@ describe('the generated hook, run under /bin/sh', () => {
     expect(blocked.stderr).not.toContain('--no-verify');
     expect(blocked.stderr).toContain('fix or remove what it names');
     expect(blocked.stderr).toContain('"allow" in .dep-guard.json');
-    expect(blocked.stderr).toContain('never lockfile-tamper or a deny-list finding');
+    expect(blocked.stderr).toContain('never lockfile-tamper, non-registry-source or a deny-list finding');
     expect(blocked.stderr.split('\n').filter((l) => l.trim().length > 0)).toHaveLength(1);
 
     const notRun = runHook(nativeHookPath(dir), makeStubBin(2));

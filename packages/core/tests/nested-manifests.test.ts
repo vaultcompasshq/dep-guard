@@ -110,7 +110,7 @@ describe('manifests below the scan root', () => {
 
     const finding = result.findings.find((entry) => entry.packageName === 'requests');
     expect(finding).toMatchObject({
-      ruleId: 'lockfile-tamper',
+      ruleId: 'non-registry-source',
       manifestPath: 'backend/requirements.txt',
     });
   });
@@ -2131,6 +2131,26 @@ describe('a change that wires an ignored path into the install (0.16.0)', () => 
     expect(result.trustBase?.proposals).toEqual([]);
   });
 
+  // Issue 216: the same protection for a git or url source the project's own
+  // manifest declares, which has its own rule id now.
+  test('H3u a non-registry-source finding on a project the base installs is never dropped', async () => {
+    await commitBase(H3_BASE);
+    await commitHead({ 'fixtures/helper/package.json': pkg('helper', { gitdep: 'github:example/gitdep' }) });
+
+    const result = await pullRequest();
+
+    const source = result.findings.filter((finding) => finding.packageName === 'gitdep');
+    expect(source).toHaveLength(1);
+    expect(source[0]).toMatchObject({
+      ruleId: 'non-registry-source',
+      severity: 'critical',
+      manifestPath: 'fixtures/helper/package.json',
+    });
+    expect(source[0].ignoreOverride?.entries.length).toBeGreaterThan(0);
+    expect(result.ignoreKept).toBe(1);
+    expect(result.exitCode).toBe(1);
+  });
+
   test('H4 a manifest under an ignored path that nothing installs is dropped as before', async () => {
     await commitBase(BASE_FILES());
     await commitHead({ 'fixtures/x/package.json': pkg('x', { lodahs: '^1.0.0' }) });
@@ -2388,7 +2408,7 @@ describe('a change that wires an ignored path into the install (0.16.0)', () => 
 
     const result = await pullRequest();
 
-    expect(result.findings.filter((finding) => finding.ruleId === 'lockfile-tamper')).toHaveLength(0);
+    expect(result.findings.filter((finding) => finding.packageName === 'gitdep')).toHaveLength(0);
     expect(result.ignored).toBeGreaterThan(0);
     expect(result.exitCode).toBe(0);
   });

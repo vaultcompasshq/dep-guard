@@ -15,8 +15,15 @@ a scan where the only manifests that do not parse are strays. A script that
 treats any JSON on stdout as a complete run must check the exit code or
 `run.couldNotRun`. The JSON output also gains a field, `run.manifests`, and
 the text report gains a first line, so this is a minor release, not a patch.
-No finding, severity or fingerprint changes, so no recorded baseline needs
-regenerating.
+That change moves no finding, severity or fingerprint.
+
+A rule id is also split. A git or url source written in a manifest
+(`package.json`, or a Python requirement or source table) is now reported
+under its own rule id, `non-registry-source`, instead of `lockfile-tamper`.
+The same source read from a lockfile entry stays `lockfile-tamper`, at the
+severity it had. One severity is lowered, only on a scan with no comparison
+base and no trust base, and entries already accepted in a baseline carry
+over with nothing to regenerate.
 
 ### Added
 
@@ -24,6 +31,14 @@ regenerating.
 
 ### Changed
 
+- **New rule id `non-registry-source`** for a dependency whose manifest points it at a git or url source instead of the registry. These findings were `lockfile-tamper`, including in a repository with no lockfile. What it means for a consumer (issue 216):
+  - One severity is lowered, only on a scan with no comparison base and no trust base (a full scan with no `--base` and no `--trust-base`, or `--staged` before the first commit). There, a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. A run that names `--trust-base` and no `--base` is not such a scan: an unpinned source stays `critical` there, as in 0.23.1, and a pinned one stays `low`. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.
+  - Baselines keep working. An entry recorded under `lockfile-tamper` still accepts the same finding: same package, same manifest, same signal. It does not work the other way, so an entry recorded for `non-registry-source` never accepts a `lockfile-tamper` finding. JSON and SARIF report the new fingerprint, which is the one to record from now on. The lookup for old entries is removed at 1.0.0.
+  - A script or dashboard that filters findings on the rule id `lockfile-tamper` has to add `non-registry-source`, or it stops seeing these. That matters most to one that blocks on the id itself rather than on the exit code.
+  - In SARIF the open `dep-guard/lockfile-tamper` alerts for these sources close and new `dep-guard/non-registry-source` alerts open once. A dismissal of an old alert does not carry over.
+  - `allow` does not clear the new rule and `ignorePaths` does not drop it on a project the base installs, exactly as for `lockfile-tamper`. There is no config key that names a rule id, so no config needs an edit.
+  - When a manifest declares a git or url source and the lockfile resolves the same package from a different repository on the same host, both are now reported, one under each rule. They used to be folded into one finding.
+  - The `coverage:` block, the pre-commit hook's advice (after the next `dep-guard init`) and the docs name the new rule.
 - The text report groups repeated names; JSON and SARIF still list every manifest. A typosquat finding repeated in several manifests with the same severity, name, resembled name and message prints as one entry that ends in the number of findings and manifests ("8 findings in 8 manifests"), followed by the paths, one per line: up to five when the findings do not block at the run's `failOn`, and up to 50 when they do, so a blocked commit or CI log names every place to fix. "and 3 more (--format json lists every finding)" stands for the rest. The section counts, the summary line, `blocking=`, the exit code, every fingerprint and the baseline still count findings one by one, and a finding that repeats nowhere prints the line it always did. A consumer that parses the text report sees the new shape (issue 217).
 - A low typosquat message, npm or Python, now says "This is a resemblance only. dep-guard has no usage data for this name offline." before "Confirm the name is the package you meant to install." The sentence is in the finding's message, so text, JSON and SARIF all carry it. When `--online` writes a weekly download count into a finding it leaves at low, "dep-guard has no usage data for this name offline." is taken out and "This is a resemblance only." stays. Medium and critical messages do not change, and neither does the message of a finding `--online` raises to high. No finding, severity or fingerprint changes, so no recorded baseline needs regenerating. Being a published package is not a reason a name is not reported: an attacker's published package is one too (issue 217).
 - A manifest that does not parse no longer hides what is in the others. When every such manifest is a stray (not the root manifest, a workspace member, a manifest beside a lockfile or another project), the other manifests are now judged and reported in text and JSON. Still exit 2, with `run.couldNotRun` code `manifest-parse`, whatever was found and whatever `failOn`, `--fail-on` or the baseline say; the ways to clear it are the same, fix the file or cover it with `ignorePaths`. The text report opens with "Judged 1 of 2 manifests. NOT judged (1): broken/package.json. This run cannot pass." and does not say "No findings.". SARIF output is still not written on this exit, because code scanning would close the open alerts of a file nobody read; stderr gives the number of findings and says to rerun in text or JSON. Online checks do not run on such a scan, since a manifest that was not read may define a private name. The scan still stops with no report when a broken manifest is a project, on the tree being judged or on the base it is compared with, when a broken manifest is on the trust base, and when no manifest is left to judge. A broken manifest that is a project on the trust base and not in the change (the change deletes the lockfile beside it, say) stops the scan too. The start of the message changes from "does not parse and stops the scan" to "does not parse, so this run cannot pass" when the others were judged (issue 215).

@@ -128,6 +128,13 @@ export interface CheckContext {
   // evidence of the same bytes, and the tamper check stops forgiving an
   // upward rehash. Absent reads as false; scan.ts always sets it.
   npmrcChanged?: boolean;
+  // True when the run named a trust base (--trust-base), with or without
+  // --base. scan.ts sets it from the one fact it keeps for that, whether the
+  // trusted controls were loaded. A --trust-base run with no --base leaves
+  // delta.hasComparisonBase false, yet it is a pull-request run, so the
+  // tamper check reads this to keep an unpinned manifest source critical
+  // there (sourceSwapReport). Absent reads as false; scan.ts always sets it.
+  trustBaseGiven?: boolean;
   // The Python index skip rule (python-sources.ts), built by scan.ts from
   // the run's control inputs: the trust base's index declarations on a
   // --trust-base run, the judged side's otherwise. Absent on a hand-built

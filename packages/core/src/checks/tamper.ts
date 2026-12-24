@@ -14,6 +14,7 @@ import {
   resolutionKindOf,
 } from '../resolution.js';
 import { agreementAcrossCandidates } from './agreement.js';
+import { NON_REGISTRY_SOURCE_RULE } from '../source-rules.js';
 import { comparisonSignal, type ComparisonTamperSignal } from '../tamper-signals.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { Check } from './types.js';
@@ -22,6 +23,12 @@ import type { Check } from './types.js';
 // resolution of a dependency without ever touching package.json, or
 // repoints the manifest specifier itself at a source the registry never
 // vouched for.
+//
+// Two rule ids come out of this check, decided by which walk read the fact
+// and by nothing else. What a manifest declares (a git or url specifier) is
+// non-registry-source; everything read from a lockfile is lockfile-tamper.
+// Never keyed on whether a lockfile exists: an attacker controls that, and
+// the id would flip when one was added or removed (issue 216).
 //
 // Three independent signals, each severe enough on its own to be
 // critical, and each looked for on both an added AND a changed
@@ -304,12 +311,27 @@ function worseThan(candidate: Omit<Finding, 'fingerprint'>, held: Omit<Finding, 
 // is the same self-contradiction the host-changed rule avoids by naming
 // full origins: the reader is told the severity and the text disagree, and
 // believes the text.
+//
+// An unpinned source is critical, with one exception: one a MANIFEST
+// declares, seen with no comparison base AND no trust base, is high (issue
+// 216). There is no evidence on such a scan that anything moved, and high
+// still blocks at the default medium gate. With a comparison base it stays
+// critical, lockfile or no lockfile, because a registry version rewritten to
+// a git source is the attack and nothing the change controls may lower it.
+// A run that names a trust base and no --base has no comparison base, but it
+// is a pull-request run all the same: the head may be what rewrote the
+// dependency, so it keeps critical too, as it had before the exception
+// existed. `trustBaseGiven` moves that one cell and nothing else; the pinned
+// demotion above reads the comparison base alone. `readFrom` is a parameter
+// so that a source read from a lockfile keeps its critical.
 function sourceSwapReport(
+  readFrom: 'manifest' | 'lockfile',
   protocol: 'git' | 'url',
   named: string,
   packageName: string,
   pinned: boolean,
-  hasComparisonBase: boolean
+  hasComparisonBase: boolean,
+  trustBaseGiven: boolean
 ): { severity: Finding['severity']; message: string } {
   const opening = `"${packageName}" resolves via ${named} instead of the registry`;
   if (pinned && !hasComparisonBase) {
@@ -331,7 +353,7 @@ function sourceSwapReport(
     };
   }
   return {
-    severity: 'critical',
+    severity: readFrom === 'manifest' && !hasComparisonBase && !trustBaseGiven ? 'high' : 'critical',
     message:
       `${opening}, on a reference that is not a pinned commit, so the code it installs can change ` +
       'without this manifest changing.',
@@ -780,11 +802,11 @@ function resolutionFinding(
 
 export const tamperCheck: Check = (ctx) => {
   const { delta } = ctx;
-  // The format gate does not belong above everything. The git-source and
-  // url-source signals read a manifest specifier and nothing else -- the
-  // audit-mode diagnostic says so in as many words, and the yarn and bun
-  // loaders promise users that lockfile-backed checks fall back to
-  // manifest evidence -- so gating them on a lockfile format would leave a
+  // The format gate does not belong above everything. The manifest walk's
+  // git-source and url-source findings (non-registry-source) read a
+  // specifier and need no lockfile -- the audit-mode diagnostic says so, and
+  // the yarn and bun loaders promise users that lockfile-backed checks fall
+  // back to manifest evidence -- so gating them on a lockfile format would leave a
   // specifier rewritten to "git+https://evil/..." completely unreported in
   // a yarn, a bun, or a lockfile-less repository. The gate sits where the
   // resolution-comparison walks begin instead, which is the only part of
@@ -797,7 +819,7 @@ export const tamperCheck: Check = (ctx) => {
   // lockfile tamper, say -- would each independently produce a finding
   // for the SAME signal, and those hash identically (the fingerprint
   // never sees which alias or manifest key produced the change). Deduped
-  // on (manifestPath, packageName, signal)
+  // on (ruleId, manifestPath, packageName, signal)
   // rather than the pair alone: this check legitimately emits several
   // DISTINCT signals for one dependency (a git-source swap that also
   // lost its integrity hash), and those must not suppress each other.
@@ -830,10 +852,15 @@ export const tamperCheck: Check = (ctx) => {
     const lockfilePath = lockfilePathArg === null ? undefined : (lockfilePathArg ?? delta.lockfilePath);
     const signal = typeof finding.details?.signal === 'string' ? finding.details.signal : '';
     // The lockfile is part of the key: the same signal for the same package
-    // in two lockfiles is two facts, and each file has to be named.
-    const key = JSON.stringify([finding.manifestPath, finding.packageName, signal, lockfilePath ?? '']);
-    // Every finding this check raises is a fact about a lockfile, and
-    // for a transitive entry the manifest path is only an anchor -- the
+    // in two lockfiles is two facts, and each file has to be named. So is the
+    // rule id: a manifest's git source and another repository's on the same
+    // host carry one signal string, and folding the lockfile's finding into
+    // the manifest's would let a baseline entry for the declared source take
+    // the other with it. The same source seen by both walks never gets this
+    // far twice (sourceReported below).
+    const key = JSON.stringify([finding.ruleId, finding.manifestPath, finding.packageName, signal, lockfilePath ?? '']);
+    // A lockfile finding is a fact about that lockfile, and for a
+    // transitive entry the manifest path is only an anchor -- the
     // lockfile is the file a reader has to open.
     const placed = lockfilePath === undefined ? finding : { ...finding, lockfilePath };
     const at = seen.get(key);
@@ -1346,14 +1373,16 @@ export const tamperCheck: Check = (ctx) => {
       // a non-blocking note.
       const pinned = isCommitPinnedChange(change);
       const shape = sourceSwapReport(
+        'manifest',
         change.protocol,
         named,
         change.registryName,
         pinned,
-        delta.hasComparisonBase
+        delta.hasComparisonBase,
+        ctx.trustBaseGiven === true
       );
       report({
-        ruleId: 'lockfile-tamper',
+        ruleId: NON_REGISTRY_SOURCE_RULE,
         severity: shape.severity,
         packageName: change.registryName,
         message: shape.message,
@@ -1368,12 +1397,15 @@ export const tamperCheck: Check = (ctx) => {
           // string: the fingerprint is a sha256 over exactly the rule id,
           // the package name, the manifest path and this signal, so a
           // change here would silently invalidate every stored baseline
-          // holding one of these findings.
+          // holding one of these findings, entries recorded under the old
+          // rule id included (baseline.ts, baselineAccepts, rebuilds those
+          // from this same string).
           signal: `${change.protocol === 'git' ? 'git-source' : 'url-source'}${host === null ? '' : `:${host}`}`,
           protocol: change.protocol,
-          // These two signals read a manifest specifier and nothing else,
-          // so they are state signals: they say what a dependency IS,
-          // never that anything happened between two revisions. With no
+          // This walk reads a manifest specifier and nothing else (the
+          // lockfile walk below raises the same two signals from a resolved
+          // URL), so these are state signals: they say what a dependency
+          // IS, never that anything happened between two revisions. With no
           // earlier revision behind the scan every dependency reads as
           // added, and spelling that as `added` told a first-time adopter
           // their years-old pinned dependency had just been introduced.
@@ -1652,7 +1684,15 @@ export const tamperCheck: Check = (ctx) => {
           const named = source.host === null ? `a ${source.protocol} source` : `a ${source.protocol} source ("${source.host}")`;
           const shape =
             source.protocol === 'git'
-              ? sourceSwapReport('git', named, entryChange.packageName, pinned, delta.hasComparisonBase)
+              ? sourceSwapReport(
+                  'lockfile',
+                  'git',
+                  named,
+                  entryChange.packageName,
+                  pinned,
+                  delta.hasComparisonBase,
+                  ctx.trustBaseGiven === true
+                )
               : {
                   // A registry-shaped path on a host the project does not
                   // vouch for is graded down, because a private registry
@@ -1673,8 +1713,8 @@ export const tamperCheck: Check = (ctx) => {
               message: shape.message,
               manifestPath: entryChange.manifestPath,
               details: {
-                // The same signal strings the specifier walk uses, so one
-                // fact reads the same whichever walk found it. The host is
+                // The same signal strings the specifier walk uses, under this
+                // walk's own rule id. The host is
                 // the resolved URL's own, never the URL (a resolved URL is
                 // where a credential can appear).
                 signal: `${source.protocol === 'git' ? 'git-source' : 'url-source'}${source.host === null ? '' : `:${source.host}`}`,

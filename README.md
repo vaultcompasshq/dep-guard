@@ -100,25 +100,31 @@ see below):
   both the flagged scripts and that build.
 - **Lockfile tamper**: resolutions moving to another host, integrity
   hashes removed, forged, or downgraded to a weaker algorithm, and tarballs
-  repointed within the same host. It also reads the declared specifier, so a
-  dependency pointed at a git or url source instead of the registry is
-  reported even in a repository whose lockfile format this tool cannot
-  parse. Every spelling npm reads as git counts: `github:`, `gitlab:`,
+  repointed within the same host. In an npm or pnpm repository a lockfile
+  entry that is newly added from a git or non-registry source is reported
+  here too, even when no manifest declares it.
+- **Non-registry source** (`non-registry-source`): a dependency whose
+  manifest points it at a git or url source instead of the registry. It
+  reads the declared specifier, so it is reported with no lockfile at all,
+  or with one in a format this tool cannot parse. Every spelling npm reads as git counts: `github:`, `gitlab:`,
   `bitbucket:`, `gist:`, `sourcehut:`, a bare `owner/repo` (with or without
   `#ref`), `git+...`, `git://`, `ssh://`, and scp-style `git@github.com:o/r`
   for the hosts npm knows. That covers only what a manifest declares: in a
   yarn or bun repository a transitive dependency that arrives from a git or
-  url source is invisible, because no lockfile entry is read for it. In an
-  npm or pnpm repository a lockfile entry that is newly added from a git or
-  non-registry source is reported even when no manifest declares it. Any revision that MOVES a dependency to a git or url source blocks
-  at `critical`, pinned to a commit or not: an attacker's fork pinned to a
-  commit is still an attacker's fork. The one softened case is a scan with
-  no earlier revision to compare against, where every dependency reads as
+  url source is invisible, because no lockfile entry is read for it. Any
+  revision that MOVES a dependency to a git or url source blocks at
+  `critical`, pinned to a commit or not: an attacker's fork pinned to a
+  commit is still an attacker's fork. The softened case is a scan with no
+  earlier revision to compare against, where every dependency reads as
   newly added whether or not it is. There, a git source already pinned to a
   full commit SHA reports at `low`, because it cannot change under you and
   blocking it would refuse the first commit of every repository that has
-  one. A mutable ref still blocks even in that mode, since what it installs
-  can change without your manifest changing.
+  one. A mutable ref or a url source reports at `high` there: it still
+  blocks at the default `failOn` of `medium`, since what it installs can
+  change without your manifest changing, but not at `failOn: critical`.
+  That `high` is only for a scan with no comparison base and no trust
+  base: a run that names `--trust-base`, with or without `--base`, keeps
+  such a source at `critical`.
 - **Version hygiene**: wildcard and `latest` specifiers on new
   dependencies. Demoted rather than exempted on `@types/*` packages: a
   DefinitelyTyped package ships no runtime code, so an unpinned range on one

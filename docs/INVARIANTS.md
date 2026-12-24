@@ -76,8 +76,13 @@ where nothing hashes them. The lesson generalises -- the question is never
 "is this a value-bearing subject", it is "can this value move under a
 version bump", and for a path the answer is always yes.
 
-Renaming or splitting a rule id invalidates every baseline that mentions
-it, so it waits for a major version.
+Renaming or splitting a rule id moves every fingerprint that hashed it. From
+1.0 on that waits for a major version. Between 0.x minors
+docs/release/stability-policy.md allows it when the release notes name it,
+and it was done once: a git or url source a manifest declares moved from
+`lockfile-tamper` to `non-registry-source`, with a second baseline lookup so
+that no recorded entry was lost (see "A source a manifest declares has a rule
+of its own" at the end of this file).
 
 ## The delta has two walks, and neither is derivable from the other
 
@@ -88,7 +93,7 @@ security property rather than an implementation detail.
 changed. It carries the specifier, the dependency section, the protocol,
 and the manifest path, and it is what the name-based rules (existence,
 typosquat, confusion's internal-name rule) and the specifier-based rules
-(hygiene, tamper's git-source and url-source signals) need.
+(hygiene, and `non-registry-source`, which `checks/tamper.ts` raises) need.
 
 `lockEntryChanges` is the lockfile walk: which resolved entries differ from
 the before lockfile, entry by entry, whether or not a manifest declares
@@ -116,8 +121,12 @@ any entry a decoy can hide behind, which is exactly how a repointed
 transitive tarball and a same-version decoy both used to scan clean. A fact
 reached by both walks is deduplicated on (manifest path, package name,
 signal) for tamper and confusion, so a tampered direct dependency is
-still one finding. In tamper (and lockfile path, part of its key) a
-collision keeps the WORSE finding, never the first: higher severity, then
+still one finding. Tamper's key also holds the lockfile path and the rule id:
+a manifest's git source and another repository's on the same host carry one
+signal string, and a lockfile finding folded into the manifest's would be
+accepted by the manifest's baseline entry. One source seen by both walks is
+still one finding, because the lockfile walk skips a source the manifest walk
+reported (`sourceReported` in `checks/tamper.ts`). In tamper a collision keeps the WORSE finding, never the first: higher severity, then
 the one not credited as a commit pin, so a pinned declaration above a
 branch declaration of the same dependency cannot hide it (`worseThan` in
 `checks/tamper.ts`; tests under `two declarations of one git dependency
@@ -600,17 +609,24 @@ written when there were six signals, and neither learned about
 check. Both messages are now built from the one declaration, and every
 comparison-derived `details.signal` -- the nine named just above -- is
 produced through a helper typed against that declaration, so one of THOSE
-absent from the list does not compile and cannot go unnamed. Two signals
-in `checks/tamper.ts` are deliberate exceptions, raw strings rather than
-values from that typed helper, because they are not comparison-derived
-signals at all: `AMBIGUOUS_CRITICAL_SIGNAL` (`ambiguous-critical`, tamper.ts
-around line 682) names the dropped-verdict escalation described in "What a
-dropped verdict costs" above, not one of the nine; and the git-source and
-url-source signal (a template string, tamper.ts around line 720) is built
-from the specifier's protocol and host, which are not fixed members of any
-declared list to type against. Both are outside the "coverage lost across
-the board" guarantee this paragraph is about, because neither is a
-comparison signal that could go missing from a `tamper-signals.ts` update.
+absent from the list does not compile and cannot go unnamed. The other
+signals in `checks/tamper.ts` are raw strings rather than values from that
+typed helper, because they are not comparison-derived signals at all:
+`AMBIGUOUS_CRITICAL_SIGNAL` (`ambiguous-critical`), which names the
+dropped-verdict escalation described in "What a dropped verdict costs"
+above; `git-source` and `url-source`, built from a protocol and a host by
+both walks; the tarball and name checks on one entry (`unparseable-tarball`,
+`tarball-name-mismatch`, `tarball-version-mismatch`, `name-field-unvouched`);
+and the lockfile shape facts (`lockfile-scripts-key`,
+`lockfile-install-flag-shape`, `lockfile-location-shape`,
+`lockfile-version-mismatch`). An earlier version of this paragraph said there
+were two. They are outside the "coverage lost across the board" guarantee
+this paragraph is about, because none is a comparison signal that could go
+missing from a `tamper-signals.ts` update. The full list, with each signal's
+rule id and severities, is the table in the `describe` block `tamperCheck:
+every signal, its rule id and its severity` in
+`packages/core/tests/check-tamper.test.ts`; its last test reads the raw
+strings out of the check and fails when the table lacks one.
 
 A diagnostic about ONE entry says which comparisons did not run for that
 entry, which is a different and narrower sentence:
@@ -803,9 +819,12 @@ resolution side, and the lockfile walk is what carries it: for a
 file-resolved entry the manifest walk either exempted the dependency or
 never declared it in the first place.
 
-The other two tamper signals, `git-source` and `url-source`, are the
-mirror image and must be kept out of every lockfile gate. They read a
-manifest specifier and nothing else. The whole check nonetheless sat behind
+Two more signals, `git-source` and `url-source`, are raised by both walks
+under two rule ids: `non-registry-source` when a manifest specifier declares
+the source, `lockfile-tamper` when a lockfile entry's resolved URL is one
+(`lockEntrySource` in `checks/tamper.ts`). The manifest half is the mirror
+image of the comparison signals and must be kept out of every lockfile gate:
+it reads a specifier and needs no lockfile. The whole check nonetheless sat behind
 a "npm or pnpm only" early return, so a specifier rewritten to
 `git+https://evil/...` reported nothing in a yarn, a bun, or a
 lockfile-less repository -- against what the audit-mode diagnostic says in
@@ -814,7 +833,7 @@ ran") and what the yarn and bun loaders promise users ("lockfile-backed
 checks fall back to manifest evidence"). The format gate belongs where the
 resolution comparison begins, and nowhere above it.
 
-Being specifier-only makes those two signals STATE signals, and both
+Those two signals are STATE signals, whichever walk read them, and both
 halves of that word are load-bearing. They say what a dependency IS, never
 that anything happened between two revisions, which has two consequences
 the code now spells out where it used to get both wrong.
@@ -848,10 +867,17 @@ branch here blocks, `added` as well as `changed`, because with a base
 everything reads as added falsely, which is the situation the demotion
 covers and the only one.
 
-The mutable case keeps `critical` in both modes, deliberately and unlike
-the `ambiguous-critical` escalation above: that one is softened to high
-because it cannot assert its fact, whereas this one is certain -- the
-dependency really does install whatever that ref points at today. The pin
+The mutable case is `critical` with a comparison base whichever walk read
+it, and `critical` without one when a LOCKFILE entry says it. A mutable
+source a MANIFEST declares, seen with no comparison base and no trust base,
+is `high`: the
+dependency really does install whatever that ref points at today, but there
+is no evidence that anything moved, and `high` still blocks at the default
+medium threshold. A run that names a trust base keeps it `critical`, with
+or without a comparison base. It no longer blocks a full scan under
+`failOn: critical`,
+and that is the one severity issue 216 lowered (`sourceSwapReport` in
+`checks/tamper.ts`, its `readFrom` parameter). The pin
 is git-only: a url source names a tarball at a URL whose bytes can be
 swapped however hex-shaped its fragment looks.
 
@@ -885,7 +911,8 @@ None of that may touch `details.signal`. The severity, the message, the new
 `commitPinned` detail and `kind` are all outside the fingerprint by design,
 so a baseline recorded against one of these findings survives every one of
 these changes. A test pins the literal sha256 that dep-guard 0.2.2 produced
-for a real pinned git dependency, because folding the pin into the signal
+for a real pinned git dependency, which the baseline's second lookup still
+accepts since the rule id moved, because folding the pin into the signal
 string is exactly the tempting refactor that would silently invalidate
 every such baseline.
 
@@ -1896,8 +1923,8 @@ an allowed name there would count a clean, corpus-known, correctly-pinned
 dependency as a clearance that never happened. `confusion` runs both its
 rules first and records once if either would have fired. This also cannot
 broaden which rules `allow` covers -- it changes nothing about the dropping,
-`lockfile-tamper` is still not subject to `allow` for the reason
-`checks/allow.ts` states, and a rule that does not consult `allow` still
+`lockfile-tamper` and `non-registry-source` are still not subject to `allow`
+for the reason `checks/allow.ts` states, and a rule that does not consult `allow` still
 records nothing. A future check that silences a package by `allow` records
 it for free by using `allowClears` at its finding point; one that calls it
 before the finding condition, or reaches for `isAllowed` directly there, is
@@ -4171,8 +4198,9 @@ the base's entry erased its findings, exit 0, "no control input changed".
   `projects` while a reference side exists is an internal error
   (`internal-error`), never read as "nothing kept".
 - **Tamper on a base-installed project.** When every judged reason is on
-  the reference side, a `lockfile-tamper` finding is still kept, as `allow`
-  never covers that rule. This includes an entry naming a lockfile itself,
+  the reference side, a `lockfile-tamper` or `non-registry-source` finding is
+  still kept, as `allow` never covers either rule (`isSourceOfBytesFinding` in
+  `source-rules.ts` is the one test for both). This includes an entry naming a lockfile itself,
   whose directory's manifest (the root, for the root lockfile) is a project.
 - **R2.** Every path under an entry, under the scan prefix, that the judged
   side makes a project with a reason the reference side lacks is reported
@@ -5630,8 +5658,8 @@ a string `resolved`; what npm does with a flagged entry's path is inferred, not
 measured. The compared value holds the fields and whether a `resolved` sits
 beside them as well as the values.
 
-- **It is `lockfile-tamper`, critical** (`checks/tamper.ts:1744`, signal
-  `lockfile-location-shape`). The finding names the fields, never their values.
+- **It is `lockfile-tamper`, critical** (`tamperCheck` in `checks/tamper.ts`,
+  signal `lockfile-location-shape`). The finding names the fields, never their values.
   The signal carries the path and a short hash of the values, so a baseline
   accepts those values and not later ones.
 - **It compares as the `scripts` key does.** `lockfileShapeFacts` (`delta.ts:828`)
@@ -5666,13 +5694,15 @@ writes that key. npm 11 was not read.
   packages-map path, new at its path or a changed value, and is deliberately not
   part of `resolutionIdentity`: that pairs by name, so a key copied from another
   path would still read as unchanged. The finding is raised by `tamperCheck`
-  (`checks/tamper.ts:1696`), outside the primary-format gate, because `allow` does
+  (`checks/tamper.ts`), outside the primary-format gate, because `allow` does
   not cover `lockfile-tamper` and a command in the lockfile is not a fact about a
   package. Its signal carries the path, so two copies are two findings, and a
   short hash of the value, so a baseline accepts that value and not a later one.
   The command text is never printed.
 - **A `packages` map beside a version that is not 2 or more is `lockfile-tamper`,
-  high** (`checks/tamper.ts:1765`, `lockfiles/npm.ts:399`). A number below 2,
+  high** (signal `lockfile-version-mismatch`, raised by `tamperCheck` in
+  `checks/tamper.ts` from `ParsedLockfile.packagesVersionMismatch`, which
+  `parseNpmLockfile` in `lockfiles/npm.ts` sets). A number below 2,
   `null`, no field and any value that is neither a number nor a string of digits
   all qualify, whatever npm would make of it. A string of digits reads as its
   number. Audit mode states it; on a delta it is raised only when the comparison
@@ -6179,6 +6209,73 @@ withholding tests beside it in `online-asymmetry.test.ts`, `--online
 escalates a confirmed-unpopular low typosquat match to high` in
 `scan-online.test.ts`, and `U15` and `U15b` in `scan-pypi.test.ts` for the
 budget gate at low and at medium.
+
+## A source a manifest declares has a rule of its own (issue 216)
+
+A git or url source written in a `package.json` or a Python file is
+`non-registry-source`. The same two signal strings raised from a lockfile
+entry's resolved URL stay `lockfile-tamper`. Before this both were
+`lockfile-tamper`, so a repository with no lockfile was told its lockfile had
+been tampered with.
+
+- **The walk decides the id, never the presence of a lockfile.** The manifest
+  walk in `tamperCheck` (`checks/tamper.ts`) reports
+  `NON_REGISTRY_SOURCE_RULE`; everything else in that check reports
+  `lockfile-tamper`. The author of a change controls whether a lockfile
+  exists, so an id keyed on that would flip on demand. Pinned by `one source
+  seen by both walks is one finding, and adding a lockfile does not change its
+  id or severity` in `packages/core/tests/scan.test.ts`.
+- **One predicate says which findings those are.** `isManifestDeclaredSource`
+  in `source-rules.ts`, read by `baselineAccepts` in `baseline.ts`, and
+  `isSourceOfBytesFinding` beside it, which is that test or `lockfile-tamper`,
+  read by `applyPathFilters` in `scan.ts`. A protection written as a literal
+  `lockfile-tamper` would have stopped covering these findings when the id
+  moved. Pinned by `H3u a non-registry-source finding on a project the base
+  installs is never dropped` in `packages/core/tests/nested-manifests.test.ts`.
+- **`allow` clears neither rule.** `tamperCheck` never consults it. Pinned by
+  `an allow entry does not clear it` in `packages/core/tests/scan.test.ts`.
+- **One severity moved, and only with no comparison base and no trust
+  base.** An unpinned declared source is `high` there instead of `critical`.
+  Every other cell is what it was, and the table in
+  `packages/core/tests/check-tamper.test.ts` holds each one. A run that
+  names `--trust-base` and no `--base` has no comparison base
+  (`hasComparisonBase` is false, the mode stays `audit`) but is a
+  pull-request run: the head may be what rewrote the dependency, so the
+  source keeps `critical`, as in 0.23.1. `scan` hands `tamperCheck` the fact
+  as `trustBaseGiven` on the `CheckContext`, from the same `controls !== null`
+  the test-path advice reads; `sourceSwapReport` reads it for the unpinned
+  manifest cell only, so a pinned source there is `low` as before. Pinned by
+  the `describe` block `tamperCheck: a run that names a trust base keeps an
+  unpinned manifest source critical` in
+  `packages/core/tests/check-tamper.test.ts`, by `a run that names a trust
+  base and no base keeps an unpinned source critical (%s)` in
+  `packages/core/tests/scan.test.ts`, and at the CLI by `--trust-base HEAD~1
+  --fail-on critical: critical, exit 1` in
+  `packages/cli/tests/trust-base-cli.test.ts`.
+- **`lockfilePath` on such a finding is context, not evidence.** When the
+  project has a lockfile the finding names it in `lockfilePath`; the rule
+  reads the manifest only and never that file. The field is not in the
+  fingerprint. It is in tamper's dedupe key and in the text report's
+  location, which is why it stays.
+- **An entry recorded under the old id still accepts the finding.**
+  `baselineAccepts` looks up the finding's own fingerprint and then, for
+  `non-registry-source` alone, the fingerprint the same finding had under
+  `lockfile-tamper`: same package, same manifest, same signal. It is one way.
+  It reads the one set the scan loaded, which with a trust base is the base
+  ref's. Pinned by the `describe` block `baselineAccepts` in
+  `packages/core/tests/fingerprint.test.ts` and by `an old lockfile-tamper
+  entry accepts a declared git source from the base baseline and never from
+  the head` in `packages/core/tests/trust-base.test.ts`. The second lookup is
+  removed at 1.0.0.
+- **What an entry covers is coarse, as it was.** The signal holds the host and
+  nothing more, and for a shorthand such as `github:owner/repo` it holds no
+  host. So an entry, old or new, accepts any repository and any commit of
+  that package on that host. Pinned as a known limit by `an old entry covers
+  another commit and another repository on the same host, as it did before` in
+  `packages/core/tests/scan.test.ts`.
+- **The two rules never share a finding.** The rule id is part of tamper's
+  dedupe key, so a lockfile entry from another repository on the declared
+  source's host is reported beside it rather than folded into it.
 
 ## A test or fixture path is counted, and never judged differently (issue 216)
 

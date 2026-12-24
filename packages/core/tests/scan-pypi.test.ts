@@ -350,7 +350,7 @@ describe('requirements lines', () => {
 
     expect(
       result.findings.some(
-        (finding) => finding.ruleId === 'lockfile-tamper' && String(finding.details?.signal).startsWith('url-source')
+        (finding) => finding.ruleId === 'non-registry-source' && String(finding.details?.signal).startsWith('url-source')
       )
     ).toBe(true);
   });
@@ -953,7 +953,7 @@ describe('[tool.uv.sources] rewrites on the comparison side', () => {
 
     const result = await scan({ repoRoot: dir, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS, online: false });
 
-    expect(result.findings.filter((finding) => finding.ruleId === 'lockfile-tamper')).toEqual([]);
+    expect(result.findings.filter((finding) => finding.ruleId === 'non-registry-source')).toEqual([]);
   });
 
   test('a git source added on the head is still a tamper finding', async () => {
@@ -970,7 +970,7 @@ describe('[tool.uv.sources] rewrites on the comparison side', () => {
 
     const result = await scan({ repoRoot: dir, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS, online: false });
 
-    expect(result.findings.filter((finding) => finding.ruleId === 'lockfile-tamper')).toEqual([
+    expect(result.findings.filter((finding) => finding.ruleId === 'non-registry-source')).toEqual([
       expect.objectContaining({ packageName: 'docs-theme', severity: 'critical' }),
     ]);
   });
@@ -1072,7 +1072,7 @@ describe('uv source precedence: the nearest declaring file wins', () => {
     return result.findings.filter(
       // The signal is "git-source:HOST". Compared exactly, not by substring,
       // so a host that merely contains evil.example.org does not count.
-      (finding) => finding.ruleId === 'lockfile-tamper' && finding.details?.signal === 'git-source:evil.example.org'
+      (finding) => finding.ruleId === 'non-registry-source' && finding.details?.signal === 'git-source:evil.example.org'
     );
   }
 
@@ -1304,7 +1304,7 @@ describe('a --trust-base and --base run with a separate trust base', () => {
       online: false,
     });
 
-    expect(result.findings.filter((finding) => finding.ruleId === 'typosquat' || finding.ruleId === 'lockfile-tamper')).toEqual([]);
+    expect(result.findings.filter((finding) => finding.ruleId === 'typosquat' || finding.ruleId === 'non-registry-source')).toEqual([]);
   });
 });
 

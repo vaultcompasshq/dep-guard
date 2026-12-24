@@ -1516,7 +1516,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
       expect.arrayContaining([
         'denied-package',
         'dependency-confusion',
-        'lockfile-tamper',
+        'non-registry-source',
         'typosquat',
         'unknown-package',
         'version-hygiene',
@@ -1533,7 +1533,9 @@ describe('blocking findings under test and fixture paths are counted, and nothin
       ['unknown-package', 'event-stream', 'high', '560a5a1f428e57756a63e68a2729cfad464759b080001fc56408ea7d33d9303f'],
       ['typosquat', 'raect', 'medium', 'caf9b0cd572218071692aa03098f4f3a000e09aab47d52b99d72372e3c59ab63'],
       ['install-script', 'axios', 'low', 'd928ed3236b1ece284095bdadd63e061e9b86b35449382953ba8928a92d63e54'],
-      ['lockfile-tamper', 'lodash', 'critical', '6314b76e43818482d1d5c236092a8baf1551a83ed2f4b6e5a8dac4194fa9e27e'],
+      // A git source the manifest declares: non-registry-source since issue
+      // 216 (it was lockfile-tamper, critical), and high on a full scan.
+      ['non-registry-source', 'lodash', 'high', '9436186e73812c44b2406e338b0a4d98266e96f7b289718d85ab37a54b731776'],
       ['denied-package', 'event-stream', 'critical', '3d565a11d82fbf6f7408edd26b5f4c696e083159db2055f1f22ffa35d56b6164'],
       ['version-hygiene', 'react', 'medium', '9796f09190307149bba37dc2b2f6bab8973bca16f157e30d4f622c7be5c5cbdf'],
       ['dependency-confusion', '@acme/private', 'high', 'df8e712a9199a2bb2e4d09a5d7ac55a67c02f53b4ed6f03578e81892d05ad546'],

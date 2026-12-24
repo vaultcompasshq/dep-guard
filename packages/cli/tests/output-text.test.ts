@@ -165,7 +165,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(ecosystems()))).toEqual([
       'coverage:',
       '  npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).',
+        'non-registry-source, lockfile-tamper, install-script. Did not run: registered-squat and publish-age (they need --online).',
     ]);
   });
 
@@ -194,7 +194,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(ecosystems(), ONLINE))).toEqual([
       'coverage:',
       '  npm: read, with a lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'lockfile-tamper, install-script, registered-squat, publish-age.',
+        'non-registry-source, lockfile-tamper, install-script, registered-squat, publish-age.',
     ]);
   });
 
@@ -204,7 +204,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(names, ONLINE))).toEqual([
       'coverage:',
       '  npm: read, no lockfile. Ran: unknown-package, typosquat, version-hygiene, dependency-confusion, ' +
-        'registered-squat, publish-age. Did not run: lockfile-tamper and install-script (no npm or pnpm lockfile found).',
+        'non-registry-source, registered-squat, publish-age. Did not run: lockfile-tamper and install-script (no npm or pnpm lockfile found).',
     ]);
   });
 
@@ -224,7 +224,7 @@ describe('renderCoverageLines', () => {
     expect(renderCoverageLines(withEcosystems(names))).toEqual([
       'coverage:',
       "  pypi: read (1 manifest, 0 lockfiles). Ran: typosquat against this repository's own Python names, " +
-        'tamper for git and url requirements. Did not run: unknown-package (it needs --online; no PyPI corpus ships), ' +
+        'non-registry-source. Did not run: unknown-package (it needs --online; no PyPI corpus ships), ' +
         'lockfile-tamper comparison and install-script (dep-guard reads npm and pnpm lockfiles only; Python ' +
         'lockfiles are read for names). All 4 requirements are pinned exactly; pinned requirements are not a ' +
         'lockfile dep-guard compares.',

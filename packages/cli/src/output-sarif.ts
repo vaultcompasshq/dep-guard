@@ -95,6 +95,7 @@ const RULE_DESCRIPTIONS: Record<RuleId, string> = {
   typosquat: 'A dependency name that closely resembles a popular package',
   'install-script': 'A dependency that runs a script at install time',
   'lockfile-tamper': 'A lockfile entry whose resolution or integrity changed suspiciously',
+  'non-registry-source': 'A dependency whose manifest points it at a git or url source instead of the registry',
   'version-hygiene': 'A dependency specifier that does not pin a reviewable version',
   'dependency-confusion': 'A dependency name or resolution that crosses an internal boundary',
   'registered-squat': 'A recently published, near-unused package name',

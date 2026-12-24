@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { renderSarif, SARIF_FINGERPRINT_KEY, SARIF_RULE_NAMESPACE } from '../src/output-sarif.js';
 import type { Finding, ScanResult, Severity } from '@vaultcompass/dep-guard-core';
 
@@ -158,6 +160,21 @@ describe('renderSarif: the envelope', () => {
     for (const result of sarif.runs[0].results) {
       expect(declared.has(result.ruleId)).toBe(true);
     }
+  });
+
+  // Every member of core's RuleId union, read from its source so a rule added
+  // there cannot be missing here, and the two source rules worded apart.
+  test('the declared rules are exactly the rule ids core can report', () => {
+    const types = readFileSync(fileURLToPath(new URL('../../core/src/types.ts', import.meta.url)), 'utf8');
+    const union = /export type RuleId =([^;]+);/.exec(types)?.[1] ?? '';
+    const ruleIds = [...union.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+    expect(ruleIds).toContain('non-registry-source');
+
+    const { rules } = parse(scanResult([])).runs[0].tool.driver;
+    expect(rules.map((rule) => rule.id).sort()).toEqual(ruleIds.map((id) => `dep-guard/${id}`).sort());
+    const described = new Map(rules.map((rule) => [rule.id, rule.shortDescription.text]));
+    expect(described.get('dep-guard/non-registry-source')).toContain('manifest');
+    expect(described.get('dep-guard/lockfile-tamper')).toContain('lockfile entry');
   });
 });
 
