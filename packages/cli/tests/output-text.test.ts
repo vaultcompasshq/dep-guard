@@ -1,4 +1,4 @@
-import { renderCoverageLines, renderNamesLine, renderText } from '../src/output-text.js';
+import { renderCoverageLines, renderNamesLine, renderTestPathLines, renderText } from '../src/output-text.js';
 import type { EcosystemsSummary, ScanResult } from '@vaultcompass/dep-guard-core';
 
 function ecosystems(): EcosystemsSummary {
@@ -370,6 +370,84 @@ describe('renderText: online summary line', () => {
     );
 
     expect(text).not.toContain('online:');
+  });
+});
+
+describe('renderText: blocking findings under test and fixture paths', () => {
+  const at = (manifestPath: string, severity: ScanResult['findings'][number]['severity'] = 'high') => ({
+    ruleId: 'unknown-package' as const,
+    severity,
+    packageName: 'made-up',
+    message: 'm',
+    manifestPath,
+    fingerprint: 'f',
+  });
+  // The run's own two fields, given apart from the findings.
+  const textOf = (
+    findings: ScanResult['findings'],
+    fields: Pick<ScanResult['run'], 'blockingMatches' | 'testPathFindings'>
+  ): string => {
+    const base = scanResult(OFFLINE);
+    return renderText({ ...base, findings, run: { ...base.run, mode: 'audit', ...fields } });
+  };
+
+  // What is counted is countTestPathFindings, in core's test-paths.test.ts.
+  test('prints run.testPathFindings.blocking of run.blockingMatches, not a recount of the findings', () => {
+    const findings = [at('test/a/package.json'), at('src/b/package.json')];
+    expect(textOf(findings, { blockingMatches: 9, testPathFindings: { blocking: 7 } })).toContain(
+      '\n7 of 9 blocking findings are under test or fixture paths.\n'
+    );
+  });
+
+  test('no line when the field is zero or missing, whatever the findings are', () => {
+    const findings = [at('test/a/package.json')];
+    expect(textOf(findings, { blockingMatches: 1, testPathFindings: { blocking: 0 } })).not.toContain('test or fixture');
+    expect(textOf(findings, { blockingMatches: 1 })).not.toContain('test or fixture');
+  });
+
+  test('a result the scan recorded no exclusions for gets the count and no advice', () => {
+    const text = textOf([at('test/a/package.json')], { blockingMatches: 1, testPathFindings: { blocking: 1 } });
+    expect(text).toContain('\n1 of 1 blocking findings are under test or fixture paths.\n');
+    expect(text).not.toContain('ignorePaths" in');
+  });
+
+  test('the lines, byte for byte', () => {
+    expect(
+      renderTestPathLines({
+        blocking: 14,
+        blockingMatches: 20,
+        exclusions: { entries: ['"test/a/package.json"', '"test/b/package.json"'], directories: false, manifests: 12, notSuggested: 2 },
+      })
+    ).toEqual([
+      '14 of 20 blocking findings are under test or fixture paths.',
+      '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding one ' +
+        'stops every check on it.',
+      '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ' +
+        '{ "ignorePaths": ["test/a/package.json", "test/b/package.json"] }',
+      '  Only 2 of the 12 manifests this applies to are shown.',
+      '  No entry is suggested for 2 of these findings: each is on an installed project or a lockfile, on a manifest ' +
+        'that a denied package or a lockfile entry is reported against, or on a path an entry cannot name exactly.',
+    ]);
+  });
+
+  test('a directory entry says what else it drops', () => {
+    const lines = renderTestPathLines({
+      blocking: 11,
+      blockingMatches: 11,
+      exclusions: { entries: ['"test"'], directories: true, manifests: 11, notSuggested: 0 },
+    });
+    expect(lines).toHaveLength(4);
+    expect(lines[2].endsWith('{ "ignorePaths": ["test"] }')).toBe(true);
+    expect(lines[3]).toBe('  This also drops findings for files added there later.');
+  });
+
+  test('every line is cleaned like the rest of the report', () => {
+    const lines = renderTestPathLines({
+      blocking: 1,
+      blockingMatches: 1,
+      exclusions: { entries: ['"test/\u001b[31m\u202e\na"'], directories: false, manifests: 1, notSuggested: 0 },
+    });
+    expect(lines[2].endsWith('["test/[31m a"] }')).toBe(true);
   });
 });
 

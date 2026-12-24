@@ -3,8 +3,8 @@
 // verbatim -- but cli.ts's stderr notes in JSON mode reuse
 // renderDiagnosticLine, so this module owns sanitization for both output
 // paths where free-text repository content reaches a terminal.
-import { isBlocking, sanitizeText } from '@vaultcompass/dep-guard-core';
-import type { Diagnostic, Finding, ScanResult, Severity } from '@vaultcompass/dep-guard-core';
+import { isBlocking, sanitizeText, testPathReport } from '@vaultcompass/dep-guard-core';
+import type { Diagnostic, Finding, ScanResult, Severity, TestPathReport } from '@vaultcompass/dep-guard-core';
 
 // Worst first, so a human scanning the report top-to-bottom sees the
 // thing that would block the run before anything else.
@@ -350,6 +350,43 @@ function renderDiagnosticLines(result: ScanResult): string[] {
   return lines;
 }
 
+/**
+ * How many blocking findings are under test or fixture paths and, on a full
+ * scan, the ignorePaths JSON that excludes the ones core says it may suggest
+ * (test-paths.ts). Fixed text and counts, except the entries: they arrive as
+ * JSON string literals and stand last on their line, so a path cannot read
+ * as part of a sentence.
+ */
+export function renderTestPathLines(report: TestPathReport): string[] {
+  const lines = [`${report.blocking} of ${report.blockingMatches} blocking findings are under test or fixture paths.`];
+  const { exclusions } = report;
+  if (exclusions === null) {
+    return lines;
+  }
+  const { entries, directories, manifests, notSuggested } = exclusions;
+  if (entries.length > 0) {
+    lines.push(
+      '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding ' +
+        'one stops every check on it.',
+      '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ' +
+        `{ "ignorePaths": [${entries.join(', ')}] }`
+    );
+    if (directories) {
+      lines.push('  This also drops findings for files added there later.');
+    } else if (manifests > entries.length) {
+      lines.push(`  Only ${entries.length} of the ${manifests} manifests this applies to are shown.`);
+    }
+  }
+  if (notSuggested > 0) {
+    lines.push(
+      `  No entry is suggested for ${notSuggested} of these findings: each is on an installed project or a lockfile, ` +
+        'on a manifest that a denied package or a lockfile entry is reported against, or on a path an entry cannot ' +
+        'name exactly.'
+    );
+  }
+  return lines.map(sanitizeText);
+}
+
 export function renderText(result: ScanResult): string {
   const unread = manifestsUnread(result);
   const lines: string[] = renderManifestLines(result);
@@ -377,8 +414,14 @@ export function renderText(result: ScanResult): string {
     }
   }
 
+  const testPaths = testPathReport(result);
+  if (testPaths !== null) {
+    lines.push('');
+    lines.push(...renderTestPathLines(testPaths));
+  }
+
   // A run that scanned and still could not stand behind its verdict (exit
-  // 2 with a report): the one line right after the findings. The names in
+  // 2 with a report): the one line after the findings. The names in
   // it are repository content, so it is sanitized like a finding.
   if (result.run.couldNotRun !== undefined) {
     lines.push('');

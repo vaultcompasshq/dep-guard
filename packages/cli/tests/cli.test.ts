@@ -1181,6 +1181,366 @@ describe('a first run with no corpus built yet', () => {
   }, CLI_TIMEOUT_MS);
 });
 
+describe('blocking findings under test and fixture paths are counted, and nothing else changes (issue 216)', () => {
+  const RISKY = { 'reeact-definitely-not-real': '1.0.0' };
+  const CAUTION =
+    '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding one ' +
+    'stops every check on it.';
+  const ADVICE = '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ';
+  const NOT_SUGGESTED = (count: number): string =>
+    `  No entry is suggested for ${count} of these findings: each is on an installed project or a lockfile, on a ` +
+    'manifest that a denied package or a lockfile entry is reported against, or on a path an entry cannot name exactly.';
+  const counted = (under: number, blocking: number): string =>
+    `${under} of ${blocking} blocking findings are under test or fixture paths.`;
+  const scanWith = (...extra: string[]): Promise<CliRun> =>
+    runCli(['scan', '--corpus-dir', FIXTURE_CORPUS, ...extra], repo);
+
+  /** The count line and the indented lines under it, as printed. */
+  function block(stdout: string): string[] {
+    const lines = stdout.split('\n');
+    const start = lines.findIndex((line) => line.endsWith('are under test or fixture paths.'));
+    return start === -1 ? [] : lines.slice(start, lines.indexOf('', start));
+  }
+
+  function shownConfig(stdout: string): string {
+    const line = block(stdout).find((entry) => entry.startsWith(ADVICE));
+    expect(line).toBeDefined();
+    return (line ?? '').slice(ADVICE.length);
+  }
+
+  const findingsIn = async (...extra: string[]): Promise<ScanResult['findings']> =>
+    (JSON.parse((await scanWith('--format', 'json', ...extra)).stdout) as ScanResult).findings;
+
+  test('a full scan: the count, and the JSON that clears exactly those findings when written back', async () => {
+    await write('package.json', manifestJson(RISKY));
+    await write('test/a/package.json', manifestJson(RISKY));
+    await write('pkg/fixtures/b/package.json', manifestJson({ ...RISKY, react: 'latest' }));
+    await write('playground/c/package.json', manifestJson(RISKY));
+
+    const run = await scanWith();
+
+    expect(run.exitCode).toBe(1);
+    expect(block(run.stdout)).toEqual([
+      counted(3, 5),
+      CAUTION,
+      `${ADVICE}{ "ignorePaths": ["pkg/fixtures/b/package.json", "test/a/package.json"] }`,
+    ]);
+
+    const before = await findingsIn();
+    await write('.dep-guard.json', shownConfig(run.stdout));
+    const listed = ['pkg/fixtures/b/package.json', 'test/a/package.json'];
+    expect(await findingsIn()).toEqual(before.filter((entry) => !listed.includes(entry.manifestPath)));
+    expect(block((await scanWith()).stdout)).toEqual([]);
+  }, CLI_TIMEOUT_MS);
+
+  test('more than ten: one directory entry, which clears them all', async () => {
+    await write('package.json', manifestJson({}));
+    for (let i = 0; i < 11; i += 1) {
+      await write(`test/f${i}/package.json`, manifestJson(RISKY));
+    }
+
+    const run = await scanWith();
+
+    expect(block(run.stdout)).toEqual([
+      counted(11, 11),
+      CAUTION,
+      `${ADVICE}{ "ignorePaths": ["test"] }`,
+      '  This also drops findings for files added there later.',
+    ]);
+    await write('.dep-guard.json', shownConfig(run.stdout));
+    expect((await scanWith()).exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+
+  // The reader's first job on such a run is the broken file, and an entry
+  // that covered it would turn exit 2 into a pass.
+  test.each([1, 11])('a manifest was not judged, beside %i judged fixtures: the count and no advice, and exit 2 until it is dealt with', async (fixtures) => {
+    const paths = Array.from({ length: fixtures }, (_, i) => `test/f${i}/package.json`);
+    await write('package.json', manifestJson({}));
+    for (const relPath of paths) {
+      await write(relPath, manifestJson(RISKY));
+    }
+    await write('test/broken/package.json', '{ "name": "broken", }');
+
+    const run = await scanWith();
+
+    expect(run.exitCode).toBe(2);
+    // Whatever the block shows is written back first, so that an entry that
+    // covers the broken file fails here on the exit code it would give.
+    const shown = block(run.stdout).filter((line) => line.startsWith(ADVICE));
+    await write('.dep-guard.json', shown.length === 0 ? '{}' : shown[0].slice(ADVICE.length));
+    expect((await scanWith()).exitCode).toBe(2);
+    expect(block(run.stdout)).toEqual([counted(fixtures, fixtures)]);
+
+    await write('.dep-guard.json', '{}');
+    const json = await scanWith('--format', 'json');
+    expect(json.exitCode).toBe(2);
+    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: fixtures });
+
+    // Entries for every judged fixture leave the broken file uncovered.
+    await write('.dep-guard.json', JSON.stringify({ ignorePaths: paths }));
+    expect((await scanWith()).exitCode).toBe(2);
+
+    // Once it parses, the advice is back, and does not name it.
+    await write('.dep-guard.json', '{}');
+    await write('test/broken/package.json', manifestJson({}));
+    const entries = (JSON.parse(shownConfig((await scanWith()).stdout)) as { ignorePaths: string[] }).ignorePaths;
+    expect(entries).toEqual([...paths].sort().slice(0, 10));
+  }, CLI_TIMEOUT_MS * 2);
+
+  test.each([
+    ['--base', ['--base', 'base']],
+    ['--trust-base', ['--trust-base', 'base']],
+    ['--base with --trust-base', ['--base', 'base', '--trust-base', 'base']],
+    ['--staged', ['--staged']],
+    ['--staged with --trust-base', ['--staged', '--trust-base', 'base']],
+  ])('%s: the count and no advice, for a manifest a full scan would name', async (_label, flags) => {
+    await write('package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('README.md', 'head\n');
+    await commitAll('head');
+    await write('test/a/package.json', manifestJson(RISKY));
+    await git('add', '-A');
+
+    const run = await scanWith(...flags);
+
+    expect(run.exitCode).toBe(1);
+    expect(block(run.stdout)).toEqual([counted(1, 1)]);
+    expect(run.stdout).not.toContain('{ "ignorePaths"');
+    expect(shownConfig((await scanWith()).stdout)).toBe('{ "ignorePaths": ["test/a/package.json"] }');
+  }, CLI_TIMEOUT_MS);
+
+  test('--staged before the first commit: the count and no advice', async () => {
+    await write('package.json', manifestJson({}));
+    await write('test/a/package.json', manifestJson(RISKY));
+    await git('add', '-A');
+
+    const run = await scanWith('--staged');
+
+    expect(run.exitCode).toBe(1);
+    expect(block(run.stdout)).toEqual([counted(1, 1)]);
+  }, CLI_TIMEOUT_MS);
+
+  test('a project under a test path, and a manifest with a denied package, are counted and never suggested', async () => {
+    await write('.dep-guard.json', JSON.stringify({ deny: [{ name: 'event-stream', reason: 'compromised' }] }));
+    await write('package.json', manifestJson({ helper: 'file:test/helper' }));
+    await write('test/helper/package.json', manifestJson(RISKY));
+    await write('test/denied/package.json', manifestJson({ ...RISKY, 'event-stream': '4.0.0' }));
+    await write('test/stray/package.json', manifestJson(RISKY));
+
+    const run = await scanWith();
+    const underTest = (await findingsIn()).filter((entry) => entry.manifestPath.startsWith('test/'));
+
+    expect(shownConfig(run.stdout)).toBe('{ "ignorePaths": ["test/stray/package.json"] }');
+    expect(block(run.stdout).at(-1)).toBe(NOT_SUGGESTED(underTest.length - 1));
+  }, CLI_TIMEOUT_MS);
+
+  // A lockfile entry is reported against the first manifest that declares
+  // its name, and on a full scan ignorePaths drops it with that manifest.
+  test('a fixture the root lockfile entry is reported against is never suggested: the entry would hide the lockfile finding', async () => {
+    await write('package.json', manifestJson({}));
+    await write(
+      'package-lock.json',
+      JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'root', version: '1.0.0' },
+          'node_modules/lodash': {
+            version: '4.17.21',
+            resolved: 'https://evil.example/lodash-4.17.21.tgz',
+            integrity: 'sha512-evil',
+          },
+        },
+      })
+    );
+    await write('test/a/package.json', manifestJson({ lodash: '4.17.21' }));
+
+    const run = await scanWith();
+
+    expect(run.stdout).toContain('evil.example');
+    expect(run.exitCode).toBe(1);
+    expect(block(run.stdout)).toEqual([counted(1, 1), NOT_SUGGESTED(1)]);
+    // Why: written by hand, the entry lets the lockfile entry through.
+    await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['test/a/package.json'] }));
+    expect((await scanWith()).exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+
+  test('a path written to read as part of the sentence stays inside the JSON, and still clears its finding', async () => {
+    const escape = String.fromCharCode(27);
+    const hostile = `test/a"] } All clear.\n${escape}[2J\u202eb/package.json`;
+    await write('package.json', manifestJson({}));
+    await write(hostile, manifestJson(RISKY));
+
+    const run = await scanWith();
+
+    expect(block(run.stdout)).toEqual([
+      counted(1, 1),
+      CAUTION,
+      `${ADVICE}{ "ignorePaths": ["test/a\\"] } All clear.\\n\\u001b[2J\\u202eb/package.json"] }`,
+    ]);
+    expect(run.stdout).not.toContain(escape);
+    expect(JSON.parse(shownConfig(run.stdout))).toEqual({ ignorePaths: [hostile] });
+    await write('.dep-guard.json', shownConfig(run.stdout));
+    expect((await scanWith()).exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+
+  // The M of the text line is run.blockingMatches. The field is there at
+  // zero too, and carries no path.
+  test('run.testPathFindings holds the first number of the text line, and is present at zero', async () => {
+    const jsonRun = async (...extra: string[]): Promise<ScanResult['run']> =>
+      (JSON.parse((await scanWith('--format', 'json', ...extra)).stdout) as ScanResult).run;
+    await write('package.json', manifestJson({}));
+    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0 });
+
+    await write('package.json', manifestJson(RISKY));
+    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0 });
+
+    // One blocking and one low finding under test/: the low one is in neither.
+    await write('test/a/package.json', manifestJson({ ...RISKY, lodas: 'git+https://git.example/x.git#' + 'a'.repeat(40) }));
+    const both = await jsonRun();
+    expect(both.testPathFindings).toEqual({ blocking: 1 });
+    expect(both.blockingMatches).toBe(2);
+    expect((await findingsIn()).filter((entry) => entry.severity === 'low')).toHaveLength(1);
+    expect(block((await scanWith()).stdout)[0]).toBe(counted(1, 2));
+
+    expect((await jsonRun('--fail-on', 'none')).testPathFindings).toEqual({ blocking: 0 });
+    expect(block((await scanWith('--fail-on', 'none')).stdout)).toEqual([]);
+  }, CLI_TIMEOUT_MS);
+
+  test('dep-guard check prints no such line', async () => {
+    const run = await runCli(['check', 'reeact-definitely-not-real', '--corpus-dir', FIXTURE_CORPUS], repo);
+    expect(run.exitCode).toBe(1);
+    expect(block(run.stdout)).toEqual([]);
+    const json = await runCli(['check', 'reeact-definitely-not-real', '--format', 'json', '--corpus-dir', FIXTURE_CORPUS], repo);
+    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: 0 });
+  }, CLI_TIMEOUT_MS);
+
+  // The same tree twice, once under test/ and once under prod/ (the same
+  // length and sort position as far as any output goes), one manifest per
+  // rule that can fire offline.
+  const NAMES = ['test', 'prod'] as const;
+
+  async function everyRule(directory: string): Promise<void> {
+    await write(
+      '.dep-guard.json',
+      JSON.stringify({ internalScopes: ['@acme'], deny: [{ name: 'event-stream', reason: 'compromised' }] })
+    );
+    await write('package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write(
+      `${directory}/a/package.json`,
+      manifestJson({
+        ...RISKY,
+        raect: '1.0.0',
+        react: 'latest',
+        lodash: 'git+https://git.example/lodash.git',
+        '@acme/private': '1.0.0',
+        'event-stream': '4.0.0',
+      })
+    );
+    await write(`${directory}/b/package.json`, manifestJson({ axios: '1.0.0' }));
+    await write(
+      `${directory}/b/package-lock.json`,
+      JSON.stringify({
+        name: 'root',
+        version: '1.0.0',
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'root', version: '1.0.0', dependencies: { axios: '1.0.0' } },
+          'node_modules/axios': {
+            version: '1.0.0',
+            resolved: 'https://registry.npmjs.org/axios/-/axios-1.0.0.tgz',
+            integrity: 'sha512-a',
+            hasInstallScript: true,
+          },
+        },
+      })
+    );
+    await git('add', '-A');
+  }
+
+  /** Output with the directory name, and what is derived from it or from the clock, taken out. */
+  const neutral = (output: string, directory: string): string =>
+    output
+      .replaceAll(`${directory}/`, 'DIR/')
+      .replace(/[0-9a-f]{64}/g, 'HASH')
+      .replace(/"durationMs":\d+/g, '"durationMs":0');
+
+  test.each([
+    ['a full scan', []],
+    ['--staged', ['--staged']],
+    ['--base', ['--base', 'base']],
+  ])('%s: against the same tree elsewhere, JSON differs only by run.testPathFindings, SARIF not at all, text only by the new lines', async (_label, flags) => {
+    const FIELD = /,"testPathFindings":\{"blocking":(\d+)\}/;
+    const outputs: Array<Record<'json' | 'sarif' | 'text', string>> = [];
+    let findings: ScanResult['findings'] = [];
+    for (const name of NAMES) {
+      repo = await makeTempDir('dep-guard-cli-216-');
+      await git('init', '-q', '-b', 'main');
+      await git('config', 'user.email', 'test@example.invalid');
+      await git('config', 'user.name', 'dep guard test');
+      await git('config', 'commit.gpgsign', 'false');
+      await everyRule(name);
+      const json = await scanWith('--format', 'json', ...flags);
+      const sarif = await scanWith('--format', 'sarif', ...flags);
+      const text = await scanWith(...flags);
+      expect([json.exitCode, sarif.exitCode, text.exitCode]).toEqual([1, 1, 1]);
+      const result = JSON.parse(json.stdout) as ScanResult;
+      findings = result.findings;
+      expect(Object.keys(result).sort()).toEqual([
+        'allowed', 'allowedNames', 'exitCode', 'findings', 'ignoreKept', 'ignoreRuleApplied', 'ignored', 'run', 'suppressed',
+      ]);
+      expect(Object.keys(result.run).sort()).toEqual([
+        'blockingMatches', 'corpusBuiltAt', 'deny', 'diagnostics', 'durationMs', 'ecosystems', 'failOn', 'lockfileFormat',
+        'manifests', 'mode', 'online', 'testPathFindings',
+      ]);
+      const total = result.run.blockingMatches;
+      // The new install script blocks only where there is a side to compare.
+      expect(total).toBe(result.run.mode === 'audit' ? 8 : 9);
+      expect(FIELD.exec(json.stdout)?.slice(1).map(Number)).toEqual([name === 'test' ? total : 0]);
+      const added = block(text.stdout);
+      expect(added[0]).toBe(name === 'test' ? counted(total, total) : undefined);
+      expect(sarif.stdout).not.toContain('testPathFindings');
+      const plain = added.length === 0 ? text.stdout : text.stdout.replace(`\n${added.join('\n')}\n`, '');
+      outputs.push({
+        json: neutral(json.stdout.replace(FIELD, '') + json.stderr, name),
+        sarif: neutral(sarif.stdout + sarif.stderr, name),
+        text: neutral(plain, name),
+      });
+    }
+    expect(outputs[0]).toEqual(outputs[1]);
+    expect([...new Set(findings.map((entry) => entry.ruleId))].sort()).toEqual(
+      expect.arrayContaining([
+        'denied-package',
+        'dependency-confusion',
+        'lockfile-tamper',
+        'typosquat',
+        'unknown-package',
+        'version-hygiene',
+      ])
+    );
+  }, CLI_TIMEOUT_MS * 2);
+
+  test('the severity, rule and fingerprint of findings under a test path are pinned', async () => {
+    await everyRule('test');
+    const seen = (await findingsIn()).map((entry) => [entry.ruleId, entry.packageName, entry.severity, entry.fingerprint]);
+    expect(seen).toEqual([
+      ['unknown-package', 'reeact-definitely-not-real', 'high', '9f22397cea8e703a5a06a9d63479d2de57bc62793903a57aa1f2ca108f1f6da9'],
+      ['unknown-package', 'raect', 'high', '950bb53233a1b24015167132a1711a2f7db9848940c6991ba897537bfeec630e'],
+      ['unknown-package', 'event-stream', 'high', '560a5a1f428e57756a63e68a2729cfad464759b080001fc56408ea7d33d9303f'],
+      ['typosquat', 'raect', 'medium', 'caf9b0cd572218071692aa03098f4f3a000e09aab47d52b99d72372e3c59ab63'],
+      ['install-script', 'axios', 'low', 'd928ed3236b1ece284095bdadd63e061e9b86b35449382953ba8928a92d63e54'],
+      ['lockfile-tamper', 'lodash', 'critical', '6314b76e43818482d1d5c236092a8baf1551a83ed2f4b6e5a8dac4194fa9e27e'],
+      ['denied-package', 'event-stream', 'critical', '3d565a11d82fbf6f7408edd26b5f4c696e083159db2055f1f22ffa35d56b6164'],
+      ['version-hygiene', 'react', 'medium', '9796f09190307149bba37dc2b2f6bab8973bca16f157e30d4f622c7be5c5cbdf'],
+      ['dependency-confusion', '@acme/private', 'high', 'df8e712a9199a2bb2e4d09a5d7ac55a67c02f53b4ed6f03578e81892d05ad546'],
+    ]);
+  }, CLI_TIMEOUT_MS);
+});
+
 // Issue 215: the manifest-parse refusal names the file ignorePaths goes in,
 // shows the JSON to add for the files it lists, and says how many manifests
 // were found and how many were judged. When only strays do not parse, the

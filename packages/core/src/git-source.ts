@@ -3325,7 +3325,7 @@ function ignorePathsEntryText(relPath: string): string {
   return relPath.trimStart() === relPath ? relPath : `./${relPath}`;
 }
 
-function ignorePathsEntry(relPath: string): string {
+export function ignorePathsEntry(relPath: string): string {
   return JSON.stringify(ignorePathsEntryText(relPath)).replace(
     CONTROL_CHARS,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
@@ -3360,16 +3360,31 @@ function ignorePathsEntry(relPath: string): string {
  * on another side. The matcher's own trimming and "./" handling are
  * checked by asking it whether the entry matches relPath at all.
  */
-function writableAsExactEntry(relPath: string, knownPaths: ReadonlySet<string>): boolean {
-  if (relPath.includes('*')) {
+export function writableAsExactEntry(relPath: string, knownPaths: ReadonlySet<string>): boolean {
+  return entryCoversExactly(relPath, new Set([relPath]), knownPaths);
+}
+
+/**
+ * True when the entry ignorePathsEntry writes for entryPath (a file or a
+ * directory) is read by the matcher as every path in `covered` and no
+ * other path in `knownPaths`, and is not a glob.
+ */
+export function entryCoversExactly(
+  entryPath: string,
+  covered: ReadonlySet<string>,
+  knownPaths: ReadonlySet<string>
+): boolean {
+  if (entryPath.includes('*')) {
     return false;
   }
-  const entry = [ignorePathsEntryText(relPath)];
-  if (matchingIgnoreEntries(relPath, entry).length === 0) {
-    return false;
+  const entry = [ignorePathsEntryText(entryPath)];
+  for (const relPath of covered) {
+    if (matchingIgnoreEntries(relPath, entry).length === 0) {
+      return false;
+    }
   }
   for (const other of knownPaths) {
-    if (other !== relPath && matchingIgnoreEntries(other, entry).length > 0) {
+    if (!covered.has(other) && matchingIgnoreEntries(other, entry).length > 0) {
       return false;
     }
   }
