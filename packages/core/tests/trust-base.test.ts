@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { fingerprintFinding } from '../src/fingerprint.js';
 import { scan, checkSingle } from '../src/scan.js';
 import { DepGuardError } from '../src/types.js';
 
@@ -279,6 +280,42 @@ describe('pull-request mode: a head-side config never takes effect', () => {
     expect(result.trustBase?.proposals).toEqual([
       'baseline changed in this pull request (1 baseline entries added)',
     ]);
+  });
+
+  // Issue 216: the second baseline lookup, for a source accepted while it was
+  // still reported as lockfile-tamper, reads the base ref's baseline like the
+  // first. The entry is on one side only in each half.
+  test('an old lockfile-tamper entry accepts a declared git source from the base baseline and never from the head', async () => {
+    const entry = fingerprintFinding({
+      ruleId: 'lockfile-tamper',
+      severity: 'critical',
+      packageName: 'dep',
+      message: '',
+      manifestPath: 'package.json',
+      details: { signal: 'git-source' },
+    });
+    const declare = (): Promise<void> => write('package.json', manifestJson({ dep: 'github:o/dep' }));
+
+    await makeBase();
+    await declare();
+    await write('.dep-guard.baseline.json', baselineJson([entry]));
+    await commitAll('add a git source and baseline it under the old id');
+    const fromHead = await scanPullRequest();
+    expect(fromHead.findings.map((finding) => finding.ruleId)).toEqual(['non-registry-source']);
+    expect(fromHead.suppressed).toBe(0);
+    expect(fromHead.exitCode).toBe(1);
+
+    await git('checkout', '-q', 'main');
+    await write('.dep-guard.baseline.json', baselineJson([entry]));
+    await commitAll('accept it on the base');
+    await git('checkout', '-q', '-b', 'second');
+    await declare();
+    await write('.dep-guard.baseline.json', baselineJson([]));
+    await commitAll('add the git source, and drop the entry on the head');
+    const fromBase = await scanPullRequest();
+    expect(fromBase.findings).toEqual([]);
+    expect(fromBase.suppressed).toBe(1);
+    expect(fromBase.exitCode).toBe(0);
   });
 
   test('a config the pull request adds where the base had none falls back to defaults', async () => {

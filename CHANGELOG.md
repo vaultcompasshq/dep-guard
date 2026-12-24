@@ -10,16 +10,31 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+This is a minor release, because a rule id is split. A git or url source
+written in a manifest (`package.json`, or a Python requirement or source
+table) is now reported under its own rule id, `non-registry-source`, instead
+of `lockfile-tamper`. The same source read from a lockfile entry stays
+`lockfile-tamper`, at the severity it had. One severity is lowered, and
+entries already accepted in a baseline carry over with nothing to regenerate.
+
+### Changed
+
+- **New rule id `non-registry-source`** for a dependency whose manifest points it at a git or url source instead of the registry. These findings were `lockfile-tamper`, including in a repository with no lockfile. What it means for a consumer (issue 216):
+  - One severity is lowered. On a scan with nothing to compare against (a full scan with no `--base`, or `--staged` before the first commit), a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.
+  - Baselines keep working. An entry recorded under `lockfile-tamper` still accepts the same finding: same package, same manifest, same signal. It does not work the other way, so an entry recorded for `non-registry-source` never accepts a `lockfile-tamper` finding. JSON and SARIF report the new fingerprint, which is the one to record from now on. The lookup for old entries is removed at 1.0.0.
+  - A script or dashboard that filters findings on the rule id `lockfile-tamper` has to add `non-registry-source`, or it stops seeing these. That matters most to one that blocks on the id itself rather than on the exit code.
+  - In SARIF the open `dep-guard/lockfile-tamper` alerts for these sources close and new `dep-guard/non-registry-source` alerts open once. A dismissal of an old alert does not carry over.
+  - `allow` does not clear the new rule and `ignorePaths` does not drop it on a project the base installs, exactly as for `lockfile-tamper`. There is no config key that names a rule id, so no config needs an edit.
+  - When a manifest declares a git or url source and the lockfile resolves the same package from a different repository on the same host, both are now reported, one under each rule. They used to be folded into one finding.
+  - The `coverage:` block, the pre-commit hook's advice (after the next `dep-guard init`) and the docs name the new rule.
+- The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.1, and the README Action example pins the v0.23.1 commit.
+- The guardrails job in CI runs the conductor Action at v1.3.1 (from v1.2.0), and the other family devDependencies move to what that release defaults to: conductor 1.3.1, vault-guard 1.15.4 and intent-guard 1.13.1. Nothing shipped in the package changes.
+- The guardrails job in CI runs the conductor Action at v1.4.0 (from v1.3.1), the conductor devDependency moves to 1.4.0, and the vault-guard devDependency moves to 1.15.5, one patch past the 1.15.4 that conductor 1.4.0 defaults to. intent-guard stays at 1.13.1. Nothing shipped in the package changes.
+
 ### Fixed
 
 - The `manifest-parse` refusal now says what to do and what was skipped. It names the file `ignorePaths` goes in (`.dep-guard.json` at the repository root: on the base branch when the run has a trust base, and in the branch being scanned otherwise, plain `--base` included, which is where the config is read) and shows the JSON to add for the files it lists, for example `{ "ignorePaths": ["test/configCases/broken/package.json"] }`, and it says how many manifests were found and that none of them was judged. Only a path an entry can clear is in that JSON: the root `package.json`, a workspace member, a manifest beside a lockfile and the other projects still stop the scan whatever `ignorePaths` says, and the message still says so. Nor is a path the matcher would read as more than that one file, such as one with a `*` in it: the message says instead that it cannot be written as an exact entry, so fix or rename the file. The advice on each listed file names the same place, so a plain `--base` run and a staged run no longer point at the base branch. When more than ten manifests are broken the JSON covers the ten that are listed. Message only: the refusal still stops the scan with exit 2 and the code `manifest-parse`, `--format json` and `--format sarif` still write nothing to stdout for it, and no finding, fingerprint or JSON field changes. A consumer that parses the text sees new sentences after the list of files, and the changed advice on a listed file under plain `--base` or `--staged` (issue 215, first part).
 - A listed manifest whose path cannot be written as an exact `ignorePaths` entry (it has a `*` in it, or the entry would match another path too) is no longer told to "cover it with ignorePaths" just before the message says it cannot be. Its advice now says to fix the file, on the base branch when the broken copy is there. The advice for every other path, the exit code, which manifests are refused and the counts do not change (issue 215).
-
-### Changed
-
-- The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.1, and the README Action example pins the v0.23.1 commit.
-- The guardrails job in CI runs the conductor Action at v1.3.1 (from v1.2.0), and the other family devDependencies move to what that release defaults to: conductor 1.3.1, vault-guard 1.15.4 and intent-guard 1.13.1. Nothing shipped in the package changes.
-- The guardrails job in CI runs the conductor Action at v1.4.0 (from v1.3.1), the conductor devDependency moves to 1.4.0, and the vault-guard devDependency moves to 1.15.5, one patch past the 1.15.4 that conductor 1.4.0 defaults to. intent-guard stays at 1.13.1. Nothing shipped in the package changes.
 
 ## [0.23.1] - 2026-12-21
 

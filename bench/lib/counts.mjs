@@ -29,6 +29,7 @@ export const RULE_IDS = Object.freeze([
   'typosquat',
   'install-script',
   'lockfile-tamper',
+  'non-registry-source',
   'version-hygiene',
   'dependency-confusion',
   'registered-squat',

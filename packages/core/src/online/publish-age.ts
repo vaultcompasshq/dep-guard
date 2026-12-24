@@ -147,7 +147,7 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
     const version = entryChange.after.version;
     if (version === undefined) {
       // No resolved version to ask the registry about at all -- a git or
-      // url source, say, which lockfile-tamper's own specifier-based
+      // url source, say, which the tamper check's git-source and url-source
       // signals already cover.
       continue;
     }

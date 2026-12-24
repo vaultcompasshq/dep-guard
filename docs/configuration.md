@@ -23,9 +23,11 @@
 ```
 
 Two things worth knowing before you use them. `allow` means "ignore this
-package everywhere" -- it silences every rule except lockfile tampering,
-which is a fact about where bytes come from rather than about the package.
-And `ignorePaths` drops findings before the gate sees them, so a pattern
+package everywhere" -- it silences every rule except the deny list and the
+two about where bytes come from rather than about the package:
+`lockfile-tamper`, and `non-registry-source` for a git or url source a
+manifest declares. To accept one of those, put its fingerprint in
+`.dep-guard.baseline.json`. And `ignorePaths` drops findings before the gate sees them, so a pattern
 broad enough to match everything would switch the tool off; patterns made
 only of wildcards are rejected for that reason.
 
@@ -38,8 +40,8 @@ there, says so in an `ignore-path-project-kept` note, and under
 `--trust-base` is reported as a proposal, since the entry no longer covers
 an installed path. The comparison is the base's own: the trust base on a
 `--trust-base` run, otherwise the `--base` ref, or `HEAD` for `--staged`;
-an audit has none and drops as before. `lockfile-tamper` is never dropped
-on a path the base installs, including an entry that names a lockfile
+an audit has none and drops as before. `lockfile-tamper` and
+`non-registry-source` are never dropped on a path the base installs, including an entry that names a lockfile
 itself. The residual: a directory the base branch already installs under
 an ignored path keeps every other finding dropped, so any pull request can
 add a malicious dependency there and pass, with only the

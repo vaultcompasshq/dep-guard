@@ -86,6 +86,14 @@ function tamperSignals(result: ScanResult, name: string): string[] {
     .map((finding) => String(finding.details?.signal ?? ''));
 }
 
+// Both rules the tamper check raises, each signal with its rule id: a source
+// the manifest declares is non-registry-source.
+function sourceSignals(result: ScanResult, name: string): string[] {
+  return result.findings
+    .filter((finding) => finding.packageName === name && /^(?:git|url)-source/.test(String(finding.details?.signal)))
+    .map((finding) => `${finding.ruleId} ${String(finding.details?.signal)}`);
+}
+
 beforeEach(async () => {
   repo = await mkdtemp(path.join(tmpdir(), 'dep-guard-silent-'));
   tempDirs.push(repo);
@@ -488,7 +496,7 @@ describe('D4: every git spelling npm accepts is classified as git', () => {
       await write('package.json', manifestJson({ lodash: specifier }));
       const result = await scanStaged();
 
-      expect(tamperSignals(result, 'lodash').some((s) => s.startsWith('git-source'))).toBe(true);
+      expect(sourceSignals(result, 'lodash').some((s) => s.startsWith('non-registry-source git-source'))).toBe(true);
       expect(result.exitCode).toBe(1);
     });
   }
@@ -610,7 +618,7 @@ describe('D4: a newly added lockfile entry from a git or non-registry source is 
     );
     const result = await scanStaged();
 
-    expect(tamperSignals(result, 'evil-dep').filter((s) => s.startsWith('git-source'))).toEqual(['git-source']);
+    expect(sourceSignals(result, 'evil-dep')).toEqual(['non-registry-source git-source']);
   });
 
   test('pnpm: a new entry whose resolution is a non-registry tarball', async () => {
@@ -711,9 +719,10 @@ describe('B1: a declared git source does not hide a different source under the s
     await write('package-lock.json', lockWithNestedEvil());
     const result = await scanStaged();
 
-    const signals = tamperSignals(result, 'foo');
-    expect(signals).toContain('url-source:evil.example.com');
-    expect(signals).toContain('git-source');
+    expect(sourceSignals(result, 'foo').sort()).toEqual([
+      'lockfile-tamper url-source:evil.example.com',
+      'non-registry-source git-source',
+    ]);
     expect(result.exitCode).toBe(1);
   });
 

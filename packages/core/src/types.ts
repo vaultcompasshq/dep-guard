@@ -11,6 +11,7 @@ export type RuleId =
   | 'typosquat'
   | 'install-script'
   | 'lockfile-tamper'
+  | 'non-registry-source'
   | 'version-hygiene'
   | 'dependency-confusion'
   | 'registered-squat'

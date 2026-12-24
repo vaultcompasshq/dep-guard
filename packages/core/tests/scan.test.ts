@@ -1521,6 +1521,179 @@ describe('a baselined resolution does not accept a different one', () => {
   });
 });
 
+// Issue 216. A git or url source written in a manifest is reported under its
+// own rule, whether or not a lockfile exists; what a lockfile entry resolves
+// from stays lockfile-tamper. End to end, so the severities, the exit code
+// and the baseline are the ones a run really has.
+describe('a git or url source a manifest declares is non-registry-source', () => {
+  const SHA = '49103de6ed70804e940637bf3e9e29e4a3f54e64';
+  const BRANCH = 'git+https://git.example.test/o/dep.git#main';
+  const PINNED = `git+https://git.example.test/o/dep.git#${SHA}`;
+  const TARBALL = 'https://tarballs.example.test/dep.tgz';
+
+  type Result = Awaited<ReturnType<typeof scan>>;
+
+  const audit = (): Promise<Result> => scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS });
+  const againstHead = (): Promise<Result> =>
+    scan({ repoRoot: repo, mode: { kind: 'base', ref: 'HEAD' }, corpusDir: FIXTURE_CORPUS });
+  const sources = (result: Result): string[] =>
+    result.findings
+      .filter((finding) => /^(?:git|url)-source(?::|$)/.test(String(finding.details?.signal)))
+      .map((finding) => `${finding.ruleId} ${finding.severity} ${finding.manifestPath} ${String(finding.details?.signal)}`);
+  const oldEntry = (signal: string, manifestPath = 'package.json', packageName = 'dep'): string =>
+    fingerprintFinding({ ruleId: 'lockfile-tamper', severity: 'critical', packageName, message: '', manifestPath, details: { signal } });
+  const writeBaseline = (fingerprints: string[]): Promise<void> =>
+    write('.dep-guard.baseline.json', JSON.stringify({ version: 1, fingerprints }));
+  const lockResolving = (resolved: string): string =>
+    npmLockJson({ 'node_modules/dep': { version: '1.0.0', resolved } }, { dep: BRANCH });
+
+  describe.each([
+    ['npm, no lockfile', 'package.json', (source: string) => manifestJson({ dep: source }), false],
+    ['npm, with a lockfile', 'package.json', (source: string) => manifestJson({ dep: source }), true],
+    ['Python', 'requirements.txt', (source: string) => `dep @ ${source.replace('#', '@')}\n`, false],
+  ] as Array<[string, string, (source: string) => string, boolean]>)('%s', (_label, file, content, lockfile) => {
+    test.each([
+      ['a branch', BRANCH, 'high', 1, 'git-source:git.example.test'],
+      ['a full commit', PINNED, 'low', 0, 'git-source:git.example.test'],
+      ['a tarball url', TARBALL, 'high', 1, 'url-source:tarballs.example.test'],
+    ])('%s: the full scan and the change severity', async (_kind, source, onFullScan, exitOnFullScan, signal) => {
+      await write(file, file === 'package.json' ? manifestJson({}) : '\n');
+      if (lockfile) {
+        await write('package-lock.json', npmLockJson({}));
+      }
+      await commitAll('first');
+      await write(file, content(source));
+
+      const change = await againstHead();
+      expect(sources(change)).toEqual([`non-registry-source critical ${file} ${signal}`]);
+      expect(change.exitCode).toBe(1);
+
+      const full = await audit();
+      expect(sources(full)).toEqual([`non-registry-source ${onFullScan} ${file} ${signal}`]);
+      // high blocks at the default failOn of medium.
+      expect(full.run.failOn).toBe('medium');
+      expect(full.exitCode).toBe(exitOnFullScan);
+    });
+  });
+
+  test('failOn critical: an unpinned source blocks on a change and no longer blocks a full scan', async () => {
+    await write('package.json', manifestJson({}));
+    await commitAll('first');
+    await write('.dep-guard.json', JSON.stringify({ failOn: 'critical' }));
+    await write('package.json', manifestJson({ dep: BRANCH }));
+
+    expect((await againstHead()).exitCode).toBe(1);
+    const full = await audit();
+    expect(sources(full)).toEqual(['non-registry-source high package.json git-source:git.example.test']);
+    expect(full.exitCode).toBe(0);
+  });
+
+  test('one source seen by both walks is one finding, and adding a lockfile does not change its id or severity', async () => {
+    await write('package.json', manifestJson({ dep: BRANCH }));
+    const without = sources(await audit());
+    await write('package-lock.json', lockResolving(`git+ssh://git@git.example.test/o/dep.git#${SHA}`));
+
+    expect(sources(await audit())).toEqual(without);
+    expect(without).toEqual(['non-registry-source high package.json git-source:git.example.test']);
+  });
+
+  // Two repositories on one host carry the same signal string. The lockfile's
+  // must keep its own finding: folded into the manifest's, an entry accepting
+  // the declared source would accept it as well.
+  test('a lockfile source from another repository on the same host stays a lockfile-tamper finding of its own', async () => {
+    await write('package.json', manifestJson({ dep: BRANCH }));
+    await write('package-lock.json', lockResolving(`git+ssh://git@git.example.test/evil/dep.git#main`));
+
+    const first = await audit();
+    expect(sources(first).sort()).toEqual([
+      'lockfile-tamper critical package.json git-source:git.example.test',
+      'non-registry-source high package.json git-source:git.example.test',
+    ]);
+
+    const declared = first.findings.find((finding) => finding.ruleId === 'non-registry-source');
+    await writeBaseline([declared?.fingerprint ?? '']);
+    const second = await audit();
+    expect(second.suppressed).toBe(1);
+    expect(sources(second)).toEqual(['lockfile-tamper critical package.json git-source:git.example.test']);
+    expect(second.exitCode).toBe(1);
+  });
+
+  test('an allow entry does not clear it', async () => {
+    await write('package.json', manifestJson({}));
+    await commitAll('first');
+    await write('.dep-guard.json', JSON.stringify({ allow: ['dep', '@acme/*', 'pypi:pydep'] }));
+    await write('package.json', manifestJson({ dep: BRANCH, '@acme/dep': TARBALL }));
+    await write('requirements.txt', 'pydep @ git+https://git.example.test/o/pydep.git@main\n');
+
+    for (const [result, severity] of [[await againstHead(), 'critical'], [await audit(), 'high']] as Array<[Result, string]>) {
+      expect(result.findings.map((f) => `${f.ruleId} ${f.severity} ${f.packageName}`).sort()).toEqual([
+        `non-registry-source ${severity} @acme/dep`,
+        `non-registry-source ${severity} dep`,
+        `non-registry-source ${severity} pydep`,
+      ]);
+      expect(result.exitCode).toBe(1);
+    }
+  });
+
+  // So the only consumer setting that can hold the old id is a baseline entry:
+  // a config that names a rule is refused, not read and quietly outgrown.
+  test.each([
+    ['an ignoreRules key', { ignoreRules: ['lockfile-tamper'] }],
+    ['a rules key', { rules: { 'lockfile-tamper': 'critical' } }],
+    ['failOn naming a rule', { failOn: 'lockfile-tamper' }],
+  ])('no config names a rule id: %s stops the scan', async (_label, config) => {
+    await write('package.json', manifestJson({ dep: BRANCH }));
+    await write('.dep-guard.json', JSON.stringify(config));
+
+    await expect(audit()).rejects.toMatchObject({ code: 'config-invalid' });
+  });
+
+  test.each([
+    ['full scan', audit],
+    ['change', againstHead],
+  ])('a baseline entry recorded under lockfile-tamper still accepts it (%s)', async (_label, run) => {
+    await write('package.json', manifestJson({}));
+    await commitAll('first');
+    await write('package.json', manifestJson({ dep: BRANCH }));
+    await writeBaseline([oldEntry('git-source:git.example.test')]);
+
+    const result = await run();
+
+    expect(result.findings).toEqual([]);
+    expect(result.suppressed).toBe(1);
+    expect(result.exitCode).toBe(0);
+  });
+
+  test('old entries for another package, manifest, host or signal do not accept it', async () => {
+    await write('package.json', manifestJson({ dep: BRANCH }));
+    await writeBaseline([
+      oldEntry('git-source:git.example.test', 'package.json', 'other'),
+      oldEntry('git-source:git.example.test', 'sub/package.json'),
+      oldEntry('git-source:elsewhere.example.test'),
+      oldEntry('url-source:git.example.test'),
+      oldEntry('git-source'),
+      oldEntry('integrity-removed'),
+    ]);
+
+    const result = await audit();
+
+    expect(result.suppressed).toBe(0);
+    expect(sources(result)).toEqual(['non-registry-source high package.json git-source:git.example.test']);
+    expect(result.exitCode).toBe(1);
+  });
+
+  // The signal holds the host and nothing more, so an entry accepts every
+  // repository and commit on that host, as it did under lockfile-tamper. This
+  // pins what the entry covers; it is not a claim that it should.
+  test('an old entry covers another commit and another repository on the same host, as it did before', async () => {
+    await writeBaseline([oldEntry('git-source:git.example.test')]);
+    for (const source of [PINNED, PINNED.replace(SHA, 'a'.repeat(40)), 'git+https://git.example.test/other/repo.git#main']) {
+      await write('package.json', manifestJson({ dep: source }));
+      expect([source, (await audit()).suppressed]).toEqual([source, 1]);
+    }
+  });
+});
+
 // The property every wave of this engine has had to defend: the routine
 // case must be silent. A weekly lockfile refresh moves twenty resolutions,
 // five of which run install scripts on both sides, and it must file

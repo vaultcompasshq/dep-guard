@@ -133,7 +133,9 @@ export function renderCoverageLines(result: ScanResult): string[] {
   const lines: string[] = [];
 
   if (npm.manifests > 0 && npm.lockfile !== 'not-applicable') {
-    const ran = ['unknown-package', 'typosquat', 'version-hygiene', 'dependency-confusion'];
+    // non-registry-source reads the manifest, so it ran whatever the
+    // lockfile lines below say.
+    const ran = ['unknown-package', 'typosquat', 'version-hygiene', 'dependency-confusion', 'non-registry-source'];
     const didNot: string[] = [];
     if (npm.lockfile === 'read') {
       // What the two lockfile checks can honestly claim: an audit scan has
@@ -164,8 +166,8 @@ export function renderCoverageLines(result: ScanResult): string[] {
 
   if (pypi.manifests + pypi.lockfiles > 0) {
     const ran = online
-      ? ['unknown-package (PyPI)', "typosquat against this repository's own Python names", 'tamper for git and url requirements']
-      : ["typosquat against this repository's own Python names", 'tamper for git and url requirements'];
+      ? ['unknown-package (PyPI)', "typosquat against this repository's own Python names", 'non-registry-source']
+      : ["typosquat against this repository's own Python names", 'non-registry-source'];
     const didNot: string[] = [];
     if (!online) {
       didNot.push('unknown-package (it needs --online; no PyPI corpus ships)');

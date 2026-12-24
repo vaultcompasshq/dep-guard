@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { loadBaseline } from './baseline.js';
+import { baselineAccepts, loadBaseline } from './baseline.js';
 import { confusionCheck } from './checks/confusion.js';
 import { hygieneCheck } from './checks/hygiene.js';
 import { installScriptCheck } from './checks/install-script.js';
@@ -51,6 +51,7 @@ import {
 } from './git-source.js';
 import type { ScanMode } from './git-source.js';
 import { matchingIgnoreEntries, normalizeIgnorePattern } from './ignore-paths.js';
+import { isSourceOfBytesFinding } from './source-rules.js';
 import {
   assertBaseNotHeadUnderTrustBase,
   loadConfigAtRef,
@@ -403,8 +404,9 @@ export interface ScanResult {
   ignored: number; // count removed by config.ignorePaths, specifically (not the baseline)
   // Findings an ignorePaths entry matched and did not drop, because the
   // change makes their path a project the reference side does not install
-  // that way, or because they are lockfile-tamper findings on a project the
-  // reference side installs (0.16.0). Present at zero on every run.
+  // that way, or because they are lockfile-tamper or non-registry-source
+  // findings on a project the reference side installs (0.16.0). Present at
+  // zero on every run.
   ignoreKept: number;
   // True when the run had a reference side, so that rule applied: --base,
   // --trust-base, or --staged with a committed HEAD. False on an audit, a
@@ -1491,8 +1493,8 @@ export function applyPathFilters(
         if (missing.length > 0) {
           keep = { position: positionTextOf(missing) };
           keptByAnchor.set(anchor, (keptByAnchor.get(anchor) ?? 0) + 1);
-        } else if (raw.ruleId === 'lockfile-tamper') {
-          // allow never covers lockfile-tamper either (checks/allow.ts).
+        } else if (isSourceOfBytesFinding(raw)) {
+          // allow never covers these either (checks/allow.ts).
           keep = { position: positionTextOf(judgedReasonsOf(judged, anchor)) };
         }
       }
@@ -1512,7 +1514,7 @@ export function applyPathFilters(
     }
     // The baseline, before the merge below (lockfilePath is not part of a
     // fingerprint, so merging cannot move one).
-    if (baseline.has(fingerprintFinding(raw))) {
+    if (baselineAccepts(baseline, raw)) {
       suppressed += 1;
       continue;
     }
