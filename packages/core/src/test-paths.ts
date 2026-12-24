@@ -6,7 +6,7 @@ import type { FailOn, Finding } from './types.js';
 
 // How many blocking findings sit under a test or fixture path, and, on a
 // full scan, which ignorePaths entries would exclude them (issue 216). It
-// decides lines of text and the two counts in run.testPathFindings, nothing
+// decides lines of text and the count in run.testPathFindings, nothing
 // else: a manifest under test/ is installed by the project's own test job,
 // and whoever opens a pull request chooses the path, so no severity, verdict
 // or finding depends on it.
@@ -57,6 +57,8 @@ export interface TestPathExclusions {
 }
 
 export interface TestPathReport extends TestPathCounts {
+  // run.blockingMatches, the M of the text report's "N of M".
+  blockingMatches: number;
   // Null on every run that is not a full scan, and on one that left a
   // manifest unjudged.
   exclusions: TestPathExclusions | null;
@@ -68,19 +70,14 @@ function blockingUnderTestPaths(findings: readonly Finding[], failOn: FailOn): F
 
 /**
  * run.testPathFindings: how many of the run's blocking findings are under a
- * test or fixture path (`blocking`), of how many blocking findings in all
- * (`total`). The text report's "N of M" is these two numbers.
+ * test or fixture path. How many there are in all is run.blockingMatches.
  */
 export interface TestPathCounts {
   blocking: number;
-  total: number;
 }
 
 export function countTestPathFindings(findings: readonly Finding[], failOn: FailOn): TestPathCounts {
-  return {
-    blocking: blockingUnderTestPaths(findings, failOn).length,
-    total: findings.filter((finding) => isBlocking(finding, failOn)).length,
-  };
+  return { blocking: blockingUnderTestPaths(findings, failOn).length };
 }
 
 /**
@@ -175,18 +172,26 @@ function directoryEntries(
 }
 
 // Kept beside the result and not on it: the JSON output is the result object
-// printed as it is. It carries the two counts, never the advice or a path.
+// printed as it is. It carries the count, never the advice or a path.
 const exclusionsOf = new WeakMap<ScanResult, TestPathExclusions>();
 
 export function recordTestPathExclusions(result: ScanResult, exclusions: TestPathExclusions): void {
   exclusionsOf.set(result, exclusions);
 }
 
-/** Null when no blocking finding is under a test or fixture path. */
+/**
+ * What the text report says, read from the run's own fields and never
+ * counted again, so the text and the JSON cannot disagree. Null when the
+ * count is zero, or when a result built by hand has none.
+ */
 export function testPathReport(result: ScanResult): TestPathReport | null {
-  const counts = countTestPathFindings(result.findings, result.run.failOn);
-  if (counts.blocking === 0) {
+  const { testPathFindings, blockingMatches } = result.run;
+  if (testPathFindings === undefined || testPathFindings.blocking === 0) {
     return null;
   }
-  return { ...counts, exclusions: exclusionsOf.get(result) ?? null };
+  return {
+    blocking: testPathFindings.blocking,
+    blockingMatches,
+    exclusions: exclusionsOf.get(result) ?? null,
+  };
 }

@@ -475,10 +475,10 @@ export interface ScanResult {
     // entries it applied. Absent otherwise, so a run without a list
     // serialises exactly as it did before the list existed.
     deny?: { entries: number };
-    // How many blocking findings are under a test or fixture path, of how
-    // many blocking findings in all (test-paths.ts). A count only: nothing
-    // is judged differently there. scan() and check always set it, at zero
-    // too; optional in the type only so a result built by hand need not.
+    // How many of the blockingMatches are under a test or fixture path
+    // (test-paths.ts). A count only: nothing is judged differently there.
+    // scan() and check always set it, at zero too; optional in the type only
+    // so a result built by hand need not.
     testPathFindings?: TestPathCounts;
   };
   // 0 or 1 from the gate; 2 only for run.couldNotRun. Every other

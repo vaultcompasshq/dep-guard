@@ -1183,9 +1183,10 @@ describe('a first run with no corpus built yet', () => {
 
 describe('blocking findings under test and fixture paths are counted, and nothing else changes (issue 216)', () => {
   const RISKY = { 'reeact-definitely-not-real': '1.0.0' };
-  const ADVICE =
-    '  To exclude the ones on manifests dep-guard does not count as installed projects, add to "ignorePaths" in ' +
-    '.dep-guard.json at the repository root: ';
+  const CAUTION =
+    '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding one ' +
+    'stops every check on it.';
+  const ADVICE = '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ';
   const NOT_SUGGESTED = (count: number): string =>
     `  No entry is suggested for ${count} of these findings: each is on an installed project or a lockfile, on a ` +
     'manifest that a denied package or a lockfile entry is reported against, or on a path an entry cannot name exactly.';
@@ -1221,6 +1222,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     expect(run.exitCode).toBe(1);
     expect(block(run.stdout)).toEqual([
       counted(3, 5),
+      CAUTION,
       `${ADVICE}{ "ignorePaths": ["pkg/fixtures/b/package.json", "test/a/package.json"] }`,
     ]);
 
@@ -1241,6 +1243,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
 
     expect(block(run.stdout)).toEqual([
       counted(11, 11),
+      CAUTION,
       `${ADVICE}{ "ignorePaths": ["test"] }`,
       '  This also drops findings for files added there later.',
     ]);
@@ -1271,7 +1274,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     await write('.dep-guard.json', '{}');
     const json = await scanWith('--format', 'json');
     expect(json.exitCode).toBe(2);
-    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: fixtures, total: fixtures });
+    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: fixtures });
 
     // Entries for every judged fixture leave the broken file uncovered.
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: paths }));
@@ -1374,6 +1377,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
 
     expect(block(run.stdout)).toEqual([
       counted(1, 1),
+      CAUTION,
       `${ADVICE}{ "ignorePaths": ["test/a\\"] } All clear.\\n\\u001b[2J\\u202eb/package.json"] }`,
     ]);
     expect(run.stdout).not.toContain(escape);
@@ -1382,26 +1386,26 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     expect((await scanWith()).exitCode).toBe(0);
   }, CLI_TIMEOUT_MS);
 
-  // `total` is every blocking finding of the run, wherever it is: the M of
-  // the text line. The field is there at zero too, and carries no path.
-  test('run.testPathFindings holds the two numbers of the text line, and is present at zero', async () => {
+  // The M of the text line is run.blockingMatches. The field is there at
+  // zero too, and carries no path.
+  test('run.testPathFindings holds the first number of the text line, and is present at zero', async () => {
     const jsonRun = async (...extra: string[]): Promise<ScanResult['run']> =>
       (JSON.parse((await scanWith('--format', 'json', ...extra)).stdout) as ScanResult).run;
     await write('package.json', manifestJson({}));
-    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0, total: 0 });
+    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0 });
 
     await write('package.json', manifestJson(RISKY));
-    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0, total: 1 });
+    expect((await jsonRun()).testPathFindings).toEqual({ blocking: 0 });
 
     // One blocking and one low finding under test/: the low one is in neither.
     await write('test/a/package.json', manifestJson({ ...RISKY, lodas: 'git+https://git.example/x.git#' + 'a'.repeat(40) }));
     const both = await jsonRun();
-    expect(both.testPathFindings).toEqual({ blocking: 1, total: 2 });
+    expect(both.testPathFindings).toEqual({ blocking: 1 });
     expect(both.blockingMatches).toBe(2);
     expect((await findingsIn()).filter((entry) => entry.severity === 'low')).toHaveLength(1);
     expect(block((await scanWith()).stdout)[0]).toBe(counted(1, 2));
 
-    expect((await jsonRun('--fail-on', 'none')).testPathFindings).toEqual({ blocking: 0, total: 0 });
+    expect((await jsonRun('--fail-on', 'none')).testPathFindings).toEqual({ blocking: 0 });
     expect(block((await scanWith('--fail-on', 'none')).stdout)).toEqual([]);
   }, CLI_TIMEOUT_MS);
 
@@ -1410,7 +1414,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     expect(run.exitCode).toBe(1);
     expect(block(run.stdout)).toEqual([]);
     const json = await runCli(['check', 'reeact-definitely-not-real', '--format', 'json', '--corpus-dir', FIXTURE_CORPUS], repo);
-    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: 0, total: 1 });
+    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: 0 });
   }, CLI_TIMEOUT_MS);
 
   // The same tree twice, once under test/ and once under prod/ (the same
@@ -1470,7 +1474,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     ['--staged', ['--staged']],
     ['--base', ['--base', 'base']],
   ])('%s: against the same tree elsewhere, JSON differs only by run.testPathFindings, SARIF not at all, text only by the new lines', async (_label, flags) => {
-    const FIELD = /,"testPathFindings":\{"blocking":(\d+),"total":(\d+)\}/;
+    const FIELD = /,"testPathFindings":\{"blocking":(\d+)\}/;
     const outputs: Array<Record<'json' | 'sarif' | 'text', string>> = [];
     let findings: ScanResult['findings'] = [];
     for (const name of NAMES) {
@@ -1496,7 +1500,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
       const total = result.run.blockingMatches;
       // The new install script blocks only where there is a side to compare.
       expect(total).toBe(result.run.mode === 'audit' ? 8 : 9);
-      expect(FIELD.exec(json.stdout)?.slice(1).map(Number)).toEqual([name === 'test' ? total : 0, total]);
+      expect(FIELD.exec(json.stdout)?.slice(1).map(Number)).toEqual([name === 'test' ? total : 0]);
       const added = block(text.stdout);
       expect(added[0]).toBe(name === 'test' ? counted(total, total) : undefined);
       expect(sarif.stdout).not.toContain('testPathFindings');

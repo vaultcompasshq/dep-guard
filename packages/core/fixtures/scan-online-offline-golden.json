@@ -121,7 +121,7 @@
       },
       "go": { "files": 0 }
     },
-    "testPathFindings": { "blocking": 0, "total": 3 }
+    "testPathFindings": { "blocking": 0 }
   },
   "exitCode": 1
 }

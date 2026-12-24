@@ -358,7 +358,7 @@ function renderDiagnosticLines(result: ScanResult): string[] {
  * as part of a sentence.
  */
 export function renderTestPathLines(report: TestPathReport): string[] {
-  const lines = [`${report.blocking} of ${report.total} blocking findings are under test or fixture paths.`];
+  const lines = [`${report.blocking} of ${report.blockingMatches} blocking findings are under test or fixture paths.`];
   const { exclusions } = report;
   if (exclusions === null) {
     return lines;
@@ -366,8 +366,10 @@ export function renderTestPathLines(report: TestPathReport): string[] {
   const { entries, directories, manifests, notSuggested } = exclusions;
   if (entries.length > 0) {
     lines.push(
-      '  To exclude the ones on manifests dep-guard does not count as installed projects, add to "ignorePaths" in ' +
-        `.dep-guard.json at the repository root: { "ignorePaths": [${entries.join(', ')}] }`
+      '  dep-guard cannot tell whether anything installs from the manifests the entries below cover, and excluding ' +
+        'one stops every check on it.',
+      '  To exclude them, add to "ignorePaths" in .dep-guard.json at the repository root: ' +
+        `{ "ignorePaths": [${entries.join(', ')}] }`
     );
     if (directories) {
       lines.push('  This also drops findings for files added there later.');

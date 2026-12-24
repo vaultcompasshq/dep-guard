@@ -65,8 +65,9 @@ export { isBlocking } from './gate.js';
 // is backward compatible; see the note at the top of this file.
 export { sanitizeText } from './text.js';
 // What the CLI's text report says about blocking findings under test and
-// fixture paths. The two counts are run.testPathFindings; the exclusions are
-// not a field of ScanResult, so the JSON does not carry them.
+// fixture paths. The counts are run.testPathFindings and run.blockingMatches;
+// the exclusions are not a field of ScanResult, so the JSON does not carry
+// them.
 export { testPathReport } from './test-paths.js';
 export type { TestPathCounts, TestPathExclusions, TestPathReport } from './test-paths.js';
 export { DepGuardError } from './types.js';

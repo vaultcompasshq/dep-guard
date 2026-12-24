@@ -1,6 +1,6 @@
 import type { ParsedManifest } from '../src/manifest.js';
 import type { ProjectClassification, ProjectReason } from '../src/state.js';
-import { testDirectoryOf, testPathExclusions } from '../src/test-paths.js';
+import { countTestPathFindings, testDirectoryOf, testPathExclusions } from '../src/test-paths.js';
 import type { Finding, Severity } from '../src/types.js';
 
 type Args = Parameters<typeof testPathExclusions>[0];
@@ -95,6 +95,21 @@ describe('which paths are test or fixture paths', () => {
 
   test('the shortest directory is the one named', () => {
     expect(testDirectoryOf('a/test/b/fixtures/package.json')).toBe('a/test');
+  });
+});
+
+describe('run.testPathFindings', () => {
+  test('one number: blocking findings only, and only under the listed directory names', () => {
+    const findings = [
+      finding('test/a/package.json'),
+      finding('pkg/__fixtures__/b/package.json', { severity: 'critical' }),
+      finding('test/c/package.json', { severity: 'low' }),
+      finding('playground/d/package.json'),
+      finding('src/contest/package.json'),
+    ];
+    expect(countTestPathFindings(findings, 'medium')).toEqual({ blocking: 2 });
+    expect(countTestPathFindings(findings, 'none')).toEqual({ blocking: 0 });
+    expect(countTestPathFindings([], 'medium')).toEqual({ blocking: 0 });
   });
 });
 

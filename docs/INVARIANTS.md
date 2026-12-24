@@ -6195,15 +6195,16 @@ findings are under such a path, and nothing else reads that fact.
   `templates` are left out because people install in them.
 - **What is counted.** Findings `isBlocking` accepts at the run's `failOn`,
   over the run's own `blockingMatches`. A finding below the threshold is not.
-- **Two numbers in JSON, never the advice.** `buildResult` sets
+- **One number in JSON, never the advice.** `buildResult` sets
   `run.testPathFindings` on every run, `check` included, at zero too:
-  `blocking` is the count above and `total` every blocking finding of the
-  run. `countTestPathFindings` computes both, and the text line prints what
-  the same function returns. The entries are held beside the result
+  `blocking` is the count above, from `countTestPathFindings`. The text line
+  reads that field and `run.blockingMatches` for its "N of M" and counts
+  nothing itself (`testPathReport`), so the two outputs cannot disagree; a
+  result without the field gets no line. The entries are held beside the result
   (`recordTestPathExclusions`), not on it, since the JSON output is the
   result object as it is. For the same tree under `test/` and elsewhere, the
   path and what is hashed from it aside, the JSON differs by that one field
-  and the SARIF not at all: SARIF does not carry the counts.
+  and the SARIF not at all: SARIF does not carry the count.
 - **Advice only with no comparison side.** `scan` records entries only when
   the mode is `audit` and there is no trust base. Neither half is enough:
   `--trust-base` alone keeps the mode `audit`, and a staged run with no
@@ -6221,6 +6222,11 @@ findings are under such a path, and nothing else reads that fact.
   uses, and stands last on its line. Everything else is counted in one
   sentence. When a subdirectory scan could not read an input that decides the
   projects, nothing gets one.
+- **An entry is not a judgment that nothing installs the manifest.** A
+  `tests/package.json` with no lockfile beside it, which a test job installs,
+  passes every condition above. So the line before the JSON says that
+  dep-guard cannot tell whether anything installs from these manifests, and
+  that excluding one stops every check on it.
 - **Why a lockfile entry rules a manifest out.** `attributeLockNames` in
   `delta.ts` reports a lockfile entry against the first manifest that declares
   its name, which can be a fixture. On an audit `ignorePaths` drops that
