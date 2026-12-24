@@ -1791,11 +1791,27 @@ interface HeldRun {
  *   a head could otherwise delete the lockfile beside a project, or its
  *   workspace entry, and have its broken manifest treated as a stray.
  *
+ * - A project manifest the trust base has is at no path on the judged side
+ *   while a manifest there could not be read. The check above goes by path,
+ *   so it cannot tell a project the change moved from a new stray: a head
+ *   could move a project, drop its lockfile and break it. When a manifest is
+ *   unreadable and a trust-base project is gone in one change the run does
+ *   not guess. Nothing is read from the unreadable file for this, and a
+ *   project deleted with every manifest readable never reaches here, since
+ *   there is then no hold.
+ *
  * A trust base whose projects could not be read counts every path as one.
  */
 function stopIfTrustBaseForbids(
   held: HeldRun,
-  sides: { trustBaseRef: string; baseSideIsTrustBase: boolean; trusted: ProjectClassification; prefix: string }
+  sides: {
+    trustBaseRef: string;
+    baseSideIsTrustBase: boolean;
+    trusted: ProjectClassification;
+    // The judged side's own classification, for the manifests it lists.
+    judged: ProjectClassification | undefined;
+    prefix: string;
+  }
 ): void {
   const hold = held.hold;
   if (hold === null) {
@@ -1819,6 +1835,23 @@ function stopIfTrustBaseForbids(
           `"${sides.trustBaseRef}".`
       );
     }
+  }
+  // Reached only with the trust base's projects known (cannotTell stopped
+  // above) and at least one manifest not judged. A position is a project
+  // the trust base has only when that ref lists the file: the root
+  // package.json has a position whether or not it exists.
+  const onTrustBase = sides.trusted.manifestPaths;
+  const onJudged = sides.judged?.manifestPaths;
+  const gone = [...(positions?.keys() ?? [])]
+    .filter((relPath) => onTrustBase?.has(relPath) === true && onJudged?.has(relPath) !== true)
+    .sort();
+  if (hold.notJudged.length > 0 && gone.length > 0) {
+    stop(
+      `${hold.stopMessage} The other manifests were not judged either, because a manifest could not be read and ` +
+        `a project manifest the trust base "${sides.trustBaseRef}" has is gone from this tree (${gone[0]}` +
+        `${gone.length > 1 ? ` and ${gone.length - 1} more` : ''}). A project that was moved cannot be told from ` +
+        'a new stray, so the rest is not judged: fix the file or restore the project.'
+    );
   }
 }
 
@@ -2063,6 +2096,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
       trustBaseRef: controls.ref,
       baseSideIsTrustBase: trustState !== null && trustState === statePair.before,
       trusted: referenceProjects ?? EMPTY_PROJECTS,
+      judged: statePair.after.projects,
       prefix,
     });
   }

@@ -342,6 +342,65 @@ describe('dep-guard scan: a lockfile downgrade is could-not-run at the CLI', () 
   }, CLI_TIMEOUT_MS);
 });
 
+// A project the trust base has, moved to a new path with its lockfile gone
+// and its JSON broken, is not a stray the rest can be judged around: the run
+// stops with nothing on stdout, whatever the format and the comparison flags.
+describe('a broken manifest and a trust-base project gone in one change, at the CLI', () => {
+  async function makeMovedAndBrokenPullRequest(): Promise<void> {
+    await write('package.json', manifestJson({}));
+    await mkdir(path.join(repo, 'apps', 'x'), { recursive: true });
+    await write('apps/x/package.json', manifestJson({}));
+    await write('apps/x/package-lock.json', lockJson({}));
+    await commitAll('base state');
+    await git('checkout', '-q', '-b', 'feature');
+    await write('README.md', 'later\n');
+    await commitAll('an unrelated commit, so the trust base is not HEAD on the staged run');
+    await rm(path.join(repo, 'apps'), { recursive: true });
+    await mkdir(path.join(repo, 'test', 'x'), { recursive: true });
+    await write('test/x/package.json', '{\nNOPE\n');
+  }
+  const comparisons: Array<[string, string[]]> = [
+    ['--trust-base alone', ['--trust-base', 'main']],
+    ['--base with --trust-base', ['--base', 'main', '--trust-base', 'main']],
+    ['--staged with --trust-base', ['--staged', '--trust-base', 'main']],
+  ];
+
+  test.each(comparisons)('%s: exit 2, manifest-parse on stderr, and no report in text, JSON or SARIF', async (label, flags) => {
+    await makeMovedAndBrokenPullRequest();
+    if (label.startsWith('--staged')) {
+      await git('add', '-A');
+    } else {
+      await commitAll('move the project and break it');
+    }
+
+    for (const format of ['text', 'json', 'sarif']) {
+      const run = await runCli(['scan', ...flags, '--format', format, '--corpus-dir', FIXTURE_CORPUS]);
+
+      expect(run.exitCode).toBe(2);
+      expect(run.stdout).toBe('');
+      expect(run.stderr).toContain('test/x/package.json (judged side)');
+      expect(run.stderr).toContain(
+        'a manifest could not be read and a project manifest the trust base "main" has is gone from this tree ' +
+          '(apps/x/package.json).'
+      );
+      expect(run.stderr).toContain('fix the file or restore the project. (manifest-parse)');
+    }
+  }, 3 * CLI_TIMEOUT_MS);
+
+  test('control: the same broken file with the project still in place has the rest judged, in JSON', async () => {
+    await makeMovedAndBrokenPullRequest();
+    await git('checkout', '-q', '--', 'apps');
+    await commitAll('add a broken stray');
+
+    const run = await runCli(['scan', '--trust-base', 'main', '--format', 'json', '--corpus-dir', FIXTURE_CORPUS]);
+
+    expect(run.exitCode).toBe(2);
+    const result = JSON.parse(run.stdout) as ScanResult;
+    expect(result.run.couldNotRun?.code).toBe('manifest-parse');
+    expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: ['test/x/package.json'] });
+  }, CLI_TIMEOUT_MS);
+});
+
 // H1 at the CLI (docs/design/2026-10-18-head-defined-projects-and-ignore-paths.md,
 // section 7, "the CLI case"): a pull request that wires a directory the base
 // ignores into the install keeps its findings, in every output format.

@@ -407,6 +407,8 @@ being judged, whatever their ecosystem:
 ```
 
 `ignored` counts those that did not parse and that `ignorePaths` covers.
+`notJudged.count` is exact. `notJudged.paths` is sorted and lists the first
+100 paths at most, so read the count, not the length of the list.
 When `notJudged.count` is not 0 the run exits 2 with `run.couldNotRun` code
 `manifest-parse`, and the findings are for the judged manifests only. No
 online check runs on such a run, whatever the flags and the config say: a
