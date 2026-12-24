@@ -1374,7 +1374,9 @@ Manifests that do not parse (0.15.0; design
   whose entry also matches another manifest, failure or lockfile path on a
   loaded side, such as one under a directory of that name. When one is left
   out the error says, in one fixed sentence, that it cannot be written as an
-  exact entry. The message names where the config is read, as `scan.ts`
+  exact entry, and the advice on that file says only to fix it (on the base
+  branch for a comparison side), not to cover it with `ignorePaths`. The
+  message names where the config is read, as `scan.ts`
   reads it: the trust base on a run with `--trust-base` (with or without
   `--base`), and the tree being scanned otherwise, plain `--base` and
   `--staged` included; the per-file advice follows the same rule. Each entry is the exact path

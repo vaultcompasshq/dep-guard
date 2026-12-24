@@ -3408,6 +3408,7 @@ function settleParseFailures(
   const fatal: Array<{ sideOrder: number; rank: number; path: string; entry: string }> = [];
   // Paths a project rule makes fatal on some side, which no entry clears.
   const protectedPaths = new Set<string>();
+  const knownPaths = knownPathsOf(ordered);
   ordered.forEach((side, sideOrder) => {
     const notParsed: string[] = [];
     for (const failure of side.failures) {
@@ -3433,16 +3434,22 @@ function settleParseFailures(
         protectedPaths.add(failure.path);
       }
       const sideName = side.role.kind === 'judged' ? 'judged side' : side.role.label;
+      const fix = side.role.kind === 'comparison' ? 'fix the file on the base branch' : 'fix the file';
+      // Where an ignorePaths entry that covers the file would go.
+      const entryGoes =
+        side.role.kind === 'comparison'
+          ? trustBase !== undefined
+            ? ' there'
+            : ' on the branch being scanned'
+          : trustBase !== undefined
+            ? ' on the base branch'
+            : '';
       const tail =
         protection !== null
           ? `${protection.text} is a project and stops the scan whatever ignorePaths says`
-          : side.role.kind === 'comparison'
-            ? trustBase !== undefined
-              ? 'fix the file on the base branch, or cover it with ignorePaths there'
-              : 'fix the file on the base branch, or cover it with ignorePaths on the branch being scanned'
-            : trustBase !== undefined
-              ? 'fix the file, or cover it with ignorePaths on the base branch'
-              : 'fix the file, or cover it with ignorePaths';
+          : writableAsExactEntry(failure.path, knownPaths)
+            ? `${fix}, or cover it with ignorePaths${entryGoes}`
+            : fix;
       const clauses = [classClause(failure), tail].filter((clause): clause is string => clause !== null);
       fatal.push({
         sideOrder,
@@ -3469,7 +3476,6 @@ function settleParseFailures(
   const judged = ordered.find((side) => side.role.kind === 'judged');
   const found = judged === undefined ? judgedFound : judged.state.manifests.length + judged.failures.length;
   const unprotected = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
-  const knownPaths = knownPathsOf(ordered);
   const clearable = unprotected.filter((relPath) => writableAsExactEntry(relPath, knownPaths));
   const where =
     trustBase === undefined

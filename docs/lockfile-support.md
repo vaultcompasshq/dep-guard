@@ -218,7 +218,8 @@ quiet:
   ref. A listed path with a `*` in it, or one that an entry would also
   match other paths by, is never in the JSON: the error says instead that
   one or more listed paths cannot be written as an exact ignorePaths entry,
-  so fix or rename those files.
+  so fix or rename those files. The advice on such a file says to fix it and
+  does not say to cover it with `ignorePaths`.
 
   `dep-guard scan <path>` reads dependencies and lockfile entries under
   that directory and nothing above it. To decide which manifests under it

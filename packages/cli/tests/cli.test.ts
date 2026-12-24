@@ -1298,6 +1298,98 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     expect(run.stderr).toContain(`${HOW}{ "ignorePaths": ["broken/package.json"] } ${SKIPPED} (manifest-parse)\n`);
   }, CLI_TIMEOUT_MS);
 
+  // A path that cannot be written as an exact entry is not told to use one.
+  // The per-file text keeps "fix the file"; every other path is unchanged.
+  const NOT_JSON_WHY =
+    'not valid JSON; some package managers accept JSON with comments, trailing commas or text after ' +
+    'the value, so this file may still install; ';
+
+  test('a path with a * in it is not told to cover it with ignorePaths; an ordinary path beside it is', async () => {
+    await write('package.json', manifestJson({}));
+    await write('broken/package.json', NOT_JSON);
+    await write('fix/*/package.json', NOT_JSON);
+
+    const run = await audit();
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toBe(
+      'dep-guard: 2 manifests do not parse and stop the scan: broken/package.json (judged side): ' +
+        `${NOT_JSON_REASON} | fix/*/package.json (judged side): ${NOT_JSON_WHY}fix the file. ` +
+        '3 manifests were found and none of them was judged. ' +
+        `${HOW}{ "ignorePaths": ["broken/package.json"] } ${SKIPPED} (manifest-parse)\n`
+    );
+  }, CLI_TIMEOUT_MS);
+
+  test('a path an entry would match other paths by is not told to cover it with ignorePaths', async () => {
+    await write('package.json', manifestJson({}));
+    await write('d/package.json/package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'd'), { recursive: true });
+    await write('d/package.json', NOT_JSON);
+
+    const run = await scanWith('--base', 'base');
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toBe(
+      'dep-guard: 1 manifest does not parse and stops the scan: d/package.json (judged side): ' +
+        `${NOT_JSON_WHY}fix the file. 2 manifests were found and none of them was judged. ${SKIPPED} (manifest-parse)\n`
+    );
+  }, CLI_TIMEOUT_MS);
+
+  test.each([
+    ['--base', '--base ref'],
+    ['--trust-base', 'trust base'],
+  ])('a * path broken on the %s side is told only to fix it on the base branch', async (flag, label) => {
+    await write('package.json', manifestJson({}));
+    await write('fix/*/package.json', NOT_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'fix'), { recursive: true });
+    await commitAll('head');
+
+    const run = await scanWith(flag, 'base');
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain(
+      `fix/*/package.json (the ${label} "base"): ${NOT_JSON_WHY}fix the file on the base branch. `
+    );
+    expect(run.stderr).not.toContain('cover it with ignorePaths');
+    expect(run.stderr.endsWith(`${SKIPPED} (manifest-parse)\n`)).toBe(true);
+  }, CLI_TIMEOUT_MS);
+
+  test('a * path broken on the judged side of a --trust-base run is told only to fix it', async () => {
+    await write('package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('README.md', 'head\n');
+    await commitAll('head');
+    await write('fix/*/package.json', NOT_JSON);
+
+    const run = await scanWith('--trust-base', 'base');
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain(`fix/*/package.json (judged side): ${NOT_JSON_WHY}fix the file. `);
+    expect(run.stderr).not.toContain('cover it with ignorePaths');
+  }, CLI_TIMEOUT_MS);
+
+  test('an ordinary path broken on the trust base keeps the whole advice', async () => {
+    await write('package.json', manifestJson({}));
+    await write('old/package.json', NOT_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'old'), { recursive: true });
+    await commitAll('head');
+
+    const run = await scanWith('--trust-base', 'base');
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain(
+      `old/package.json (the trust base "base"): ${NOT_JSON_WHY}` +
+        'fix the file on the base branch, or cover it with ignorePaths there. '
+    );
+  }, CLI_TIMEOUT_MS);
+
   test('every path offered, written back, clears exactly those files and no other finding moves', async () => {
     await write('package.json', manifestJson(RISKY));
     await write('other/package.json', manifestJson(RISKY));
