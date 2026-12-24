@@ -223,7 +223,7 @@ describe('typosquat top-name slip: the three slips are medium', () => {
 
 // Omission is not a slip (0.22.0). Each name here is reported by the older
 // rules exactly as it was before the slip rule existed: low, under the rule
-// name and target it always had, with no details.slip and no added sentence.
+// name and target it always had, with no details.slip and no word of a slip.
 describe('typosquat top-name slip: a letter left out is not raised', () => {
   test.each([
     ['lodas', 'lodash'],
@@ -248,6 +248,16 @@ describe('typosquat top-name slip: a letter left out is not raised', () => {
     expect(finding.details).not.toHaveProperty('slip');
     expect(finding.message).toBe(
       `"${name}" is a near-miss of "${target}" (rank ${makeCorpus().topRank(target)}). ` +
+        'This is a resemblance only. dep-guard has no usage data for this name offline. ' +
+        'Confirm the name is the package you meant to install.'
+    );
+  });
+
+  // Issue 217: the sentence belongs to the low message alone.
+  test('a medium slip does not call itself a resemblance only', () => {
+    expect(only('loadsh').message).toBe(
+      '"loadsh" transposes two characters of "lodash" (rank 1). That is one slipped keystroke from one of the ' +
+        '500 most downloaded names, so it is reported at medium. ' +
         'Confirm the name is the package you meant to install.'
     );
   });

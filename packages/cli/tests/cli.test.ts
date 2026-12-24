@@ -440,6 +440,69 @@ describe('dep-guard scan --format text', () => {
     expect(run.stdout).toContain('FAKE');
     expect(run.stdout).toContain('injected-line');
   }, CLI_TIMEOUT_MS);
+
+  // Issue 217. The fingerprints were recorded from the build before the text
+  // report grouped anything and before the low message gained its sentence:
+  // a changed one brings back every baseline entry that accepted it.
+  test('repeated resemblances are one text entry, while JSON, SARIF, the verdict and every fingerprint stay per manifest', async () => {
+    const RECORDED: Array<[string, string, string]> = [
+      ['lodarh', 'p1/package.json', '5cca0592dffc46ae0da2122f583273a32b2cf27777041fcca749eb8f18341df2'],
+      ['lodarh', 'p2/package.json', '199ab931af8532a8fa8d6f977a1abf65d142924ca79c36e405851a8cb95f88cb'],
+      ['lodarh', 'p3/package.json', '347995edda8818d4b7b279fe735fb74c45242b3fab796430a9400fe3c656d5d8'],
+      ['lodarh', 'p4/package.json', 'ac7af0d88f7c1b0a2830818cd761e0c84e1a65b82f91d960748e9d6f27013cb8'],
+      ['lodarh', 'p5/package.json', 'c356909aeceb70be517e4315acb435ec4ebb4ad4482bd4daef4a30e2d382c40d'],
+      ['lodarh', 'p6/package.json', '5802064ae2000f268fbaae6ade1041045fae1eb77c8d9a779818d8f18ddfcfa4'],
+      ['raect', 'p1/package.json', 'a88b62d793ed68afc88d94ee1bc2f461e2f532c36f32b41cff6d37baf874affe'],
+      ['raect', 'p2/package.json', '57dbf4b11b502e9855c3bf962df2836be89585e81e42cc0c934fc7dafb7576d0'],
+    ];
+    const low = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+    for (const dir of low) {
+      const extra: Record<string, string> = dir === 'p1' || dir === 'p2' ? { raect: '1.0.0' } : {};
+      await write(`${dir}/package.json`, manifestJson({ lodarh: '1.0.0', ...extra }));
+    }
+    await write('package.json', manifestJson({}));
+    await commitAll('first');
+
+    const text = await runCli(['scan', '--format', 'text', '--corpus-dir', FIXTURE_CORPUS], repo);
+    const json = await runCli(['scan', '--format', 'json', '--corpus-dir', FIXTURE_CORPUS], repo);
+    const sarif = await runCli(['scan', '--format', 'sarif', '--corpus-dir', FIXTURE_CORPUS], repo);
+
+    const result = JSON.parse(json.stdout.trim()) as ScanResult;
+    const squats = result.findings.filter((finding) => finding.ruleId === 'typosquat');
+    expect(
+      squats.map((finding) => [finding.packageName, finding.manifestPath, finding.fingerprint]).sort()
+    ).toEqual(RECORDED);
+
+    const sarifResults = (JSON.parse(sarif.stdout) as { runs: Array<{ results: Array<Record<string, unknown>> }> }).runs[0]
+      .results;
+    expect(sarifResults.map((entry) => entry.partialFingerprints)).toEqual(
+      result.findings.map((finding) => ({ 'dep-guard/v1': finding.fingerprint }))
+    );
+    expect(sarifResults.map((entry) => entry.message)).toEqual(
+      result.findings.map((finding) => ({ text: finding.message }))
+    );
+
+    const lines = text.stdout.split('\n');
+    const at = lines.findIndex((line) => line.startsWith('  lodarh  [low]  typosquat  '));
+    expect(lines[at - 1]).toBe('LOW (6)');
+    expect(lines[at]).toMatch(/ \(6 findings in 6 manifests\)$/);
+    expect(lines.slice(at + 1, at + 7)).toEqual([
+      ...low.slice(0, 5).map((dir) => `    - ${dir}/package.json`),
+      '    and 1 more (--format json lists every finding)',
+    ]);
+    const medium = lines.findIndex((line) => line.startsWith('  raect  [medium]  typosquat  '));
+    expect(lines[medium - 1]).toBe('MEDIUM (2)');
+    expect(lines.slice(medium + 1, medium + 3)).toEqual(['    - p1/package.json', '    - p2/package.json']);
+
+    // Totals and the verdict count findings, not entries.
+    expect(text.stdout).toContain(
+      `${result.findings.length} finding(s), 0 suppressed, 0 ignored, 0 allowed, ` +
+        `fail-on=medium, blocking=${result.run.blockingMatches}, exit=1`
+    );
+    expect(squats).toHaveLength(8);
+    expect(result.run.blockingMatches).toBe(result.findings.length - 6);
+    expect([text.exitCode, json.exitCode, sarif.exitCode]).toEqual([1, 1, 1]);
+  }, CLI_TIMEOUT_MS * 2);
 });
 
 describe('dep-guard check', () => {

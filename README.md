@@ -219,6 +219,13 @@ once the candidate's own weekly downloads confirm it is genuinely unpopular,
 not merely smaller than an extremely popular target; see
 [Online checks](docs/online-checks.md).
 
+A `low` match says so in its message: "This is a resemblance only. dep-guard
+has no usage data for this name offline." The text report prints a match
+repeated in several manifests once, with the number of findings and up to
+five of the paths, or up to 50 when the findings block. JSON and SARIF list
+every finding, and the counts, the exit code and the baseline work per
+finding. See [Ecosystem coverage](docs/ecosystem-coverage.md) for a sample.
+
 ## Online checks (`--online`)
 
 Online checks: see [docs/online-checks.md](docs/online-checks.md). Five

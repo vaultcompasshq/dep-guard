@@ -6051,7 +6051,7 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
 - **A letter left out is not in the class.** `topNameSlip` returns null for
   a name shorter than its target, so an omission falls through to the older
   rules and is reported as it was before 0.22.0: same rule, same target,
-  low, no `details.slip`, the old message. The reason is the measurement
+  low, no `details.slip`, the low message. The reason is the measurement
   below. A substitution, an insertion of a different character and anything
   two edits away are not slips either.
 - **The bounds.** The target is at least `MIN_TOP_NAME_SLIP_TARGET_LENGTH`
@@ -6179,3 +6179,68 @@ withholding tests beside it in `online-asymmetry.test.ts`, `--online
 escalates a confirmed-unpopular low typosquat match to high` in
 `scan-online.test.ts`, and `U15` and `U15b` in `scan-pypi.test.ts` for the
 budget gate at low and at medium.
+
+## Grouping in the text report never changes machine output or a verdict (issue 217)
+
+A real package that resembles a listed name is reported once per manifest
+that declares it, which in a workspace is the same sentence many times over.
+The text report prints such a repeat as one entry. Nothing else does.
+
+- **Text only.** `groupRepeated` and `renderGroup` in
+  `packages/cli/src/output-text.ts` read the findings and never write to
+  them. JSON and SARIF print every finding, one by one, with its own
+  fingerprint and path, and the section count, the summary count,
+  `blocking=` and the exit code count findings, not entries. A baseline
+  entry therefore still accepts one name in one manifest. One finding per
+  name was rejected for the report's data: the fingerprint includes the
+  manifest path, so it would need either an identity that accepts the name
+  in every future manifest or one that brings an accepted finding back when
+  a manifest is added.
+- **What is grouped.** Only `typosquat` findings that name a target
+  (`resemblanceKey`), and only when severity, name, resembled name and
+  message are all equal. Severity is kept apart by grouping inside one
+  severity section, so a medium is never shown in a low entry. The message
+  is part of the key because an entry prints one message: "It arrived only
+  through the lockfile" is not said of a manifest that declares the name.
+  The values are compared raw, so two names that look alike only once
+  `sanitizeText` has cleaned them stay two entries.
+- **What an entry says.** The usual finding line, ending in how many
+  findings it stands for and in how many manifests, then its paths in
+  code-unit order, then a count of the rest and the option that lists them
+  all (`--format json`). It lists up to `MAX_LISTED_GROUP_LOCATIONS` (5)
+  paths, or up to `MAX_LISTED_BLOCKING_GROUP_LOCATIONS` (50) when the
+  findings block, because the hook and a CI log are text and whoever is
+  blocked needs every path from that run. Blocking is `isBlocking` at
+  `run.failOn`, the gate's own answer, never the severity alone. A lockfile
+  a finding is anchored on counts as a manifest there, as it does in the
+  finding's own `manifestPath`. A finding that repeats nowhere prints the
+  line it always did. An entry stands where its first finding stood.
+- **A path cannot write the report's own lines.** Names, messages and paths
+  go through `sanitizeText`, so none of them starts a line. Each listed path
+  has a line of its own behind a dash, which the overflow line does not
+  have, and the count is always the end of the entry line, after everything
+  the repository wrote.
+- **The low message says what it is worth.** A low resemblance, npm or
+  Python, carries `RESEMBLANCE_ONLY_NOTE` (`checks/typosquat.ts`): "This is
+  a resemblance only. dep-guard has no usage data for this name offline."
+  It is in the finding's message, so all three formats carry it. No medium
+  or critical message has it. When `applyTyposquatAsymmetry` writes the
+  registry's answer into a finding it takes out the second sentence
+  (`NO_USAGE_DATA_SENTENCE`), which would contradict it, and out of one it
+  raises to high the first as well (`RESEMBLANCE_ONLY_SENTENCE`). A finding
+  the registry gave no answer for keeps both. The message does not enter
+  the fingerprint.
+
+Being a published package is not a reason a name is not reported. The corpus
+records that a name existed on the day it was built and nothing more, and an
+attacker's published package is in it too.
+
+Tests: `repeated resemblance findings are grouped` in `output-text.test.ts`,
+both caps and both sides of the threshold included;
+`repeated resemblances are one text entry, while JSON, SARIF, the verdict and
+every fingerprint stay per manifest` in `cli.test.ts`, whose fingerprints were
+recorded before the change; `a medium slip does not call itself a resemblance
+only` in `typosquat-top-name-slip.test.ts`; `a finding left at low keeps "a
+resemblance only" and drops "no usage data"; one raised to high drops both`
+in `online-asymmetry.test.ts`; `flask declared and flaks added` in
+`scan-pypi.test.ts`.
