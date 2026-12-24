@@ -6,12 +6,15 @@ import { describe, expect, it } from '@jest/globals';
 
 import { ALIAS_SEED } from '../lib/aliases.mjs';
 import {
+  MAX_DOWNLOAD_WEEK_AGE_DAYS,
   NOMINATION_MIN_AGE_DAYS,
   checkNominations,
   isNominableName,
   parseNominations,
   parseRegistryInstant,
   renderNominationLines,
+  renderReviewerNotes,
+  resemblingNames,
 } from '../lib/nominations.mjs';
 import { DEFAULT_DOWNLOAD_FLOOR } from '../lib/top-list.mjs';
 
@@ -384,6 +387,155 @@ describe('a nominated name cannot steer the request', () => {
       expect(fetchImpl.calls).toEqual([]);
     }
   );
+});
+
+describe('the download week has to be a recent one', () => {
+  it('refuses a week that ended years ago, whatever its figure', async () => {
+    const reason = await refusal({
+      downloads: point('some-name', { start: '2019-01-01', end: '2019-01-07', downloads: 20_000 }),
+    });
+    expect(reason).toBe('the downloads answer covers a week ending 2019-01-07, over 10 days ago');
+  });
+
+  it('accepts a week whose last day began exactly 10 days ago and refuses one millisecond more', async () => {
+    // The API gives dates with no time, so the 10 days run from 00:00 UTC on
+    // the last day of the week. The clock is what moves by a millisecond.
+    expect(MAX_DOWNLOAD_WEEK_AGE_DAYS).toBe(10);
+    const downloads = point('some-name', { start: '2026-12-16', end: '2026-12-22' });
+    const atLimit = new Date('2027-01-01T00:00:00.000Z');
+    const at = await check(['some-name'], fakeFetch({ downloads }), { now: atLimit });
+    expect(at.refused).toEqual([]);
+    expect(at.accepted).toHaveLength(1);
+
+    const past = await check(['some-name'], fakeFetch({ downloads }), {
+      now: new Date(atLimit.getTime() + 1),
+    });
+    expect(past.accepted).toEqual([]);
+    expect(past.refused[0].reason).toBe(
+      'the downloads answer covers a week ending 2026-12-22, over 10 days ago'
+    );
+  });
+
+  it('refuses a week that runs backwards', async () => {
+    expect(
+      await refusal({ downloads: point('some-name', { start: '2026-12-22', end: '2026-12-16' }) })
+    ).toBe('the downloads answer does not cover one past week');
+  });
+});
+
+describe('a name has to have something old and something not deprecated to install', () => {
+  it('refuses a name created long ago whose only installable version is 3 days old', async () => {
+    const recent = daysBefore(3);
+    const reason = await refusal({
+      registry: doc('some-name', {
+        'dist-tags': { latest: '3.0.0' },
+        versions: { '3.0.0': {} },
+        time: { created: OLD, '0.0.1': OLD, '1.0.0': OLD, '2.0.0': OLD, '3.0.0': recent },
+      }),
+    });
+    expect(reason).toBe(`oldest version still published ${recent}, not over 366 days ago`);
+  });
+
+  it('accepts the same name once an old version can still be installed, and says which date counted', async () => {
+    const recent = daysBefore(3);
+    const { accepted, refused } = await check(
+      ['some-name'],
+      fakeFetch({
+        registry: doc('some-name', {
+          'dist-tags': { latest: '3.0.0' },
+          versions: { '3.0.0': {}, '0.0.1': {} },
+          time: { created: OLD, '0.0.1': OLD, '3.0.0': recent },
+        }),
+      })
+    );
+    expect(refused).toEqual([]);
+    expect(accepted[0].oldestLiveVersion).toBe(OLD);
+  });
+
+  it('refuses a name whose every installable version is deprecated', async () => {
+    const reason = await refusal({
+      registry: doc('some-name', {
+        versions: { '1.0.0': { deprecated: 'no longer maintained' }, '1.1.0': { deprecated: 'use another' } },
+        time: { created: OLD, '1.0.0': OLD, '1.1.0': OLD },
+      }),
+    });
+    expect(reason).toBe('all versions that can still be installed are deprecated');
+  });
+
+  it('accepts a name with one version that is not deprecated among deprecated ones', async () => {
+    const { accepted, refused } = await check(
+      ['some-name'],
+      fakeFetch({
+        registry: doc('some-name', {
+          versions: {
+            '1.0.0': { deprecated: 'no longer maintained' },
+            '1.1.0': {},
+            '1.2.0': { deprecated: 'broken build' },
+          },
+          time: { created: OLD, '1.0.0': OLD, '1.1.0': OLD, '1.2.0': OLD },
+        }),
+      })
+    );
+    expect(refused).toEqual([]);
+    expect(accepted).toHaveLength(1);
+  });
+
+  it('reads an empty deprecation notice as none, which is how npm withdraws one', async () => {
+    const { accepted } = await check(
+      ['some-name'],
+      fakeFetch({ registry: doc('some-name', { versions: { '1.0.0': { deprecated: '' } } }) })
+    );
+    expect(accepted).toHaveLength(1);
+  });
+
+  it.each([[false], [true], [0], [null], [{ reason: 'x' }], [['x']]])(
+    'refuses a deprecation notice that is %j, not text, even beside a clean version',
+    async (deprecated) => {
+      const reason = await refusal({
+        registry: doc('some-name', {
+          versions: { '1.0.0': {}, '1.1.0': { deprecated } },
+          time: { created: OLD, '1.0.0': OLD, '1.1.0': OLD },
+        }),
+      });
+      expect(reason).toBe('the registry gives a deprecation notice that is not text');
+    }
+  );
+});
+
+describe('what the reviewer is told about an accepted name', () => {
+  const listed = ['react', 'lodash', 'lodas', 'lodahs-extra', 'express'];
+
+  it('finds the listed names one edit or one swap of neighbours away, in list order', () => {
+    expect(resemblingNames('lodahs', listed)).toEqual(['lodash', 'lodas']);
+    expect(resemblingNames('reac', listed)).toEqual(['react']);
+    expect(resemblingNames('expresss', listed)).toEqual(['express']);
+    expect(resemblingNames('rwact', listed)).toEqual(['react']);
+  });
+
+  it('finds none for a name with no neighbour, and never the name itself', () => {
+    expect(resemblingNames('far-away-name', listed)).toEqual([]);
+    expect(resemblingNames('express', listed)).toEqual([]);
+    expect(resemblingNames('lodsah', ['lodahs'])).toEqual([]);
+  });
+
+  it('writes one line a name, sorted, and never turns a neighbour into a refusal', async () => {
+    const result = await check(['lodahs', 'far-away-name', 'express'], fakeFetch());
+    expect(result.refused).toEqual([]);
+    expect(renderReviewerNotes(result, listed)).toEqual([
+      'note express is already on the list',
+      'note express resembles no other name on the list',
+      'note far-away-name resembles no other name on the list',
+      'note lodahs resembles 2 names on the list: lodash, lodas',
+    ]);
+  });
+
+  it('says so when there is no list to compare with, and nothing when nothing was accepted', async () => {
+    const result = await check(['lodahs'], fakeFetch());
+    expect(renderReviewerNotes(result, null)).toEqual([
+      'note there is no list to compare the accepted names with',
+    ]);
+    expect(renderReviewerNotes({ accepted: [], refused: [] }, listed)).toEqual([]);
+  });
 });
 
 describe('parseRegistryInstant', () => {

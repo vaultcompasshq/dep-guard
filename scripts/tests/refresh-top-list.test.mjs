@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,11 @@ const PACKAGES = {
   newcomer: { downloads: 8_000_000, created: YOUNG },
   quiet: { downloads: 9_999, created: OLD },
   unwalked: { downloads: 70_000, created: OLD },
+  // Old and used, but the downloads API answers 503 when asked about it.
+  real: { downloads: 50_000, created: OLD, downloadsStatus: 503 },
+  lodash: { downloads: 8_000_000, created: OLD },
+  // Not "lodahs": that spelling is on the alias list, which refuses it.
+  lodsah: { downloads: 40_000, created: OLD },
 };
 
 function fakeFetch() {
@@ -45,6 +50,9 @@ function fakeFetch() {
       return answer({ error: 'not found' }, 404);
     }
     if (url.startsWith('https://downloads.test/')) {
+      if (known.downloadsStatus !== undefined) {
+        return answer({ error: 'unavailable' }, known.downloadsStatus);
+      }
       return answer({ downloads: known.downloads, ...WINDOW, package: name });
     }
     return answer({
@@ -59,16 +67,20 @@ function fakeFetch() {
   return impl;
 }
 
-function setup({ nominations, candidates = ['popular'], cache } = {}) {
+// `listed` is the list as it stands before the run, when there is one.
+function setup({ nominations, candidates = ['popular'], cache, listed } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'dep-guard-nominations-'));
   const work = path.join(dir, 'work');
   mkdirSync(work);
-  writeFileSync(path.join(work, 'names.txt'), 'popular\nnominee\n@scope/nominee\nnewcomer\nquiet\n');
+  writeFileSync(path.join(work, 'names.txt'), 'popular\nnominee\n@scope/nominee\nnewcomer\nquiet\nreal\nlodash\nlodsah\n');
   if (cache !== undefined) {
     writeFileSync(path.join(work, 'downloads-cache.json'), JSON.stringify({ counts: cache }));
   }
   writeFileSync(path.join(dir, 'candidates.txt'), `${candidates.join('\n')}\n`);
   writeFileSync(path.join(dir, 'nominations.txt'), nominations);
+  if (listed !== undefined) {
+    writeFileSync(path.join(dir, 'out.txt'), `# the list before this run\n${listed.join('\n')}\n`);
+  }
   const args = [
     '--candidates-file', path.join(dir, 'candidates.txt'),
     '--nominations-file', path.join(dir, 'nominations.txt'),
@@ -101,6 +113,16 @@ async function run(args) {
 
 const NOMINATIONS =
   'quiet run 1\nnominee run 1\nnewcomer run 2\n@scope/nominee run 2\nunwalked run 3\nghost run 3\n';
+const ACCEPTABLE = 'nominee run 1\n@scope/nominee run 2\n';
+
+// Every file under the test directory with its bytes, so "wrote nothing"
+// covers the list, the cache (which carries a timestamp) and anything new.
+function snapshot(dir) {
+  return readdirSync(dir, { recursive: true })
+    .sort()
+    .filter((entry) => statSync(path.join(dir, entry)).isFile())
+    .map((entry) => [entry, readFileSync(path.join(dir, entry), 'utf8')]);
+}
 
 describe('--check-nominations', () => {
   it('reports what it would accept and refuse, and writes nothing', async () => {
@@ -121,6 +143,7 @@ describe('--check-nominations', () => {
       'refused "ghost"',
       'refused "newcomer"',
       'refused "quiet"',
+      'note there',
       '',
     ]);
     expect(code).toBe(1);
@@ -137,6 +160,22 @@ describe('--check-nominations', () => {
     expect(second.stdout).toBe(first.stdout);
   });
 
+  it('tells the reviewer which listed names an accepted one resembles, and refuses none for it', async () => {
+    const { args } = setup({
+      nominations: 'lodsah run 4\nnominee run 1\npopular run 5\n',
+      listed: ['popular', 'lodash'],
+    });
+    const { code, stdout } = await run(['--check-nominations', ...args]);
+    expect(code).toBe(0);
+    expect(stdout.split('\n').filter((line) => line.startsWith('note '))).toEqual([
+      'note lodsah resembles 1 name on the list: lodash',
+      'note nominee resembles no other name on the list',
+      'note popular is already on the list',
+      'note popular resembles no other name on the list',
+    ]);
+    expect(stdout).toContain('\naccepted lodsah downloads=40000 ');
+  });
+
   it.each(['--candidates', '--verify'])('does not combine with %s, which writes', async (flag) => {
     const { args } = setup({ nominations: '' });
     const { code, stderr, calls } = await run(['--check-nominations', flag, ...args]);
@@ -147,46 +186,130 @@ describe('--check-nominations', () => {
 });
 
 describe('--verify with nominations', () => {
-  it('lists only a nomination that passed the walk, the floor and the age', async () => {
-    const { args, out } = setup({ nominations: NOMINATIONS });
+  it('lists every nomination and exits 0 when all of them passed the walk, the floor and the age', async () => {
+    const { args, out } = setup({ nominations: ACCEPTABLE });
     expect((await run(['--verify', ...args])).code).toBe(0);
     const { header, names } = parseNameList(readFileSync(out, 'utf8'));
     expect(names).toEqual(['popular', '@scope/nominee', 'nominee']);
     const text = header.join('\n');
     expect(text).toContain('accepted nominee downloads=20000 week=2026-12-16..2026-12-22 created=2017-03-04');
-    expect(text).toContain('refused "newcomer" because first published');
-    expect(text).toContain('refused "unwalked" because the registry walk never saw it');
+    expect(text).toContain('accepted @scope/nominee downloads=30000');
+    expect(text).not.toContain('refused "');
   });
 
   it('writes the same bytes twice for the same answers', async () => {
-    const { args, out } = setup({ nominations: NOMINATIONS });
+    const { args, out } = setup({ nominations: ACCEPTABLE });
     await run(['--verify', ...args]);
     const first = readFileSync(out, 'utf8');
     await run(['--verify', ...args]);
     expect(readFileSync(out, 'utf8')).toBe(first);
   });
 
-  it('holds a refused nomination off the list even when another source names it', async () => {
-    const { args, out } = setup({ nominations: 'newcomer run 2\n', candidates: ['popular', 'newcomer'] });
-    await run(['--verify', ...args]);
-    expect(parseNameList(readFileSync(out, 'utf8')).names).toEqual(['popular']);
+  it('exits 1 and writes nothing when the downloads request for a nomination fails', async () => {
+    const { args, dir } = setup({
+      nominations: 'real run 6\n',
+      candidates: ['popular', 'real'],
+      cache: { real: 50_000, popular: 9_000_000 },
+      listed: ['popular'],
+    });
+    const before = snapshot(dir);
+    const { code, stderr } = await run(['--verify', ...args]);
+    expect(code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    expect(stderr).toContain('nothing was written');
+    expect(stderr).toContain('refused "real" because the downloads request failed (status 503); run="run 6"');
+  });
+
+  it('exits 1 and writes nothing when a nominated name is too young, though another source names it', async () => {
+    const { args, dir, out } = setup({
+      nominations: `newcomer run 2\n${ACCEPTABLE}`,
+      candidates: ['popular', 'newcomer'],
+    });
+    const before = snapshot(dir);
+    const { code, stderr, calls } = await run(['--verify', ...args]);
+    expect(code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    expect(readdirSync(dir)).not.toContain(path.basename(out));
+    expect(stderr).toContain('1 nomination was refused');
+    expect(stderr).toContain(
+      'refused "newcomer" because first published 2026-09-01T00:00:00.000Z, not over 366 days ago; run="run 2"'
+    );
+    // It stopped before measuring anything for the list.
+    expect(calls.filter((url) => url.includes('popular'))).toEqual([]);
+  });
+
+  it('names every refused nomination with its reason, the unwalked one too', async () => {
+    const { args, dir } = setup({ nominations: NOMINATIONS });
+    const before = snapshot(dir);
+    const { code, stderr } = await run(['--verify', ...args]);
+    expect(code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    const summary = stderr.slice(stderr.indexOf('refresh-top-list: nothing was written'));
+    expect(summary).toContain('4 nominations were refused');
+    expect(summary).toContain('refused "ghost" because the downloads request failed (status 404)');
+    expect(summary).toContain('refused "newcomer" because first published');
+    expect(summary).toContain('refused "quiet" because 9999 downloads in the week, under the floor of 10000');
+    expect(summary).toContain('refused "unwalked" because the registry walk never saw it');
+    expect(summary).not.toContain('accepted');
+  });
+
+  it('sends the refusal line through the stream it was handed, as a real run prints it', async () => {
+    const { args } = setup({ nominations: 'newcomer run 2\n' });
+    const { stderr } = await run(['--verify', ...args]);
+    expect(stderr).toContain(
+      '  nomination refused "newcomer" because first published 2026-09-01T00:00:00.000Z, not over 366 days ago; run="run 2"\n'
+    );
+  });
+
+  it('gathers no candidates either when the run would do both and a nomination is refused', async () => {
+    const { args, dir } = setup({ nominations: 'newcomer run 2\n' });
+    const before = snapshot(dir);
+    const { code, calls } = await run(args);
+    expect(code).toBe(1);
+    expect(snapshot(dir)).toEqual(before);
+    expect(calls).toEqual([
+      'https://downloads.test/downloads/point/last-week/newcomer',
+      'https://registry.test/newcomer',
+    ]);
+  });
+
+  it('tells the reviewer which listed names an accepted one resembles, and still lists it', async () => {
+    const { args, out } = setup({
+      nominations: 'lodsah run 4\nnominee run 1\npopular run 5\n',
+      candidates: ['popular', 'lodash'],
+      listed: ['popular', 'lodash'],
+    });
+    const { code, stderr } = await run(['--verify', ...args]);
+    expect(code).toBe(0);
+    expect(stderr).toContain('  note lodsah resembles 1 name on the list: lodash\n');
+    expect(stderr).toContain('  note nominee resembles no other name on the list\n');
+    expect(stderr).toContain('  note popular is already on the list\n');
+    expect(parseNameList(readFileSync(out, 'utf8')).names).toEqual(['popular', 'lodash', 'lodsah', 'nominee']);
   });
 
   it('does not take a nominated name\'s figure from the cache', async () => {
-    // Not to pass the floor, and not for its rank either: position decides
-    // which names the one-keystroke rule protects.
-    const { args, out } = setup({
-      nominations: 'quiet run 1\nnominee run 1\n',
-      cache: { quiet: 5_000_000, nominee: 99_000_000 },
-    });
-    await run(['--verify', ...args]);
-    expect(parseNameList(readFileSync(out, 'utf8')).names).toEqual(['popular', 'nominee']);
+    // Not for its rank: position decides which names the one-keystroke rule
+    // protects. The cache would put nominee first.
+    const cached = setup({ nominations: 'nominee run 1\n', cache: { nominee: 99_000_000 } });
+    expect((await run(['--verify', ...cached.args])).code).toBe(0);
+    expect(parseNameList(readFileSync(cached.out, 'utf8')).names).toEqual(['popular', 'nominee']);
+
+    // And not to pass the floor.
+    const under = setup({ nominations: 'quiet run 1\n', cache: { quiet: 5_000_000 } });
+    const before = snapshot(under.dir);
+    const { code, stderr } = await run(['--verify', ...under.args]);
+    expect(code).toBe(1);
+    expect(stderr).toContain('refused "quiet" because 9999 downloads in the week');
+    expect(snapshot(under.dir)).toEqual(before);
   });
 
   it('does not let --floor lower the bar for a nomination', async () => {
-    const { args, out } = setup({ nominations: 'quiet run 1\n' });
-    await run(['--verify', '--floor', '5', ...args]);
-    expect(parseNameList(readFileSync(out, 'utf8')).names).toEqual(['popular']);
+    const { args, dir } = setup({ nominations: 'quiet run 1\n' });
+    const before = snapshot(dir);
+    const { code, stderr } = await run(['--verify', '--floor', '5', ...args]);
+    expect(code).toBe(1);
+    expect(stderr).toContain('refused "quiet" because 9999 downloads in the week, under the floor of 10000');
+    expect(snapshot(dir)).toEqual(before);
   });
 
   it('stops before any request when the nomination file cannot be read', async () => {

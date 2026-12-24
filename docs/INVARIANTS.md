@@ -2815,17 +2815,40 @@ constraints follow, and none of them are conveniences.
   ten thousand downloads or more in the last week AND over 366 days on npm,
   by its creation date and by its oldest version still published. The floor
   is not lowered by `--floor`, and the figure is measured on that run, never
-  taken from the cache. Missing or odd data, a failed request, a redirect or
-  an answer about another name refuses it. The file is not merged into the
-  candidates, and `verifyCandidates` in `scripts/refresh-top-list.mjs` leaves
-  a refused name off the list whatever else proposed it, and still requires
-  the registry walk to have seen an accepted one. `--check-nominations`
-  writes nothing. Held by `scripts/tests/nominations.test.mjs` and
+  taken from the cache. The measured week has to be seven days long and to
+  have ended no more than `MAX_DOWNLOAD_WEEK_AGE_DAYS` (10) days before the
+  run, counted from 00:00 UTC on its last day, so an answer about a week
+  years ago is refused. A name whose every installable version is deprecated
+  is refused, and so is one with a deprecation notice that is not text; an
+  empty notice counts as none. Missing or odd data, a failed request, a
+  redirect or an answer about another name refuses it. The file is not
+  merged into the candidates.
+  **A refused nomination stops `--verify`.** `gateNominations` in
+  `scripts/refresh-top-list.mjs` judges the nominations before anything else
+  in the run, and still requires the registry walk to have seen an accepted
+  one. If any is refused, `main` prints each refused nomination with its
+  reason (`refusedNominationsMessage`) and returns 1 before candidates are
+  gathered, before a download is measured, and before the cache or the list
+  is written, so the outputs are left as they were. `--check-nominations`
+  writes nothing. For each accepted name both modes print `note` lines
+  (`renderReviewerNotes`, `resemblingNames`): whether it is already on the
+  list, and which listed names it is one edit or one swap of neighbouring
+  characters away from, measured with the built core's `bandedDistance` and
+  `topNameSlip`. A note is information and never a refusal. Held by
+  `scripts/tests/nominations.test.mjs` and
   `scripts/tests/refresh-top-list.test.mjs`. The age check covers this source
   only: the ranking, the sweep and the seed can still propose a young name.
-  Nor does it stop an old squat with bought downloads, or a listed package
-  that changes hands later; review is what stands in front of the first, and
-  nothing here covers the second.
+  Nor does it stop:
+  - an old squat with bought downloads;
+  - a parked name, where a placeholder version such as `0.0.1` went up years
+    ago and the first real version days ago: it is accepted, because the
+    oldest installable version is old;
+  - a package whose maintainers changed recently while its old versions
+    remain installable: nothing here reads who publishes a name;
+  - a listed package that changes hands later.
+
+  The first three are for the human reviewer of the nomination to judge, and
+  the notes are there to help. Nothing here covers the last.
 - **No third-party fetch at build time.** The list is checked in, reviewed
   and diffed like source. A public ranking may nominate candidates, but it
   is vendored into the repository with its version and integrity recorded

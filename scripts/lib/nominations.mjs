@@ -9,9 +9,19 @@
 // answers oddly refuses the name. There is no "unknown, so accept" here.
 //
 // What this does not stop: a squat older than a year with bought or real
-// downloads, and an established package taken over by somebody else. Review
-// of the nomination is the only thing in the way of the first, and nothing
-// here is in the way of the second.
+// downloads, a name parked years ago under a placeholder version that only
+// lately got real code, a package whose maintainers changed last week while
+// its old versions stayed up, and an established package taken over after
+// it is listed. Review of the nomination is the only thing in the way of
+// the first three, and nothing here is in the way of the last.
+// renderReviewerNotes gives the reviewer a start: the listed names an
+// accepted one is close to. That is information and never a refusal, since
+// a nominated name is a near-miss of a listed one by definition.
+
+// The built core's own distance and slip, the ones the typosquat rule uses,
+// so a hint here and a finding there are measured the same way.
+import { topNameSlip } from '../../packages/core/dist/checks/typosquat.js';
+import { bandedDistance } from '../../packages/core/dist/levenshtein.js';
 
 import { fetchJson } from './registry.mjs';
 import { DEFAULT_DOWNLOAD_FLOOR } from './top-list.mjs';
@@ -21,6 +31,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // "Over a year" is over 366 whole days, counted in UTC milliseconds. 365
 // would accept a name a day early whenever the year holds a leap day.
 export const NOMINATION_MIN_AGE_DAYS = 366;
+
+// How long ago the measured week may have ended. The API's last week ends a
+// day or two back; a week older than this is an answer about another time,
+// and a figure from 2019 says nothing about who installs the name now.
+// Counted from 00:00 UTC on the week's last day, the only instant its
+// date-only form gives.
+export const MAX_DOWNLOAD_WEEK_AGE_DAYS = 10;
 
 // The grammar npm holds a new package name to. Upper case is out: a few old
 // packages have it, and they have to reach the list from another source.
@@ -101,6 +118,11 @@ function readDownloads(payload, name, now) {
   if (start === null || end === null || end - start !== 6 * DAY_MS || end > now) {
     throw new Refusal('the downloads answer does not cover one past week');
   }
+  if (now - end > MAX_DOWNLOAD_WEEK_AGE_DAYS * DAY_MS) {
+    throw new Refusal(
+      `the downloads answer covers a week ending ${windowEnd}, over ${MAX_DOWNLOAD_WEEK_AGE_DAYS} days ago`
+    );
+  }
   return { downloads, windowStart, windowEnd };
 }
 
@@ -149,7 +171,18 @@ function readAge(payload, name, now) {
   // themselves. A name emptied and published again by somebody else would
   // pass on the first owner's age, so something installable has to be old.
   let oldest = null;
-  for (const version of Object.keys(own(payload, 'versions') ?? {})) {
+  let installable = 0;
+  let deprecated = 0;
+  const versions = own(payload, 'versions');
+  for (const version of Object.keys(versions ?? {})) {
+    // A deprecation notice is text, and npm withdraws one by setting it to
+    // the empty string. Any other value is an answer this cannot read.
+    const notice = own(own(versions, version), 'deprecated');
+    if (notice !== undefined && typeof notice !== 'string') {
+      throw new Refusal('the registry gives a deprecation notice that is not text');
+    }
+    installable += 1;
+    deprecated += notice === undefined || notice === '' ? 0 : 1;
     const published = own(time, version);
     const ms = parseRegistryInstant(published);
     if (ms !== null && (oldest === null || ms < oldest.ms)) {
@@ -163,6 +196,12 @@ function readAge(payload, name, now) {
     throw new Refusal(
       `oldest version still published ${oldest.published}, not over ${NOMINATION_MIN_AGE_DAYS} days ago`
     );
+  }
+  // A name its own maintainers tell everybody to stop installing is not one
+  // to exempt for good. One version left without a notice is enough to pass:
+  // which versions a project deprecates is for the reviewer to read.
+  if (deprecated === installable) {
+    throw new Refusal('all versions that can still be installed are deprecated');
   }
   return { created, oldestLiveVersion: oldest.published };
 }
@@ -267,4 +306,40 @@ export function renderNominationLines({ accepted, refused }) {
       .sort(byName)
       .map((entry) => `refused ${quote(entry.name)} because ${entry.reason}; run=${quote(entry.run)}`),
   ];
+}
+
+// The names on the list that `name` is one edit away from (a character
+// added, dropped or changed) or one swap of two neighbouring characters
+// away from, in list order, so the most used comes first. The name itself
+// is not its own neighbour. The typosquat rule knows more shapes than these
+// two (separators, scopes); this is a hint for a reader, not the rule.
+export function resemblingNames(name, listed) {
+  return listed.filter(
+    (other) =>
+      other !== name &&
+      (bandedDistance(name, other, 1) === 1 || topNameSlip(name, other) === 'transposition')
+  );
+}
+
+// One or two lines per accepted nomination for whoever reviews it: whether
+// the name is on the list already, and which listed names it is close to.
+// `listed` is the names of the list as shipped, or null when there is no
+// list to read. Nothing here changes what is accepted.
+export function renderReviewerNotes({ accepted }, listed) {
+  if (accepted.length === 0) {
+    return [];
+  }
+  if (listed === null) {
+    return ['note there is no list to compare the accepted names with'];
+  }
+  const onList = new Set(listed);
+  return [...accepted].sort(byName).flatMap(({ name }) => {
+    const near = resemblingNames(name, listed);
+    return [
+      ...(onList.has(name) ? [`note ${name} is already on the list`] : []),
+      near.length === 0
+        ? `note ${name} resembles no other name on the list`
+        : `note ${name} resembles ${near.length} name${near.length === 1 ? '' : 's'} on the list: ${near.join(', ')}`,
+    ];
+  });
 }
