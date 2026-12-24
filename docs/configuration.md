@@ -71,11 +71,12 @@ reported against, or for a path an entry cannot name exactly, and says how
 many findings that leaves. Read the entries before adding them. The Python
 path sources and `overrides` targets listed above as known open are not
 recognised as projects here either, and an entry also drops whatever is found
-under that path later. On a run that compares two sides only the count
-prints. The JSON output carries the same two numbers, on every run and at
-zero too, as `run.testPathFindings`: `{ "blocking": 71, "total": 73 }`, where
-`total` is every blocking finding of the run, wherever it is. It never
-carries the suggested entries. The SARIF output carries neither.
+under that path later. On a run that compares two sides, or that left out a
+manifest that does not parse, only the count prints. The JSON output carries
+the same two numbers, on every run and at zero too, as
+`run.testPathFindings`: `{ "blocking": 71, "total": 73 }`, where `total` is
+every blocking finding of the run, wherever it is. It never carries the
+suggested entries. The SARIF output carries neither.
 
 `onlineUnchecked` decides what a `--base` or `--trust-base` run does with
 a candidate name no online step could check: `"fail"`, the default, exits

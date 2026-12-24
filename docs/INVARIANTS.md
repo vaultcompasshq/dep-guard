@@ -6209,6 +6209,11 @@ findings are under such a path, and nothing else reads that fact.
   `--trust-base` alone keeps the mode `audit`, and a staged run with no
   committed `HEAD` has no reference side. On a change, an entry printed
   beside a manifest the change adds would invite accepting it.
+- **No advice while a manifest is not judged.** A full scan that left a
+  manifest out because it does not parse (`run.manifests.notJudged`, exit 2)
+  records no entries, so the text prints the count line alone; both numbers
+  are for the judged manifests. The file that does not parse comes first, and
+  the refusal's own message says how to clear it.
 - **What gets an entry** (`testPathExclusions`). A manifest that is not in
   `RepoState.projects`, has no `denied-package` finding, has no lockfile entry
   reported against it, and that `writableAsExactEntry` can name. The entry is
@@ -6224,7 +6229,8 @@ findings are under such a path, and nothing else reads that fact.
   lockfile one (`details.lockfileFingerprint`) rules its manifest out too.
 - **Directories.** With more than ten manifests, the shortest test directory
   of each is offered instead, only when there are at most ten of them and
-  every path the scan knows of under each (manifests, unparsed ones,
+  every path the scan knows of under each (manifests, ones that did not parse
+  whether `ignorePaths` covers them (`notParsed`) or not (`notJudged`),
   lockfiles, projects) is a manifest that gets an entry itself. Otherwise the
   first ten manifests and the count. Never on a subdirectory scan, which does
   not know what else the directory holds.

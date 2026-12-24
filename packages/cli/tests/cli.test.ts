@@ -1185,6 +1185,42 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     expect((await scanWith()).exitCode).toBe(0);
   }, CLI_TIMEOUT_MS);
 
+  // The reader's first job on such a run is the broken file, and an entry
+  // that covered it would turn exit 2 into a pass.
+  test.each([1, 11])('a manifest was not judged, beside %i judged fixtures: the count and no advice, and exit 2 until it is dealt with', async (fixtures) => {
+    const paths = Array.from({ length: fixtures }, (_, i) => `test/f${i}/package.json`);
+    await write('package.json', manifestJson({}));
+    for (const relPath of paths) {
+      await write(relPath, manifestJson(RISKY));
+    }
+    await write('test/broken/package.json', '{ "name": "broken", }');
+
+    const run = await scanWith();
+
+    expect(run.exitCode).toBe(2);
+    // Whatever the block shows is written back first, so that an entry that
+    // covers the broken file fails here on the exit code it would give.
+    const shown = block(run.stdout).filter((line) => line.startsWith(ADVICE));
+    await write('.dep-guard.json', shown.length === 0 ? '{}' : shown[0].slice(ADVICE.length));
+    expect((await scanWith()).exitCode).toBe(2);
+    expect(block(run.stdout)).toEqual([counted(fixtures, fixtures)]);
+
+    await write('.dep-guard.json', '{}');
+    const json = await scanWith('--format', 'json');
+    expect(json.exitCode).toBe(2);
+    expect((JSON.parse(json.stdout) as ScanResult).run.testPathFindings).toEqual({ blocking: fixtures, total: fixtures });
+
+    // Entries for every judged fixture leave the broken file uncovered.
+    await write('.dep-guard.json', JSON.stringify({ ignorePaths: paths }));
+    expect((await scanWith()).exitCode).toBe(2);
+
+    // Once it parses, the advice is back, and does not name it.
+    await write('.dep-guard.json', '{}');
+    await write('test/broken/package.json', manifestJson({}));
+    const entries = (JSON.parse(shownConfig((await scanWith()).stdout)) as { ignorePaths: string[] }).ignorePaths;
+    expect(entries).toEqual([...paths].sort().slice(0, 10));
+  }, CLI_TIMEOUT_MS * 2);
+
   test.each([
     ['--base', ['--base', 'base']],
     ['--trust-base', ['--trust-base', 'base']],

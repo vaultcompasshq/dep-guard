@@ -2353,8 +2353,10 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   // Only on a run with no comparison side: --trust-base alone keeps the mode
   // "audit", and a staged run with no HEAD has no reference side, so neither
   // of those says it. On a change, showing how to exclude a manifest beside
-  // the finding on it would invite excluding what the change adds.
-  if (opts.mode.kind === 'audit' && controls === null) {
+  // the finding on it would invite excluding what the change adds. Nor on a
+  // run that left a manifest unjudged (exit 2): that file comes first, and
+  // the scan does not know what is in it.
+  if (opts.mode.kind === 'audit' && controls === null && held.hold === null) {
     recordTestPathExclusions(
       result,
       testPathExclusions({

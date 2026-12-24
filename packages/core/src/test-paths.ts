@@ -57,7 +57,8 @@ export interface TestPathExclusions {
 }
 
 export interface TestPathReport extends TestPathCounts {
-  // Null on every run that is not a full scan.
+  // Null on every run that is not a full scan, and on one that left a
+  // manifest unjudged.
   exclusions: TestPathExclusions | null;
 }
 
@@ -96,7 +97,10 @@ export function countTestPathFindings(findings: readonly Finding[], failOn: Fail
 export function testPathExclusions(args: {
   findings: readonly Finding[];
   failOn: FailOn;
-  state: Pick<RepoState, 'manifests' | 'projects' | 'notParsed' | 'lockfileInventory' | 'pythonLockfiles'>;
+  state: Pick<
+    RepoState,
+    'manifests' | 'projects' | 'notParsed' | 'notJudged' | 'lockfileInventory' | 'pythonLockfiles'
+  >;
   lockEntryManifests: ReadonlySet<string>;
   prefix: string;
 }): TestPathExclusions {
@@ -107,6 +111,7 @@ export function testPathExclusions(args: {
   const known = new Set<string>([
     ...parsed,
     ...(state.notParsed ?? []),
+    ...(state.notJudged ?? []),
     ...(state.lockfileInventory ?? []).map((lockfile) => lockfile.path),
     ...(state.pythonLockfiles ?? []).map((lockfile) => lockfile.path),
     ...(projects?.reasons.keys() ?? []),
@@ -174,7 +179,8 @@ function directoryEntries(
 const exclusionsOf = new WeakMap<ScanResult, TestPathExclusions>();
 
 export function recordTestPathExclusions(result: ScanResult, exclusions: TestPathExclusions): void {
-  exclusionsOf.set(result, exclusions);}
+  exclusionsOf.set(result, exclusions);
+}
 
 /** Null when no blocking finding is under a test or fixture path. */
 export function testPathReport(result: ScanResult): TestPathReport | null {

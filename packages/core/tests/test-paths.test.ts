@@ -165,6 +165,11 @@ describe('which manifests an entry is suggested for', () => {
     expect(only({ findings: [finding('test/a/package-lock.json')] })).toMatchObject({ entries: [], notSuggested: 1 });
   });
 
+  test('not a manifest that was not judged, even if a finding named it', () => {
+    const state = { ...argsFor(['test/b/package.json']).state, notJudged: ['test/a/package.json'] };
+    expect(only({ state })).toMatchObject({ entries: ['"test/b/package.json"'], manifests: 1, notSuggested: 1 });
+  });
+
   test('not a path an entry would read as a glob, or that holds another path', () => {
     expect(only({}, ['test/*/package.json', 'test/b/package.json'])).toMatchObject({
       entries: ['"test/b/package.json"'],
@@ -225,6 +230,13 @@ describe('more than ten manifests', () => {
     const lockfile = { path: 'test/z/yarn.lock', read: false, blobId: null };
     expect(testPathExclusions(withState(eleven, { lockfileInventory: [lockfile] }))).toMatchObject(listed);
     expect(testPathExclusions(withState(eleven, { notParsed: ['test/z/package.json'] }))).toMatchObject(listed);
+  });
+
+  // scan() records nothing on a run with one (issue 215); this holds for
+  // whoever calls the function anyway.
+  test('no directory when a manifest that was not judged is under it', () => {
+    const args = withState(eleven, { notJudged: ['test/z/package.json'] });
+    expect(testPathExclusions(args)).toEqual({ ...listed, notSuggested: 0 });
   });
 
   test('no directory whose name an entry would read as a glob', () => {
