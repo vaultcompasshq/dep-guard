@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
 import { checkSingle, DepGuardError, FAIL_ON_LEVELS, scan } from '@vaultcompass/dep-guard-core';
 import type { FailOn, ScanMode, ScanResult } from '@vaultcompass/dep-guard-core';
-import { renderDiagnosticLine, renderText, sanitizeText } from './output-text.js';
+import { manifestsUnread, renderDiagnosticLine, renderText, sanitizeText } from './output-text.js';
 import { renderSarif } from './output-sarif.js';
 import { HOOK_MANAGERS, initCommand } from './init.js';
 import type { HookManager } from './init.js';
@@ -226,8 +226,15 @@ function emit(result: ScanResult, format: OutputFormat): void {
     // code"), and turning one into a SARIF result to make it visible
     // would be inventing a finding for something the engine said it could
     // not judge.
-    const body = format === 'json' ? JSON.stringify(result) : renderSarif(result, pkg.version);
-    process.stdout.write(`${body}\n`);
+    //
+    // No SARIF at all for a run that left out manifests that do not parse
+    // (issue 215). An uploader sends whatever is written, exit 2 included,
+    // and code scanning would close the open alerts of the file nobody read.
+    if (format === 'json') {
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+    } else if (!manifestsUnread(result)) {
+      process.stdout.write(`${renderSarif(result, pkg.version)}\n`);
+    }
     for (const diagnostic of result.run.diagnostics) {
       process.stderr.write(`${renderDiagnosticLine(diagnostic)}\n`);
     }
@@ -245,9 +252,16 @@ function emit(result: ScanResult, format: OutputFormat): void {
 // A run that scanned and is still a could-not-run (exit 2 with a full
 // report, run.couldNotRun): stderr carries the same line with its code,
 // the way every other exit 2 message reads.
-function reportCouldNotRun(result: ScanResult): void {
+function reportCouldNotRun(result: ScanResult, format: OutputFormat): void {
   const couldNotRun = result.run.couldNotRun;
   if (couldNotRun !== undefined) {
+    if (format === 'sarif' && manifestsUnread(result)) {
+      process.stderr.write(
+        `dep-guard: no SARIF was written, because the report would be incomplete. The judged manifests have ` +
+          `${result.findings.length} finding(s), ${result.run.blockingMatches} of them blocking at ` +
+          `fail-on=${result.run.failOn}. Rerun with --format text or --format json to see them.\n`
+      );
+    }
     process.stderr.write(`dep-guard: ${sanitizeText(couldNotRun.message)} (${couldNotRun.code})\n`);
   }
 }
@@ -327,7 +341,7 @@ function buildProgram(): Command {
           trustBase: options.trustBase,
         });
         emit(result, format);
-        reportCouldNotRun(result);
+        reportCouldNotRun(result, format);
         process.exitCode = result.exitCode;
       } catch (err) {
         reportError(err, options.corpusDir === undefined);
@@ -364,7 +378,7 @@ function buildProgram(): Command {
           trustBase: options.trustBase,
         });
         emit(result, format);
-        reportCouldNotRun(result);
+        reportCouldNotRun(result, format);
         process.exitCode = result.exitCode;
       } catch (err) {
         reportError(err, options.corpusDir === undefined);

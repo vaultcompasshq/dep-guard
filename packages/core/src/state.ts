@@ -120,6 +120,11 @@ export interface RepoState {
   // ignorePaths covers them (manifest-unparsed), counted in
   // run.ecosystems.*.notParsed. Absent on a state built by hand.
   notParsed?: string[];
+  // Manifests on the judged side that did not parse, that ignorePaths does
+  // not cover, and that the run left out while it judged the rest (issue
+  // 215): strays only, and the run is exit 2. Listed in
+  // run.manifests.notJudged. Absent or empty on every other side and run.
+  notJudged?: string[];
   // Which manifests are projects on this side, and every reason each one
   // is (git-source.ts, classifySide), computed over the whole listing
   // whatever the scan prefix. The ignorePaths rule and the link exemption
@@ -172,6 +177,11 @@ export interface ProjectClassification {
   // stopped a root scan (classification-input-unread). A side with any
   // excuses nothing under the prefix.
   unreadInputs: readonly string[];
+  // Every path a parse failure would stop the scan for on this side, with
+  // the rule in words. Narrower than `reasons`, which also holds the
+  // fail-closed reasons that give no position (classifySide, standIn).
+  // Absent when the side could not be classified, or on one built by hand.
+  positions?: ReadonlyMap<string, string>;
 }
 
 export function projectReasonKey(reason: ProjectReason): string {

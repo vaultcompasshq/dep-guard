@@ -1183,8 +1183,8 @@ describe('a first run with no corpus built yet', () => {
 
 // Issue 215: the manifest-parse refusal names the file ignorePaths goes in,
 // shows the JSON to add for the files it lists, and says how many manifests
-// were found and that none was judged. Nothing but the message moves: the
-// run still exits 2 with nothing on stdout.
+// were found and how many were judged. When only strays do not parse, the
+// others are judged and reported on stdout; the exit is 2 either way.
 describe('a manifest-parse refusal says how to leave a broken fixture out', () => {
   const NOT_JSON = '{ "name": "broken", }';
   const BAD_SPECIFIER = JSON.stringify({ name: 'broken', version: '1.0.0', dependencies: { foo: 1 } });
@@ -1203,6 +1203,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     `at the repository root on the base branch (the trust base "${ref}"): `;
   const SKIPPED =
     'One or more listed paths cannot be written as an exact ignorePaths entry, so fix or rename those files.';
+  const JUDGED_ONLY = 'and the findings are for the judged manifests only.';
   const RISKY = { 'reeact-definitely-not-real': '1.0.0' };
   const findingsOf = (run: CliRun): string[] =>
     (JSON.parse(run.stdout) as ScanResult).findings.map((finding) => JSON.stringify(finding)).sort();
@@ -1226,11 +1227,17 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     const run = await audit();
 
     expect(run.stderr).toBe(
-      'dep-guard: 1 manifest does not parse and stops the scan: broken/package.json (judged side): ' +
-        `${NOT_JSON_REASON} 2 manifests were found and none of them was judged. ` +
+      'dep-guard: 1 manifest does not parse, so this run cannot pass: broken/package.json (judged side): ' +
+        `${NOT_JSON_REASON} 1 of 2 manifests were judged, ${JUDGED_ONLY} ` +
         `${HOW}{ "ignorePaths": ["broken/package.json"] } (manifest-parse)\n`
     );
-    expect(run.stdout).toBe('');
+    expect(run.stdout.split('\n').slice(0, 4)).toEqual([
+      'Judged 1 of 2 manifests. NOT judged (1): broken/package.json. This run cannot pass.',
+      'The findings below are for the judged manifests only.',
+      '',
+      'Nothing reported in the judged manifests. This is not a clean result.',
+    ]);
+    expect(run.stdout).not.toContain('No findings.');
     expect(run.exitCode).toBe(2);
   }, CLI_TIMEOUT_MS);
 
@@ -1243,12 +1250,14 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     const run = await audit();
 
     expect(run.stderr).toBe(
-      'dep-guard: 2 manifests do not parse and stop the scan: one/package.json (judged side): ' +
+      'dep-guard: 2 manifests do not parse, so this run cannot pass: one/package.json (judged side): ' +
         `${NOT_JSON_REASON} | two/package.json (judged side): ${BAD_SPECIFIER_REASON} ` +
-        '4 manifests were found and none of them was judged. ' +
+        `2 of 4 manifests were judged, ${JUDGED_ONLY} ` +
         `${HOW}{ "ignorePaths": ["one/package.json", "two/package.json"] } (manifest-parse)\n`
     );
-    expect(run.stdout).toBe('');
+    expect(run.stdout.split('\n')[0]).toBe(
+      'Judged 2 of 4 manifests. NOT judged (2): one/package.json, two/package.json. This run cannot pass.'
+    );
     expect(run.exitCode).toBe(2);
   }, CLI_TIMEOUT_MS);
 
@@ -1259,8 +1268,8 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     const run = await audit();
 
     expect(run.stderr).toBe(
-      'dep-guard: 1 manifest does not parse and stops the scan: test/configCases/broken/package.json ' +
-        `(judged side): ${BAD_SPECIFIER_REASON} 2 manifests were found and none of them was judged. ` +
+      'dep-guard: 1 manifest does not parse, so this run cannot pass: test/configCases/broken/package.json ' +
+        `(judged side): ${BAD_SPECIFIER_REASON} 1 of 2 manifests were judged, ${JUDGED_ONLY} ` +
         `${HOW}{ "ignorePaths": ["test/configCases/broken/package.json"] } (manifest-parse)\n`
     );
     expect(run.exitCode).toBe(2);
@@ -1287,14 +1296,64 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     expect(run.exitCode).toBe(1);
   }, CLI_TIMEOUT_MS);
 
-  test('--format json: the refusal still writes nothing to stdout', async () => {
-    await write('package.json', manifestJson({}));
+  test('--format json: the report of the judged manifests, marked could-not-run, exit 2', async () => {
+    await write('package.json', manifestJson(RISKY));
     await write('broken/package.json', NOT_JSON);
 
     const run = await audit('--format', 'json');
 
+    const result = JSON.parse(run.stdout) as ScanResult;
+    expect(result.findings.map((finding) => finding.packageName)).toEqual(['reeact-definitely-not-real']);
+    expect(result.exitCode).toBe(2);
+    expect(result.run.blockingMatches).toBe(1);
+    expect(result.run.couldNotRun?.code).toBe('manifest-parse');
+    expect(result.run.couldNotRun?.message).toContain('broken/package.json');
+    expect(result.run.manifests).toEqual({
+      found: 2,
+      judged: 1,
+      ignored: 0,
+      notJudged: { count: 1, paths: ['broken/package.json'] },
+    });
+    // The code is the end of the last line, where a wrapper reads it.
+    expect(run.stderr.endsWith(`${HOW}{ "ignorePaths": ["broken/package.json"] } (manifest-parse)\n`)).toBe(true);
+    expect(run.exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test('--format sarif: nothing on stdout, and stderr gives the counts and where to see the findings', async () => {
+    await write('package.json', manifestJson(RISKY));
+    await write('broken/package.json', NOT_JSON);
+
+    const run = await audit('--format', 'sarif');
+
     expect(run.stdout).toBe('');
-    expect(run.stderr).toContain(`${HOW}{ "ignorePaths": ["broken/package.json"] }`);
+    expect(run.stderr).toContain(
+      'dep-guard: no SARIF was written, because the report would be incomplete. The judged manifests have ' +
+        '1 finding(s), 1 of them blocking at fail-on=medium. Rerun with --format text or --format json to see them.\n'
+    );
+    expect(run.stderr).toContain('broken/package.json');
+    expect(run.stderr.endsWith('(manifest-parse)\n')).toBe(true);
+    expect(run.exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test.each(['text', 'json', 'sarif'])('--format %s: --fail-on critical and failOn none leave exit 2', async (format) => {
+    await write('package.json', manifestJson(RISKY));
+    await write('broken/package.json', NOT_JSON);
+
+    expect((await audit('--format', format, '--fail-on', 'critical')).exitCode).toBe(2);
+    await write('.dep-guard.json', JSON.stringify({ failOn: 'none' }));
+    expect((await audit('--format', format)).exitCode).toBe(2);
+  }, CLI_TIMEOUT_MS);
+
+  test.each(['text', 'json', 'sarif'])('--format %s: a project that does not parse still writes nothing to stdout', async (format) => {
+    await write('package.json', manifestJson(RISKY, { workspaces: ['packages/*'] }));
+    await write('packages/a/package.json', NOT_JSON);
+    await write('broken/package.json', NOT_JSON);
+
+    const run = await audit('--format', format);
+
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('2 manifests do not parse and stop the scan: packages/a/package.json');
+    expect(run.stderr).toContain('3 manifests were found and none of them was judged.');
     expect(run.exitCode).toBe(2);
   }, CLI_TIMEOUT_MS);
 
@@ -1321,7 +1380,8 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
 
     expect(run.exitCode).toBe(2);
     expect(run.stderr).not.toContain('"ignorePaths": [');
-    expect(run.stderr.endsWith(` 3 manifests were found and none of them was judged. ${SKIPPED} (manifest-parse)\n`)).toBe(true);
+    expect(run.stderr.endsWith(` 2 of 3 manifests were judged, ${JUDGED_ONLY} ${SKIPPED} (manifest-parse)\n`)).toBe(true);
+    expect(run.stdout).toContain('fix/a/package.json');
 
     // Why it is withheld: written by hand, the entry drops fix/a's finding too.
     await write('fix/*/package.json', manifestJson({}));
@@ -1376,9 +1436,9 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
 
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toBe(
-      'dep-guard: 2 manifests do not parse and stop the scan: broken/package.json (judged side): ' +
+      'dep-guard: 2 manifests do not parse, so this run cannot pass: broken/package.json (judged side): ' +
         `${NOT_JSON_REASON} | fix/*/package.json (judged side): ${NOT_JSON_WHY}fix the file. ` +
-        '3 manifests were found and none of them was judged. ' +
+        `1 of 3 manifests were judged, ${JUDGED_ONLY} ` +
         `${HOW}{ "ignorePaths": ["broken/package.json"] } ${SKIPPED} (manifest-parse)\n`
     );
   }, CLI_TIMEOUT_MS);
@@ -1395,8 +1455,8 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
 
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toBe(
-      'dep-guard: 1 manifest does not parse and stops the scan: d/package.json (judged side): ' +
-        `${NOT_JSON_WHY}fix the file. 2 manifests were found and none of them was judged. ${SKIPPED} (manifest-parse)\n`
+      'dep-guard: 1 manifest does not parse, so this run cannot pass: d/package.json (judged side): ' +
+        `${NOT_JSON_WHY}fix the file. 1 of 2 manifests were judged, ${JUDGED_ONLY} ${SKIPPED} (manifest-parse)\n`
     );
   }, CLI_TIMEOUT_MS);
 

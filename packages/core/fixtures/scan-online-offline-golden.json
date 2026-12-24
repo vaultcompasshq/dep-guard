@@ -58,6 +58,15 @@
     "durationMs": 0,
     "corpusBuiltAt": "2026-08-01",
     "lockfileFormat": "none",
+    "manifests": {
+      "found": 1,
+      "judged": 1,
+      "ignored": 0,
+      "notJudged": {
+        "count": 0,
+        "paths": []
+      }
+    },
     "diagnostics": [
       {
         "code": "lockfile-missing",

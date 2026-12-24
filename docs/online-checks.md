@@ -397,6 +397,22 @@ and `pypi.pinned` count named Python requirements and those pinned exactly;
 were skipped because `ignorePaths` covers them (`manifest-unparsed`);
 `go.files` counts `go.mod` and `go.sum` files.
 
+`run.manifests` is always present too, and counts the manifests of the tree
+being judged, whatever their ecosystem:
+
+```json
+"manifests": { "found": 513, "judged": 511, "ignored": 0,
+               "notJudged": { "count": 2, "paths": ["a/package.json",
+                                                    "b/package.json"] } }
+```
+
+`ignored` counts those that did not parse and that `ignorePaths` covers.
+When `notJudged.count` is not 0 the run exits 2 with `run.couldNotRun` code
+`manifest-parse`, and the findings are for the judged manifests only. No
+online check runs on such a run, whatever the flags and the config say: a
+manifest dep-guard could not read may define a private name, which a lookup
+would then send to a public registry.
+
 `--no-online` forces the online checks off for one run, overriding
 `"online": true` in `.dep-guard.json`. That is the flag to reach for in a
 pre-commit hook or an air-gapped build in a repository whose committed

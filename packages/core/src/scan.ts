@@ -37,7 +37,9 @@ import {
   loadRefProjects,
   loadRefState,
   loadStates,
+  manifestCounts,
   manifestsFound,
+  MANIFEST_PARSE,
   refsNameSameTree,
   probeManifestOnDisk,
   projectManifestForLockfile,
@@ -49,7 +51,7 @@ import {
   relativeScanPrefix,
   resolveScanRoot,
 } from './git-source.js';
-import type { ScanMode } from './git-source.js';
+import type { ManifestCounts, ManifestHold, ScanMode } from './git-source.js';
 import { matchingIgnoreEntries, normalizeIgnorePattern } from './ignore-paths.js';
 import {
   assertBaseNotHeadUnderTrustBase,
@@ -450,11 +452,18 @@ export interface ScanResult {
     // were read but not checked and why (ecosystems.ts). Always present;
     // additive under the stability policy.
     ecosystems: EcosystemsSummary;
+    // How many manifests the judged side holds and how many were judged
+    // (git-source.ts, ManifestCounts). Always present, all zero for
+    // checkSingle, which reads none.
+    manifests: ManifestCounts;
     // Set when this run scanned and still could not stand behind a clean
     // verdict: online-names-unchecked, a --base or --trust-base run that
     // left a candidate name unchecked online, or deny-lockfile-unread, a
     // pull-request run with a deny list and an install the list could not
-    // read. The report is built in full and the exit is 2. Absent otherwise.
+    // read, each with the report built in full; or manifest-parse, a run of
+    // any kind that left out stray manifests that do not parse, whose report
+    // covers the judged manifests only (issue 215). The exit is 2. Absent
+    // otherwise.
     couldNotRun?: { code: string; message: string };
     // Present only when the run applied a non-empty deny list: how many
     // entries it applied. Absent otherwise, so a run without a list
@@ -1081,8 +1090,13 @@ interface RunInfo {
   startedAt: number;
   online: OnlineRunSummary;
   ecosystems: EcosystemsSummary;
+  manifests: ManifestCounts;
   couldNotRun?: { code: string; message: string } | null;
 }
+
+const ONLINE_NOT_RUN_MANIFEST_UNREAD =
+  'Online checks did not run: a manifest that does not parse may define a private name, which an online check could ' +
+  'then send to a public registry.';
 
 // Audit B2 (design note section 8): on a --base or --trust-base run, a
 // candidate name an online step left unchecked is a could-not-run, exit 2,
@@ -1720,6 +1734,7 @@ function buildResult(
       diagnostics: dedupeDiagnostics(info.diagnostics),
       online: info.online,
       ecosystems: info.ecosystems,
+      manifests: info.manifests,
       ...(info.couldNotRun === undefined || info.couldNotRun === null ? {} : { couldNotRun: info.couldNotRun }),
       ...((config.deny ?? []).length === 0 ? {} : { deny: { entries: (config.deny ?? []).length } }),
     },
@@ -1742,7 +1757,70 @@ function sideResolvedSomething(state: RepoState): boolean {
   return (state.extraLockfiles ?? []).some(isReadLockfile);
 }
 
-export async function scan(opts: {
+// The hold a run is carrying, shared with the wrapper below so that nothing
+// thrown while the rest is judged can hide the manifests that do not parse.
+interface HeldRun {
+  hold: ManifestHold | null;
+}
+
+/**
+ * Stops a held run with no report, as when a project does not parse, for a
+ * reason only the trust base gives (issue 215):
+ *
+ * - The trust base itself holds a manifest that does not parse. loadRefState
+ *   refuses that when it loads the ref; when the --base side is the same
+ *   tree and is reused, the refusal has to be made here.
+ * - A path the head left as a stray is a project on the trust base. With
+ *   --trust-base alone the judged side is settled against no other side, so
+ *   a head could otherwise delete the lockfile beside a project, or its
+ *   workspace entry, and have its broken manifest treated as a stray.
+ *
+ * A trust base whose projects could not be read counts every path as one.
+ */
+function stopIfTrustBaseForbids(
+  held: HeldRun,
+  sides: { trustBaseRef: string; baseSideIsTrustBase: boolean; trusted: ProjectClassification; prefix: string }
+): void {
+  const hold = held.hold;
+  if (hold === null) {
+    return;
+  }
+  const stop = (message: string): never => {
+    held.hold = null; // the message already leads with the manifests
+    throw new DepGuardError(message, MANIFEST_PARSE);
+  };
+  if (sides.baseSideIsTrustBase && hold.comparisonUnread.length > 0) {
+    stop(hold.stopMessage);
+  }
+  const { positions, unreadInputs } = sides.trusted;
+  const cannotTell = positions === undefined || (sides.prefix !== '' && unreadInputs.length > 0);
+  for (const relPath of hold.notJudged) {
+    const position = positions?.get(relPath);
+    if (position !== undefined || cannotTell) {
+      stop(
+        `${hold.stopMessage} The other manifests were not judged either, because ${relPath} ` +
+          `${position === undefined ? 'may be a project' : `is a project (${position})`} on the trust base ` +
+          `"${sides.trustBaseRef}".`
+      );
+    }
+  }
+}
+
+export async function scan(opts: ScanOptions): Promise<ScanResult> {
+  const held: HeldRun = { hold: null };
+  try {
+    return await scanHolding(opts, held);
+  } catch (err) {
+    if (held.hold === null) {
+      throw err;
+    }
+    const later = err instanceof Error ? err.message : String(err);
+    const code = err instanceof DepGuardError ? ` (${err.code})` : '';
+    throw new DepGuardError(`${held.hold.stopMessage} The scan also stopped on: ${later}${code}`, MANIFEST_PARSE);
+  }
+}
+
+interface ScanOptions {
   repoRoot: string;
   mode: ScanMode;
   corpusDir?: string;
@@ -1758,7 +1836,9 @@ export async function scan(opts: {
   // ignored. Independent of opts.mode.ref: --base decides WHAT changed,
   // --trust-base decides by WHOSE RULES it is judged. See trust-base.ts.
   trustBase?: string;
-}): Promise<ScanResult> {
+}
+
+async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult> {
   const startedAt = Date.now();
   // Checked before anything else touches opts.repoRoot -- resolveScanRoot
   // spawns git against it, and loadConfig below joins config file names
@@ -1808,7 +1888,12 @@ export async function scan(opts: {
   const corpus = loadCorpus(opts.corpusDir ?? DEFAULT_CORPUS_DIR);
   const isIgnoredPath = (repoPath: string): boolean =>
     matchingIgnoreEntries(repoPath, config.ignorePaths).length > 0;
-  const statePair = await loadStates(opts.repoRoot, opts.mode, { isIgnoredPath, trustBase: controls?.ref });
+  const statePair = await loadStates(opts.repoRoot, opts.mode, {
+    isIgnoredPath,
+    trustBase: controls?.ref,
+    judgeRest: true,
+  });
+  held.hold = statePair.hold ?? null;
   statePair.diagnostics.push(...denyListDiagnostics);
 
   // Ported from a sibling scanner's whole-tree "examined zero files is
@@ -1957,6 +2042,14 @@ export async function scan(opts: {
       : opts.mode.kind === 'audit' || statePair.before === null
         ? null
         : statePair.before.projects ?? EMPTY_PROJECTS;
+  if (controls !== null) {
+    stopIfTrustBaseForbids(held, {
+      trustBaseRef: controls.ref,
+      baseSideIsTrustBase: trustState !== null && trustState === statePair.before,
+      trusted: referenceProjects ?? EMPTY_PROJECTS,
+      prefix,
+    });
+  }
   const pathFilterSides: PathFilterSides = {
     judged: statePair.after.projects,
     reference: referenceProjects,
@@ -2128,7 +2221,11 @@ export async function scan(opts: {
   let online: OnlineRunSummary;
   let pypiStats: PypiExistenceStats | null = null;
   let enrichedUnchecked: UncheckedName[] | null = null;
-  if (resolveOnline(config, opts.online)) {
+  // Nothing is looked up while a manifest is unread: it may define a name
+  // the repository keeps private, which listLocalNameManifests cannot then
+  // withhold.
+  const onlineSkippedForHold = held.hold !== null && resolveOnline(config, opts.online);
+  if (resolveOnline(config, opts.online) && !onlineSkippedForHold) {
     const budgetMs = resolveOnlineBudgetMs(config, opts.onlineBudgetMs, isPullRequestRun);
     const enriched = await enrichOnline(checkedFindings, ctx, budgetMs);
     rawFindings = enriched.findings;
@@ -2142,6 +2239,7 @@ export async function scan(opts: {
       cliOnline: opts.online,
       configOnline: config.online,
       trustBase: controls !== null,
+      manifestNotJudged: onlineSkippedForHold,
     });
     if (notChecked !== null) {
       ctx.diagnostics.push(notChecked);
@@ -2165,6 +2263,19 @@ export async function scan(opts: {
   // installing manifests are held against.
   const comparisonRef =
     controls !== null ? controls.ref : opts.mode.kind === 'base' ? opts.mode.ref : opts.mode.kind === 'staged' ? 'HEAD' : null;
+  // Unread manifests hold run.couldNotRun over every other reason, which is
+  // then said as a diagnostic. This is what keeps the exit at 2: no finding
+  // control (failOn, the baseline, ignorePaths) is read on the way.
+  const manifestsUnread =
+    held.hold === null
+      ? null
+      : {
+          code: MANIFEST_PARSE,
+          message: onlineSkippedForHold ? `${held.hold.message} ${ONLINE_NOT_RUN_MANIFEST_UNREAD}` : held.hold.message,
+        };
+  if (manifestsUnread !== null && settledOnline.couldNotRun !== null) {
+    diagnostics.push(settledOnline.couldNotRun);
+  }
   const couldNotRun = await settleDenyCoverage({
     root,
     comparisonRef,
@@ -2172,7 +2283,7 @@ export async function scan(opts: {
     judged: judgedSideOf(statePair.after),
     reference: referenceProjects,
     isPullRequestRun,
-    couldNotRun: settledOnline.couldNotRun,
+    couldNotRun: manifestsUnread ?? settledOnline.couldNotRun,
     diagnostics,
   });
   const lockfileByManifest = new Map<string, string>();
@@ -2221,6 +2332,7 @@ export async function scan(opts: {
       startedAt,
       online,
       ecosystems,
+      manifests: manifestCounts(statePair.after),
       couldNotRun,
     },
     controls,
@@ -2408,6 +2520,7 @@ export async function checkSingle(opts: {
       startedAt,
       online,
       ecosystems,
+      manifests: { found: 0, judged: 0, ignored: 0, notJudged: { count: 0, paths: [] } },
       couldNotRun: settledOnline.couldNotRun,
     },
     controls
