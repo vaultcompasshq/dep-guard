@@ -313,19 +313,25 @@ function worseThan(candidate: Omit<Finding, 'fingerprint'>, held: Omit<Finding, 
 // believes the text.
 //
 // An unpinned source is critical, with one exception: one a MANIFEST
-// declares, seen with no comparison base, is high (issue 216). There is no
-// evidence on such a scan that anything moved, and high still blocks at the
-// default medium gate. With a comparison base it stays critical, lockfile or
-// no lockfile, because a registry version rewritten to a git source is the
-// attack and nothing the change controls may lower it. `readFrom` is a
-// parameter so that a source read from a lockfile keeps its critical.
+// declares, seen with no comparison base AND no trust base, is high (issue
+// 216). There is no evidence on such a scan that anything moved, and high
+// still blocks at the default medium gate. With a comparison base it stays
+// critical, lockfile or no lockfile, because a registry version rewritten to
+// a git source is the attack and nothing the change controls may lower it.
+// A run that names a trust base and no --base has no comparison base, but it
+// is a pull-request run all the same: the head may be what rewrote the
+// dependency, so it keeps critical too, as it had before the exception
+// existed. `trustBaseGiven` moves that one cell and nothing else; the pinned
+// demotion above reads the comparison base alone. `readFrom` is a parameter
+// so that a source read from a lockfile keeps its critical.
 function sourceSwapReport(
   readFrom: 'manifest' | 'lockfile',
   protocol: 'git' | 'url',
   named: string,
   packageName: string,
   pinned: boolean,
-  hasComparisonBase: boolean
+  hasComparisonBase: boolean,
+  trustBaseGiven: boolean
 ): { severity: Finding['severity']; message: string } {
   const opening = `"${packageName}" resolves via ${named} instead of the registry`;
   if (pinned && !hasComparisonBase) {
@@ -347,7 +353,7 @@ function sourceSwapReport(
     };
   }
   return {
-    severity: readFrom === 'manifest' && !hasComparisonBase ? 'high' : 'critical',
+    severity: readFrom === 'manifest' && !hasComparisonBase && !trustBaseGiven ? 'high' : 'critical',
     message:
       `${opening}, on a reference that is not a pinned commit, so the code it installs can change ` +
       'without this manifest changing.',
@@ -1372,7 +1378,8 @@ export const tamperCheck: Check = (ctx) => {
         named,
         change.registryName,
         pinned,
-        delta.hasComparisonBase
+        delta.hasComparisonBase,
+        ctx.trustBaseGiven === true
       );
       report({
         ruleId: NON_REGISTRY_SOURCE_RULE,
@@ -1677,7 +1684,15 @@ export const tamperCheck: Check = (ctx) => {
           const named = source.host === null ? `a ${source.protocol} source` : `a ${source.protocol} source ("${source.host}")`;
           const shape =
             source.protocol === 'git'
-              ? sourceSwapReport('lockfile', 'git', named, entryChange.packageName, pinned, delta.hasComparisonBase)
+              ? sourceSwapReport(
+                  'lockfile',
+                  'git',
+                  named,
+                  entryChange.packageName,
+                  pinned,
+                  delta.hasComparisonBase,
+                  ctx.trustBaseGiven === true
+                )
               : {
                   // A registry-shaped path on a host the project does not
                   // vouch for is graded down, because a private registry

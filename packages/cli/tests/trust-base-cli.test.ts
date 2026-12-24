@@ -577,3 +577,63 @@ describe('no-flag parity at the CLI', () => {
     expect(Object.prototype.hasOwnProperty.call(sarif.runs[0], 'invocations')).toBe(false);
   }, CLI_TIMEOUT_MS);
 });
+
+// --trust-base without --base is still a pull-request run. The scan has no
+// comparison base, so before this was pinned an unpinned git or url source
+// the head wrote into a manifest was lowered to high there and
+// `--fail-on critical` passed it. 0.23.1 exited 1 on it.
+describe('an unpinned manifest source on a run that names a trust base and no base', () => {
+  interface SourceFinding {
+    ruleId: string;
+    severity: string;
+    packageName: string;
+  }
+  const sourcesOf = (stdout: string): string[] =>
+    (JSON.parse(stdout) as ScanResult).findings
+      .filter((finding: SourceFinding) => finding.ruleId === 'non-registry-source')
+      .map((finding: SourceFinding) => `${finding.severity} ${finding.packageName}`)
+      .sort();
+
+  async function makeRewritingHead(): Promise<void> {
+    await write('package.json', manifestJson({ 'left-pad': '1.3.0', lodash: '4.17.21' }));
+    await write('requirements.txt', 'requests==2.31.0\n');
+    await commitAll('registry dependencies');
+    await write(
+      'package.json',
+      manifestJson({
+        'left-pad': 'git+https://git.example.test/o/left-pad.git#main',
+        lodash: 'https://tarballs.example.test/lodash.tgz',
+      })
+    );
+    await write('requirements.txt', 'requests @ git+https://git.example.test/o/requests.git@main\n');
+    await commitAll('the head rewrites them to unpinned git and url sources');
+  }
+
+  test('--trust-base HEAD~1 --fail-on critical: critical, exit 1', async () => {
+    await makeRewritingHead();
+
+    const run = await runCli([
+      'scan',
+      '--trust-base',
+      'HEAD~1',
+      '--fail-on',
+      'critical',
+      '--format',
+      'json',
+      '--corpus-dir',
+      FIXTURE_CORPUS,
+    ]);
+
+    expect(sourcesOf(run.stdout)).toEqual(['critical left-pad', 'critical lodash', 'critical requests']);
+    expect(run.exitCode).toBe(1);
+  }, CLI_TIMEOUT_MS);
+
+  test('the same tree on a plain full scan is still high, and --fail-on critical passes it', async () => {
+    await makeRewritingHead();
+
+    const run = await runCli(['scan', '--fail-on', 'critical', '--format', 'json', '--corpus-dir', FIXTURE_CORPUS]);
+
+    expect(sourcesOf(run.stdout)).toEqual(['high left-pad', 'high lodash', 'high requests']);
+    expect(run.exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+});

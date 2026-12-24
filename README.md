@@ -122,6 +122,9 @@ see below):
   one. A mutable ref or a url source reports at `high` there: it still
   blocks at the default `failOn` of `medium`, since what it installs can
   change without your manifest changing, but not at `failOn: critical`.
+  That `high` is only for a scan with no comparison base and no trust
+  base: a run that names `--trust-base`, with or without `--base`, keeps
+  such a source at `critical`.
 - **Version hygiene**: wildcard and `latest` specifiers on new
   dependencies. Demoted rather than exempted on `@types/*` packages: a
   DefinitelyTyped package ships no runtime code, so an unpinned range on one

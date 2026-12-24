@@ -21,8 +21,9 @@ A rule id is also split. A git or url source written in a manifest
 (`package.json`, or a Python requirement or source table) is now reported
 under its own rule id, `non-registry-source`, instead of `lockfile-tamper`.
 The same source read from a lockfile entry stays `lockfile-tamper`, at the
-severity it had. One severity is lowered, and entries already accepted in a
-baseline carry over with nothing to regenerate.
+severity it had. One severity is lowered, only on a scan with no comparison
+base and no trust base, and entries already accepted in a baseline carry
+over with nothing to regenerate.
 
 ### Added
 
@@ -31,7 +32,7 @@ baseline carry over with nothing to regenerate.
 ### Changed
 
 - **New rule id `non-registry-source`** for a dependency whose manifest points it at a git or url source instead of the registry. These findings were `lockfile-tamper`, including in a repository with no lockfile. What it means for a consumer (issue 216):
-  - One severity is lowered. On a scan with nothing to compare against (a full scan with no `--base`, or `--staged` before the first commit), a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.
+  - One severity is lowered, only on a scan with no comparison base and no trust base (a full scan with no `--base` and no `--trust-base`, or `--staged` before the first commit). There, a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. A run that names `--trust-base` and no `--base` is not such a scan: an unpinned source stays `critical` there, as in 0.23.1, and a pinned one stays `low`. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.
   - Baselines keep working. An entry recorded under `lockfile-tamper` still accepts the same finding: same package, same manifest, same signal. It does not work the other way, so an entry recorded for `non-registry-source` never accepts a `lockfile-tamper` finding. JSON and SARIF report the new fingerprint, which is the one to record from now on. The lookup for old entries is removed at 1.0.0.
   - A script or dashboard that filters findings on the rule id `lockfile-tamper` has to add `non-registry-source`, or it stops seeing these. That matters most to one that blocks on the id itself rather than on the exit code.
   - In SARIF the open `dep-guard/lockfile-tamper` alerts for these sources close and new `dep-guard/non-registry-source` alerts open once. A dismissal of an old alert does not carry over.

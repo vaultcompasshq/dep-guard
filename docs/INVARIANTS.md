@@ -6231,10 +6231,29 @@ been tampered with.
   installs is never dropped` in `packages/core/tests/nested-manifests.test.ts`.
 - **`allow` clears neither rule.** `tamperCheck` never consults it. Pinned by
   `an allow entry does not clear it` in `packages/core/tests/scan.test.ts`.
-- **One severity moved, and only without a comparison base.** An unpinned
-  declared source is `high` there instead of `critical`. Every other cell is
-  what it was, and the table in `packages/core/tests/check-tamper.test.ts`
-  holds each one.
+- **One severity moved, and only with no comparison base and no trust
+  base.** An unpinned declared source is `high` there instead of `critical`.
+  Every other cell is what it was, and the table in
+  `packages/core/tests/check-tamper.test.ts` holds each one. A run that
+  names `--trust-base` and no `--base` has no comparison base
+  (`hasComparisonBase` is false, the mode stays `audit`) but is a
+  pull-request run: the head may be what rewrote the dependency, so the
+  source keeps `critical`, as in 0.23.1. `scan` hands `tamperCheck` the fact
+  as `trustBaseGiven` on the `CheckContext`, from the same `controls !== null`
+  the test-path advice reads; `sourceSwapReport` reads it for the unpinned
+  manifest cell only, so a pinned source there is `low` as before. Pinned by
+  the `describe` block `tamperCheck: a run that names a trust base keeps an
+  unpinned manifest source critical` in
+  `packages/core/tests/check-tamper.test.ts`, by `a run that names a trust
+  base and no base keeps an unpinned source critical (%s)` in
+  `packages/core/tests/scan.test.ts`, and at the CLI by `--trust-base HEAD~1
+  --fail-on critical: critical, exit 1` in
+  `packages/cli/tests/trust-base-cli.test.ts`.
+- **`lockfilePath` on such a finding is context, not evidence.** When the
+  project has a lockfile the finding names it in `lockfilePath`; the rule
+  reads the manifest only and never that file. The field is not in the
+  fingerprint. It is in tamper's dedupe key and in the text report's
+  location, which is why it stays.
 - **An entry recorded under the old id still accepts the finding.**
   `baselineAccepts` looks up the finding's own fingerprint and then, for
   `non-registry-source` alone, the fingerprint the same finding had under

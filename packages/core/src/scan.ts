@@ -531,6 +531,7 @@ function runChecks(
   npmrcRegistryPins: Map<string, string>,
   npmrcDefaultRegistry: string | null,
   npmrcChanged: boolean,
+  trustBaseGiven: boolean,
   pythonIndex: PythonIndexRule | null = null,
   judged: JudgedSide | null = null
 ): { findings: Omit<Finding, 'fingerprint'>[]; ctx: CheckContext } {
@@ -541,6 +542,7 @@ function runChecks(
     npmrcRegistryPins,
     npmrcDefaultRegistry,
     npmrcChanged,
+    trustBaseGiven,
     ...(pythonIndex === null ? {} : { pythonIndex }),
     ...(judged === null ? {} : { judged }),
     diagnostics: [],
@@ -2180,6 +2182,9 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
     [statePair.before, trustState].some(
       (side) => side !== null && (side.npmrcContent ?? null) !== (statePair.after.npmrcContent ?? null)
     ) || (controls?.npmrcChanged ?? false),
+    // controls !== null is exactly "opts.trustBase was given", the same
+    // fact the test-path advice below reads.
+    controls !== null,
     pythonIndex,
     judgedSideOf(statePair.after)
   );
@@ -2404,8 +2409,8 @@ const NAME_ONLY_DIAGNOSTIC: Diagnostic = {
   code: CHECK_SINGLE_DIAGNOSTIC_CODE,
   message:
     'checkSingle only evaluates the name-based checks (existence, typosquat, and the ' +
-    'dependency-confusion internal-name rule); lockfile-tamper, install-script, and ' +
-    'version-hygiene need a real lockfile or a real specifier and were not meaningfully ' +
+    'dependency-confusion internal-name rule); lockfile-tamper, non-registry-source, ' +
+    'install-script, and version-hygiene need a real lockfile or a real specifier and were not meaningfully ' +
     'run against this synthetic one-dependency check.',
 };
 
@@ -2500,7 +2505,7 @@ export async function checkSingle(opts: {
   const corpus = loadCorpus(opts.corpusDir ?? DEFAULT_CORPUS_DIR);
   const delta = syntheticDelta(opts.name);
 
-  const { findings: checkedFindings, ctx } = runChecks(corpus, config, delta, new Map(), null, false);
+  const { findings: checkedFindings, ctx } = runChecks(corpus, config, delta, new Map(), null, false, controls !== null);
   // The deny list judges the one name asked about. No version is given, so a
   // versioned ban matches by name and says so (checks/deny.ts).
   checkedFindings.push(...denyCheckSingle(opts.name, ctx));

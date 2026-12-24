@@ -799,6 +799,21 @@ describe('checkSingle', () => {
 
       expect(result.run.diagnostics.map((d) => d.code)).toContain('check-single-name-only');
     });
+
+    // The message lists every rule checkSingle cannot meaningfully run. The
+    // synthetic dependency is a registry specifier, so the manifest walk
+    // behind non-registry-source can never fire on it either.
+    test('the diagnostic names every rule checkSingle does not run, non-registry-source included', async () => {
+      await write('package.json', manifestJson({}));
+      await commitAll('first');
+
+      const result = await checkSingle({ repoRoot: repo, name: 'react', corpusDir: FIXTURE_CORPUS });
+
+      const message = result.run.diagnostics.find((d) => d.code === 'check-single-name-only')?.message ?? '';
+      expect(message).toContain(
+        'lockfile-tamper, non-registry-source, install-script, and version-hygiene need a real lockfile or a real specifier'
+      );
+    });
   });
 
   // An empty name has no meaningful answer -- silently reporting "safe"
@@ -1585,6 +1600,31 @@ describe('a git or url source a manifest declares is non-registry-source', () =>
     expect((await againstHead()).exitCode).toBe(1);
     const full = await audit();
     expect(sources(full)).toEqual(['non-registry-source high package.json git-source:git.example.test']);
+    expect(full.exitCode).toBe(0);
+  });
+
+  // --trust-base without --base keeps the mode "audit" and the delta has no
+  // comparison base, but it is a pull-request run and the head may be what
+  // rewrote the dependency. 0.23.1 reported these critical; so does this.
+  test.each([
+    ['npm', 'package.json', manifestJson({ dep: '^1.0.0' }), manifestJson({ dep: BRANCH }), 'git-source:git.example.test'],
+    ['npm url', 'package.json', manifestJson({ dep: '^1.0.0' }), manifestJson({ dep: TARBALL }), 'url-source:tarballs.example.test'],
+    ['Python', 'requirements.txt', 'dep==1.0.0\n', `dep @ ${BRANCH.replace('#', '@')}\n`, 'git-source:git.example.test'],
+  ])('a run that names a trust base and no base keeps an unpinned source critical (%s)', async (_label, file, before, after, signal) => {
+    await write(file, before);
+    await write('.dep-guard.json', JSON.stringify({ failOn: 'critical' }));
+    await commitAll('first');
+    await write(file, after);
+    await commitAll('the head rewrites a registry dependency to an unpinned source');
+
+    const trusted = await scan({ repoRoot: repo, mode: { kind: 'audit' }, trustBase: 'HEAD~1', corpusDir: FIXTURE_CORPUS });
+    expect(trusted.run.mode).toBe('audit');
+    expect(sources(trusted)).toEqual([`non-registry-source critical ${file} ${signal}`]);
+    expect(trusted.exitCode).toBe(1);
+
+    // The same tree with no trust base is the plain full scan: still high.
+    const full = await audit();
+    expect(sources(full)).toEqual([`non-registry-source high ${file} ${signal}`]);
     expect(full.exitCode).toBe(0);
   });
 

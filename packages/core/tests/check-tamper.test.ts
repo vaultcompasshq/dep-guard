@@ -82,6 +82,7 @@ interface ContextOptions {
   lockEntryChanges?: LockEntryChange[];
   lockfilePath?: string;
   hasComparisonBase?: boolean;
+  trustBaseGiven?: boolean;
   npmrcChanged?: boolean;
 }
 
@@ -105,6 +106,7 @@ function makeContext(changes: DepChange[], options: ContextOptions = {}): CheckC
     delta,
     npmrcRegistryPins: new Map<string, string>(),
     ...(options.npmrcChanged === undefined ? {} : { npmrcChanged: options.npmrcChanged }),
+    ...(options.trustBaseGiven === undefined ? {} : { trustBaseGiven: options.trustBaseGiven }),
     diagnostics: [] as Diagnostic[],
     allowed: [] as string[],
   };
@@ -1571,6 +1573,56 @@ describe('tamperCheck: a pre-existing pinned git source, seen with no earlier re
     expect(finding.severity).toBe('low');
     expect(finding.message).not.toContain('ghp_SECRETTOKEN');
     expect(JSON.stringify(finding.details)).not.toContain('ghp_SECRETTOKEN');
+  });
+});
+
+// The high above is for a scan with nothing to compare against and nothing
+// trusted to read from. --trust-base without --base leaves the delta with no
+// comparison base, yet it is a pull-request run: the head may be what moved
+// the dependency off the registry, so the unpinned source keeps the critical
+// it had before issue 216. Only the unpinned manifest cell moves; the pinned
+// demotion reads the comparison base alone, as it always did.
+describe('tamperCheck: a run that names a trust base keeps an unpinned manifest source critical', () => {
+  const SHA = '49103de6ed70804e940637bf3e9e29e4a3f54e64';
+  const npmChange = (protocol: 'git' | 'url', specifier: string): DepChange =>
+    makeChange({ name: 'dep', kind: 'added', protocol, specifier });
+  const requirement = (protocol: 'git' | 'url', specifier: string): DepChange => ({
+    ...makeChange({ name: 'dep', kind: 'added', protocol, specifier, manifestPath: 'requirements.txt' }),
+    python: true,
+    pipGrammar: true,
+  });
+  const UNPINNED: Array<[string, DepChange]> = [
+    ['an npm git source on a branch', npmChange('git', 'git+https://git.example.test/owner/repo.git#main')],
+    ['an npm url source', npmChange('url', 'https://tarballs.example.test/dep.tgz')],
+    ['a requirements.txt git source on a branch', requirement('git', 'git+https://git.example.test/owner/repo.git@main')],
+    ['a requirements.txt url source', requirement('url', 'https://tarballs.example.test/dep.tgz')],
+  ];
+  const severityOf = (change: DepChange, options: ContextOptions): string => {
+    const findings = tamperCheck(makeContext([change], options));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].ruleId).toBe('non-registry-source');
+    return findings[0].severity;
+  };
+
+  test.each(UNPINNED)('%s is critical with a trust base and no comparison base', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: false, trustBaseGiven: true })).toBe('critical');
+  });
+
+  test.each(UNPINNED)('%s is still high with no trust base and no comparison base', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: false, trustBaseGiven: false })).toBe('high');
+    expect(severityOf(change, { hasComparisonBase: false })).toBe('high');
+  });
+
+  test.each(UNPINNED)('%s is critical with a comparison base, trust base or not', (_label, change) => {
+    expect(severityOf(change, { hasComparisonBase: true, trustBaseGiven: false })).toBe('critical');
+    expect(severityOf(change, { hasComparisonBase: true, trustBaseGiven: true })).toBe('critical');
+  });
+
+  test('a trust base does not move a source pinned to a full commit, which follows the comparison base alone', () => {
+    const pinned = npmChange('git', `git+https://git.example.test/owner/repo.git#${SHA}`);
+    expect(severityOf(pinned, { hasComparisonBase: false, trustBaseGiven: true })).toBe('low');
+    expect(severityOf(pinned, { hasComparisonBase: false, trustBaseGiven: false })).toBe('low');
+    expect(severityOf(pinned, { hasComparisonBase: true, trustBaseGiven: true })).toBe('critical');
   });
 });
 
