@@ -111,7 +111,8 @@
         "notParsed": 0
       },
       "go": { "files": 0 }
-    }
+    },
+    "testPathFindings": { "blocking": 0, "total": 3 }
   },
   "exitCode": 1
 }
