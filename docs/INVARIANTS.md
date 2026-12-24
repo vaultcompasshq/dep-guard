@@ -1414,16 +1414,18 @@ Manifests that do not parse (0.15.0; design
   tell a project the change moved from a new stray. So on a run that names a
   trust base, when at least one manifest on the judged side was not judged
   and at least one project manifest the trust base has is at no manifest
-  path on the judged side (moved or deleted), the scan stops with no report
+  path on the judged side (moved, replaced by another kind of manifest, or
+  removed), the scan stops with no report
   and the same `manifest-parse` refusal, which says that a manifest could
-  not be read and a trust-base project is gone, and to fix the file or
-  restore the project: when both happen in one change the run does not
+  not be read and a trust-base project is gone, and to fix the unreadable
+  file or make the change without it: when both happen in one change the run does not
   guess. It reads nothing from the unreadable file. A project the trust base
   has is one with a position there whose file that ref lists, since the root
   `package.json` has a position whether or not it exists
   (`ProjectClassification.manifestPaths`, `state.ts`). A project deleted
   with every manifest readable stops nothing, a broken stray with every
-  trust-base project still in place has the rest judged, and a run with no
+  trust-base project still in place has the rest judged, as it does when one
+  of them stays at its path as a stray (its lockfile deleted), and a run with no
   trust base is unchanged. The trust base's reasons excuse an
   `ignorePaths` drop, and never make the failure of a covered file fatal
   (0.16.0, "ignorePaths cannot cover a path the change wires into the

@@ -1629,8 +1629,9 @@ describe('strays that do not parse: the rest is judged and the run is still exit
   ];
   const GONE_TEXT =
     'The other manifests were not judged either, because a manifest could not be read and a project manifest ' +
-    'the trust base "base" has is gone from this tree (apps/x/package.json). A project that was moved cannot be ' +
-    'told from a new stray, so the rest is not judged: fix the file or restore the project.';
+    'the trust base "base" has is gone from this tree (apps/x/package.json). A project manifest that was moved, replaced or ' +
+    'removed cannot be told from a new stray here, so the rest is not judged: fix the unreadable file, or make this ' +
+    'change without it.';
 
   test.each(trustBaseModes)(
     'P13 a project moved off its trust-base path and broken stops the scan with no report: %s',
@@ -1690,6 +1691,27 @@ describe('strays that do not parse: the rest is judged and the run is still exit
 
       expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [STRAY] });
       expect(result.run.manifests.judged).toBe(2);
+    }
+  );
+
+  // Gone means the path is no longer a manifest on the judged side at all. A
+  // project whose lockfile was deleted is still there as a stray, so it was
+  // not moved and the stop does not apply.
+  test.each(trustBaseModes)(
+    'P13 control: a trust-base project that stays at its path as a stray is not gone, and the rest is judged: %s',
+    async (_label, opts) => {
+      await trustBaseWithProject();
+      await rm(path.join(repo, 'apps/x/package-lock.json'));
+      await write(MOVED, BROKEN_PACKAGE_JSON);
+      await finish(opts);
+
+      const { result, message } = await held(opts);
+
+      expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [MOVED] });
+      expect(result.run.manifests.judged).toBe(2);
+      expect(message).toContain(`${MOVED} (judged side)`);
+      expect(message).toContain('2 of 3 manifests were judged');
+      expect(message).not.toContain('is gone from this tree');
     }
   );
 

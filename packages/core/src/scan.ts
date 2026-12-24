@@ -1794,7 +1794,9 @@ interface HeldRun {
  * - A project manifest the trust base has is at no path on the judged side
  *   while a manifest there could not be read. The check above goes by path,
  *   so it cannot tell a project the change moved from a new stray: a head
- *   could move a project, drop its lockfile and break it. When a manifest is
+ *   could move a project, drop its lockfile and break it. The same stop is
+ *   taken when the project's manifest was replaced by another kind or simply
+ *   removed, which the message allows for. When a manifest is
  *   unreadable and a trust-base project is gone in one change the run does
  *   not guess. Nothing is read from the unreadable file for this, and a
  *   project deleted with every manifest readable never reaches here, since
@@ -1849,8 +1851,8 @@ function stopIfTrustBaseForbids(
     stop(
       `${hold.stopMessage} The other manifests were not judged either, because a manifest could not be read and ` +
         `a project manifest the trust base "${sides.trustBaseRef}" has is gone from this tree (${gone[0]}` +
-        `${gone.length > 1 ? ` and ${gone.length - 1} more` : ''}). A project that was moved cannot be told from ` +
-        'a new stray, so the rest is not judged: fix the file or restore the project.'
+        `${gone.length > 1 ? ` and ${gone.length - 1} more` : ''}). A project manifest that was moved, replaced or removed cannot ` +
+        'be told from a new stray here, so the rest is not judged: fix the unreadable file, or make this change without it.'
     );
   }
 }

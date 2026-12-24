@@ -383,7 +383,7 @@ describe('a broken manifest and a trust-base project gone in one change, at the 
         'a manifest could not be read and a project manifest the trust base "main" has is gone from this tree ' +
           '(apps/x/package.json).'
       );
-      expect(run.stderr).toContain('fix the file or restore the project. (manifest-parse)');
+      expect(run.stderr).toContain('fix the unreadable file, or make this change without it. (manifest-parse)');
     }
   }, 3 * CLI_TIMEOUT_MS);
 

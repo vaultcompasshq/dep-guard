@@ -230,8 +230,10 @@ quiet:
   it. That check goes by path, so it cannot tell a project that was moved
   from a new stray. On a run with `--trust-base`, when a manifest could not
   be read and a project manifest the trust base has is gone from the tree
-  being judged (moved or deleted in the same change), the scan also stops
-  with no report: fix the file or restore the project. A project deleted
+  being judged (moved, replaced by another kind of manifest or removed in
+  the same change), the scan also stops with no report: fix the unreadable
+  file, or make the change without it. A project manifest that is still at
+  its path is not gone, even when it is no longer a project there. A project deleted
   with every manifest readable stops nothing. A broken manifest on the base branch with no entry makes every pull
   request against it exit 2 until the base is fixed.
 
