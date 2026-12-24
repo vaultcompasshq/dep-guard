@@ -6205,9 +6205,13 @@ The text report prints such a repeat as one entry. Nothing else does.
   The values are compared raw, so two names that look alike only once
   `sanitizeText` has cleaned them stay two entries.
 - **What an entry says.** The usual finding line, ending in how many
-  findings it stands for and in how many manifests, then up to
-  `MAX_LISTED_GROUP_LOCATIONS` (5) paths in code-unit order, then a count of
-  the rest and the option that lists them all (`--format json`). A lockfile
+  findings it stands for and in how many manifests, then its paths in
+  code-unit order, then a count of the rest and the option that lists them
+  all (`--format json`). It lists up to `MAX_LISTED_GROUP_LOCATIONS` (5)
+  paths, or up to `MAX_LISTED_BLOCKING_GROUP_LOCATIONS` (50) when the
+  findings block, because the hook and a CI log are text and whoever is
+  blocked needs every path from that run. Blocking is `isBlocking` at
+  `run.failOn`, the gate's own answer, never the severity alone. A lockfile
   a finding is anchored on counts as a manifest there, as it does in the
   finding's own `manifestPath`. A finding that repeats nowhere prints the
   line it always did. An entry stands where its first finding stood.
@@ -6220,18 +6224,23 @@ The text report prints such a repeat as one entry. Nothing else does.
   Python, carries `RESEMBLANCE_ONLY_NOTE` (`checks/typosquat.ts`): "This is
   a resemblance only. dep-guard has no usage data for this name offline."
   It is in the finding's message, so all three formats carry it. No medium
-  or critical message has it, and `applyTyposquatAsymmetry` takes it out of
-  a finding it raises to high. The message does not enter the fingerprint.
+  or critical message has it. When `applyTyposquatAsymmetry` writes the
+  registry's answer into a finding it takes out the second sentence
+  (`NO_USAGE_DATA_SENTENCE`), which would contradict it, and out of one it
+  raises to high the first as well (`RESEMBLANCE_ONLY_SENTENCE`). A finding
+  the registry gave no answer for keeps both. The message does not enter
+  the fingerprint.
 
 Being a published package is not a reason a name is not reported. The corpus
 records that a name existed on the day it was built and nothing more, and an
 attacker's published package is in it too.
 
-Tests: `repeated resemblance findings are grouped` in `output-text.test.ts`;
+Tests: `repeated resemblance findings are grouped` in `output-text.test.ts`,
+both caps and both sides of the threshold included;
 `repeated resemblances are one text entry, while JSON, SARIF, the verdict and
 every fingerprint stay per manifest` in `cli.test.ts`, whose fingerprints were
 recorded before the change; `a medium slip does not call itself a resemblance
-only` in `typosquat-top-name-slip.test.ts`; `the resemblance-only sentence
-leaves a finding raised to high and stays on one left at low` in
-`online-asymmetry.test.ts`; `flask declared and flaks added` in
+only` in `typosquat-top-name-slip.test.ts`; `a finding left at low keeps "a
+resemblance only" and drops "no usage data"; one raised to high drops both`
+in `online-asymmetry.test.ts`; `flask declared and flaks added` in
 `scan-pypi.test.ts`.

@@ -25,7 +25,8 @@ same npm scope as the name it resembles (`@unocss/preset-wind4` beside
 
 In a workspace the same resemblance is found in every manifest that declares
 the name. The text report prints it once, with the number of findings it
-stands for, up to five of the paths, and a count of the rest:
+stands for, up to five of the paths (up to 50 when the findings block at the
+run's `failOn`), and a count of the rest:
 
     LOW (7)
       typesync  [low]  typosquat  "typesync" is a near-miss of "typeson" (rank 15988). This is a resemblance only. dep-guard has no usage data for this name offline. Confirm the name is the package you meant to install. (7 findings in 7 manifests)

@@ -393,8 +393,10 @@ describe('renderText: repeated resemblance findings are grouped', () => {
 
   // The findings part of the report: everything between the manifest count,
   // which leads every scan, and the first blank line.
-  function findingLines(findings: TextFinding[]): string[] {
-    const [judged, ...lines] = renderText({ ...scanResult(OFFLINE), findings }).split('\n');
+  function findingLines(findings: TextFinding[], failOn: ScanResult['run']['failOn'] = 'medium'): string[] {
+    const result = { ...scanResult(OFFLINE), findings };
+    result.run.failOn = failOn;
+    const [judged, ...lines] = renderText(result).split('\n');
     expect(judged).toBe('Judged 1 of 1 manifest.');
     return lines.slice(0, lines.indexOf(''));
   }
@@ -432,6 +434,33 @@ describe('renderText: repeated resemblance findings are grouped', () => {
       '    - packages/p5/package.json',
       '    and 3 more (--format json lists every finding)',
     ]);
+  });
+
+  // The hook and the CI log are text, so whoever has to fix a blocking
+  // finding gets every path from the run that blocked them. Whether a group
+  // blocks is the gate's answer at the run's own threshold, not its severity.
+  const OVERFLOW = /^ {4}and (\d+) more \(--format json lists every finding\)$/;
+  test.each<[string, TextFinding['severity'], ScanResult['run']['failOn'], number, number, number]>([
+    ['does not block', 'low', 'medium', 5, 5, 0],
+    ['does not block', 'low', 'medium', 6, 5, 1],
+    ['does not block', 'medium', 'high', 6, 5, 1],
+    ['does not block', 'critical', 'none', 6, 5, 1],
+    ['blocks', 'medium', 'medium', 6, 6, 0],
+    ['blocks', 'low', 'low', 6, 6, 0],
+    ['blocks', 'high', 'medium', 50, 50, 0],
+    ['blocks', 'high', 'medium', 51, 50, 1],
+  ])('a group that %s (%s at fail-on %s): of %i paths, %i are listed and %i counted', (_what, severity, failOn, count, listed, rest) => {
+    const lines = findingLines(manifests(count).map((path) => squat(path, { severity })), failOn);
+    expect(lines[1]).toContain(`(${count} findings in ${count} manifests)`);
+    const paths = lines.slice(2).filter((line) => line.startsWith('    - '));
+    expect(paths).toEqual(
+      manifests(count)
+        .sort()
+        .slice(0, listed)
+        .map((path) => `    - ${path}`)
+    );
+    const others = lines.slice(2 + listed);
+    expect(others.map((line) => OVERFLOW.exec(line)?.[1])).toEqual(rest === 0 ? [] : [String(rest)]);
   });
 
   test('two findings of one group in one manifest are both counted', () => {

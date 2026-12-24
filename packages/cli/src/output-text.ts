@@ -3,7 +3,7 @@
 // verbatim -- but cli.ts's stderr notes in JSON mode reuse
 // renderDiagnosticLine, so this module owns sanitization for both output
 // paths where free-text repository content reaches a terminal.
-import { sanitizeText } from '@vaultcompass/dep-guard-core';
+import { isBlocking, sanitizeText } from '@vaultcompass/dep-guard-core';
 import type { Diagnostic, Finding, ScanResult, Severity } from '@vaultcompass/dep-guard-core';
 
 // Worst first, so a human scanning the report top-to-bottom sees the
@@ -43,8 +43,11 @@ function renderFindingLine(finding: Finding, where: string): string {
   return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${where})`;
 }
 
-// How many locations a group lists before it counts the rest.
+// How many locations a group lists before it counts the rest. A group that
+// blocks the run lists far more: the pre-commit hook and the CI log are
+// text, and whoever has to fix the finding needs every path from that run.
 const MAX_LISTED_GROUP_LOCATIONS = 5;
+const MAX_LISTED_BLOCKING_GROUP_LOCATIONS = 50;
 
 // What two typosquat findings of one severity share when they are the same
 // resemblance seen in two manifests (issue 217), or null for a finding that
@@ -86,16 +89,18 @@ function groupRepeated(findings: readonly Finding[]): Finding[][] {
 // path stood, then one line per location: a path is repository content that
 // may hold a comma, a parenthesis or a sentence, and on a line of its own,
 // behind a dash the overflow line does not have, it cannot pass for a second
-// path, for the count or for the overflow line.
-function renderGroup(group: readonly Finding[]): string[] {
+// path, for the count or for the overflow line. Whether the group blocks is
+// the gate's own answer (isBlocking) at the threshold the run used.
+function renderGroup(group: readonly Finding[], failOn: ScanResult['run']['failOn']): string[] {
   if (group.length === 1) {
     return [renderFindingLine(group[0], sanitizeText(locationOf(group[0])))];
   }
   const manifests = new Set(group.map((finding) => finding.manifestPath)).size;
-  // Code-unit order, so which five are listed does not depend on the order
+  // Code-unit order, so which paths are listed does not depend on the order
   // the tree was walked in.
   const locations = group.map(locationOf).sort();
-  const listed = locations.slice(0, MAX_LISTED_GROUP_LOCATIONS);
+  const blocks = group.some((finding) => isBlocking(finding, failOn));
+  const listed = locations.slice(0, blocks ? MAX_LISTED_BLOCKING_GROUP_LOCATIONS : MAX_LISTED_GROUP_LOCATIONS);
   const rest = locations.length - listed.length;
   return [
     renderFindingLine(group[0], `${plural(group.length, 'finding')} in ${plural(manifests, 'manifest')}`),
@@ -367,7 +372,7 @@ export function renderText(result: ScanResult): string {
       }
       lines.push(`${severity.toUpperCase()} (${findings.length})`);
       for (const group of groupRepeated(findings)) {
-        lines.push(...renderGroup(group));
+        lines.push(...renderGroup(group, result.run.failOn));
       }
     }
   }
