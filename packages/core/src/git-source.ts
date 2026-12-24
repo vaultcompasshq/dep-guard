@@ -3293,14 +3293,25 @@ export interface ManifestCounts {
   found: number;
   judged: number;
   ignored: number;
+  // `count` is exact. `paths` is sorted and holds the first
+  // MAX_NOT_JUDGED_PATHS of them at most.
   notJudged: { count: number; paths: string[] };
 }
+
+// How many paths run.manifests.notJudged.paths lists at most. The count
+// beside it is exact.
+export const MAX_NOT_JUDGED_PATHS = 100;
 
 export function manifestCounts(state: RepoState): ManifestCounts {
   const judged = state.manifests.length;
   const ignored = (state.notParsed ?? []).length;
-  const paths = [...(state.notJudged ?? [])];
-  return { found: judged + ignored + paths.length, judged, ignored, notJudged: { count: paths.length, paths } };
+  const notJudged = state.notJudged ?? [];
+  return {
+    found: judged + ignored + notJudged.length,
+    judged,
+    ignored,
+    notJudged: { count: notJudged.length, paths: notJudged.slice(0, MAX_NOT_JUDGED_PATHS) },
+  };
 }
 
 /** How many manifests this tool found on one side, the ones that did not parse included. */
@@ -3552,6 +3563,11 @@ function settleParseFailures(
       ? '1 manifest does not parse and stops the scan: '
       : `${fatal.length} manifests do not parse and stop the scan: `;
   const judged = ordered.find((side) => side.role.kind === 'judged');
+  // Failures are counted here and unique paths in manifestCounts, and the
+  // two agree: a side parses each path at one site only. The root manifest
+  // is read once, the member walk takes each directory once by identity
+  // with the root already taken, and the two later sites skip every path
+  // already attempted (loadState, `attempted`).
   const found = judged === undefined ? judgedFound : judged.state.manifests.length + judged.failures.length;
   const unprotected = uniquePaths(listed.map((item) => item.path).filter((relPath) => !protectedPaths.has(relPath)));
   const clearable = unprotected.filter((relPath) => writableAsExactEntry(relPath, knownPaths));
@@ -4026,6 +4042,7 @@ async function loadState(
       // unread inputs that would have stopped a root scan.
       unreadInputs: [],
       positions: positionTexts(classification),
+      manifestPaths: new Set(listedFiles.filter(isProjectManifestPath)),
     },
   };
   return { state, role, isIgnoredPath, classification, failures, loadedAgainst: comparisons, unreadInputs };
@@ -4306,6 +4323,7 @@ export async function loadRefProjects(
       workspaceFields: classification.workspaceFields,
       unreadInputs,
       positions: positionTexts(classification),
+      manifestPaths: new Set(listedFiles.filter(isProjectManifestPath)),
     };
   } catch {
     return EMPTY_PROJECTS;

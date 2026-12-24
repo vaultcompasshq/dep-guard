@@ -182,6 +182,13 @@ export interface ProjectClassification {
   // fail-closed reasons that give no position (classifySide, standIn).
   // Absent when the side could not be classified, or on one built by hand.
   positions?: ReadonlyMap<string, string>;
+  // Every file with a manifest name in this side's whole listing, whatever
+  // the scan prefix and whatever directory names are on its path, parsed or
+  // not. `positions` can name a path the side does not have (the root
+  // package.json is always given one), so a reader that asks whether a
+  // project is on a side checks it against this. Absent when the side could
+  // not be classified, or on one built by hand.
+  manifestPaths?: ReadonlySet<string>;
 }
 
 export function projectReasonKey(reason: ProjectReason): string {

@@ -1358,8 +1358,17 @@ Manifests that do not parse (0.15.0; design
   `manifest-parse`.
 - `run.manifests` is on every run: `found` is the sum of `judged`, `ignored`
   (did not parse, and `ignorePaths` covers it) and `notJudged.count`, all on
-  the judged side, and `notJudged.paths` is not capped. The text report
-  prints the counts on its first line, at zero too.
+  the judged side. `notJudged.count` is exact and is the number to read;
+  `notJudged.paths` is sorted and holds the first 100 paths at most
+  (`MAX_NOT_JUDGED_PATHS`, `manifestCounts` in `git-source.ts`), so it is
+  shorter than the count on a run with more. The text report prints the
+  counts on its first line, at zero too, and names ten paths at most.
+- A Python manifest left unjudged gives the resemblance check no local
+  names. The names a `pyproject.toml` declares for the repository's own
+  packages are read from the parsed file, so while it is a broken stray a
+  low resemblance finding it would have suppressed, or one it would have
+  produced, can differ from the run with the file fixed. The run is exit 2
+  either way.
 - A manifest is a project, and stops the scan when it does not parse
   whatever `ignorePaths` says, when it is the root `package.json`; a root
   workspace member; in a directory with a lockfile dep-guard recognises, of
@@ -1401,7 +1410,23 @@ Manifests that do not parse (0.15.0; design
   so does any path when that ref's projects could not be read. Without it a
   head could delete the lockfile beside a project, or its workspace entry,
   and have its own broken manifest treated as a stray on a run with
-  `--trust-base` and no `--base`. The trust base's reasons excuse an
+  `--trust-base` and no `--base`. That check goes by path, so it cannot
+  tell a project the change moved from a new stray. So on a run that names a
+  trust base, when at least one manifest on the judged side was not judged
+  and at least one project manifest the trust base has is at no manifest
+  path on the judged side (moved, replaced by another kind of manifest, or
+  removed), the scan stops with no report
+  and the same `manifest-parse` refusal, which says that a manifest could
+  not be read and a trust-base project is gone, and to fix the unreadable
+  file or make the change without it: when both happen in one change the run does not
+  guess. It reads nothing from the unreadable file. A project the trust base
+  has is one with a position there whose file that ref lists, since the root
+  `package.json` has a position whether or not it exists
+  (`ProjectClassification.manifestPaths`, `state.ts`). A project deleted
+  with every manifest readable stops nothing, a broken stray with every
+  trust-base project still in place has the rest judged, as it does when one
+  of them stays at its path as a stray (its lockfile deleted), and a run with no
+  trust base is unchanged. The trust base's reasons excuse an
   `ignorePaths` drop, and never make the failure of a covered file fatal
   (0.16.0, "ignorePaths cannot cover a path the change wires into the
   install").
@@ -1474,8 +1499,10 @@ alone counts a path as a project does not make it fatal, with a control),
 present on disk), `subdirectory scans (0.15.0)` (S1 to S10), `every fatal
 parse error in one exit 2 (0.15.0)` (E1 to E9) and `manifest-parse
 messages carry no file content (0.15.0)` (M1 to M3), and `strays that do not
-parse: the rest is judged and the run is still exit 2` (P1 to P12, issue
-215). What the text report says on such a run is held by `renderText: the
+parse: the rest is judged and the run is still exit 2` (P1 to P15, issue
+215; P13 is the stop when a trust-base project is gone, with its controls,
+P14 what a refusal on the head and on a separate trust base prints, P15 the
+cap of 100 on `notJudged.paths`). What the text report says on such a run is held by `renderText: the
 manifests judged and not judged` in `output-text.test.ts`, and stdout,
 stderr and the exit code by `cli.test.ts`. Bench tests
 (`bench/tests/row-config.test.mjs`): B1 to B4.

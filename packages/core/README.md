@@ -69,7 +69,8 @@ the CLI turns these into exit code 2, and an embedder should treat them the
 same way rather than falling through to a pass. A returned result can be a
 could-not-run too: `exitCode` is then 2 and `run.couldNotRun` says why. With
 the code `manifest-parse` the findings cover only part of the repository,
-and `run.manifests` says how many manifests were not judged and which. So
+and `run.manifests` says how many manifests were not judged and which (the
+count is exact; the paths are the first 100 at most). So
 check `exitCode`, never `findings` alone. Diagnostics never move it.
 
 ## The corpus

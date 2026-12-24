@@ -298,7 +298,8 @@ async function heldRun(run: () => ReturnType<typeof scan>): Promise<{
   expect(result.run.couldNotRun?.code).toBe('manifest-parse');
   const { found, judged, ignored, notJudged } = result.run.manifests;
   expect(found).toBe(judged + ignored + notJudged.count);
-  expect(notJudged.count).toBe(notJudged.paths.length);
+  // The paths are capped at 100; the count is not.
+  expect(notJudged.paths.length).toBe(Math.min(notJudged.count, 100));
   return { result, code: result.run.couldNotRun?.code ?? '', message: result.run.couldNotRun?.message ?? '' };
 }
 
@@ -1593,6 +1594,215 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     const error = await auditError();
 
     expect(error.message.startsWith('2 manifests do not parse and stop the scan: ')).toBe(true);
+  });
+
+  // The trust base's project check goes by path, so it cannot tell a project
+  // the change moved from a new stray. When a manifest is unreadable and a
+  // project the trust base has is gone from the judged tree, the run stops.
+  const MOVED = 'test/x/package.json';
+  async function trustBaseWithProject(): Promise<void> {
+    await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await write('apps/x/package.json', manifestJson({}));
+    await write('apps/x/package-lock.json', npmLock({}));
+    await commitAll('base');
+    await git('tag', 'base');
+  }
+  async function finish(opts: Opts): Promise<void> {
+    if (opts.mode?.kind === 'staged') {
+      // The trust base must not be HEAD's tree, so an unrelated commit
+      // comes first and the change itself is only staged.
+      await write('README.md', 'later\n');
+      await git('add', 'README.md');
+      await git('commit', '-q', '-m', 'later');
+      await git('add', '-A');
+      return;
+    }
+    await commitAll('head');
+    await write('README.md', 'later\n');
+    await commitAll('later');
+  }
+  const trustBaseModes: Array<[string, Opts]> = [
+    ['--trust-base alone', { trustBase: 'base' }],
+    ['--base with --trust-base', { mode: { kind: 'base', ref: 'base' }, trustBase: 'base' }],
+    ['--staged with --trust-base', { mode: { kind: 'staged' }, trustBase: 'base' }],
+    ['--base at a later ref with --trust-base', { mode: { kind: 'base', ref: 'HEAD~1' }, trustBase: 'base' }],
+  ];
+  const GONE_TEXT =
+    'The other manifests were not judged either, because a manifest could not be read and a project manifest ' +
+    'the trust base "base" has is gone from this tree (apps/x/package.json). A project manifest that was moved, replaced or ' +
+    'removed cannot be told from a new stray here, so the rest is not judged: fix the unreadable file, or make this ' +
+    'change without it.';
+
+  test.each(trustBaseModes)(
+    'P13 a project moved off its trust-base path and broken stops the scan with no report: %s',
+    async (_label, opts) => {
+      await trustBaseWithProject();
+      await rm(path.join(repo, 'apps'), { recursive: true });
+      await write(MOVED, BROKEN_PACKAGE_JSON);
+      await finish(opts);
+
+      const error = await scanError(() => run(opts));
+
+      expect(error.code).toBe('manifest-parse');
+      // A --base ref that already has the broken file lists it for that side too.
+      expect(error.message).toMatch(/^(1 manifest does|2 manifests do) not parse and stops? the scan: test\/x\/package\.json \(judged side\)/);
+      expect(error.message).toContain('none of them was judged');
+      expect(error.message.endsWith(GONE_TEXT)).toBe(true);
+      expect(error.message).not.toContain('The scan also stopped on');
+    }
+  );
+
+  test('P13 it reads nothing from the unreadable file: a project that is gone and an unrelated broken stray stop the scan', async () => {
+    await trustBaseWithProject();
+    await rm(path.join(repo, 'apps'), { recursive: true });
+    await write('libs/x/package.json', manifestJson({}));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() => run({ trustBase: 'base' }));
+
+    expect(error.code).toBe('manifest-parse');
+    expect(error.message.endsWith(GONE_TEXT)).toBe(true);
+  });
+
+  test('P13 several projects gone are counted, the first one named', async () => {
+    await trustBaseWithProject();
+    await write('apps/y/package.json', manifestJson({}));
+    await write('apps/y/package-lock.json', npmLock({}));
+    await commitAll('base again');
+    await git('tag', '-f', 'base');
+    await rm(path.join(repo, 'apps'), { recursive: true });
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() => run({ trustBase: 'base' }));
+
+    expect(error.message).toContain('is gone from this tree (apps/x/package.json and 1 more).');
+  });
+
+  test.each(trustBaseModes)(
+    'P13 control: a broken stray with every trust-base project still there has the rest judged: %s',
+    async (_label, opts) => {
+      await trustBaseWithProject();
+      await write(STRAY, BROKEN_PACKAGE_JSON);
+      await finish(opts);
+
+      const { result } = await held(opts);
+
+      expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [STRAY] });
+      expect(result.run.manifests.judged).toBe(2);
+    }
+  );
+
+  // Gone means the path is no longer a manifest on the judged side at all. A
+  // project whose lockfile was deleted is still there as a stray, so it was
+  // not moved and the stop does not apply.
+  test.each(trustBaseModes)(
+    'P13 control: a trust-base project that stays at its path as a stray is not gone, and the rest is judged: %s',
+    async (_label, opts) => {
+      await trustBaseWithProject();
+      await rm(path.join(repo, 'apps/x/package-lock.json'));
+      await write(MOVED, BROKEN_PACKAGE_JSON);
+      await finish(opts);
+
+      const { result, message } = await held(opts);
+
+      expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [MOVED] });
+      expect(result.run.manifests.judged).toBe(2);
+      expect(message).toContain(`${MOVED} (judged side)`);
+      expect(message).toContain('2 of 3 manifests were judged');
+      expect(message).not.toContain('is gone from this tree');
+    }
+  );
+
+  test.each(trustBaseModes)(
+    'P13 control: a project deleted with no broken manifest anywhere stops nothing: %s',
+    async (_label, opts) => {
+      await trustBaseWithProject();
+      await rm(path.join(repo, 'apps'), { recursive: true });
+      await finish(opts);
+
+      const result = await run(opts);
+
+      expect(result.run.couldNotRun).toBeUndefined();
+      expect(result.run.manifests).toEqual({ found: 1, judged: 1, ignored: 0, notJudged: { count: 0, paths: [] } });
+    }
+  );
+
+  test.each<[string, Opts]>([
+    ['a full scan', {}],
+    ['--base', { mode: { kind: 'base', ref: 'base' } }],
+    ['--staged', { mode: { kind: 'staged' } }],
+  ])('P13 control: with no trust base the moved and broken manifest is a stray and the rest is judged: %s', async (_label, opts) => {
+    await trustBaseWithProject();
+    await rm(path.join(repo, 'apps'), { recursive: true });
+    await write(MOVED, BROKEN_PACKAGE_JSON);
+    await finish(opts);
+
+    const { result } = await held(opts);
+
+    expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [MOVED] });
+  });
+
+  test('P13 control: a trust base with no root package.json has no root project to be gone', async () => {
+    await write('tools/x/package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const { result } = await held({ trustBase: 'base' });
+
+    expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [STRAY] });
+  });
+
+  test('P14 a stray broken on the head and on a separate trust base: each refusal is printed once', async () => {
+    await write('package.json', manifestJson({}));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('trust');
+    await git('tag', 'trust');
+    await write('README.md', 'a later base\n');
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await commitAll('head');
+
+    const error = await scanError(() => run({ mode: { kind: 'base', ref: 'base' }, trustBase: 'trust' }));
+
+    const notJson =
+      'not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, ' +
+      'so this file may still install';
+    const tail =
+      '2 manifests were found and none of them was judged. To leave out a file that is broken on purpose, add its ' +
+      'path to "ignorePaths" in .dep-guard.json at the repository root on the base branch (the trust base "trust"): ' +
+      `{ "ignorePaths": ["${STRAY}"] }`;
+    expect(error.code).toBe('manifest-parse');
+    // The judged side and the --base side once, then the trust base's own
+    // refusal once. Each of the two refusals ends with the count and the
+    // advice, and nothing is said a third time.
+    expect(error.message).toBe(
+      `2 manifests do not parse and stop the scan: ${STRAY} (judged side): ${notJson}; fix the file, or cover it ` +
+        `with ignorePaths on the base branch. | ${STRAY} (the --base ref "base"): ${notJson}; fix the file on the ` +
+        `base branch, or cover it with ignorePaths there. ${tail} The scan also stopped on: 1 manifest does not ` +
+        `parse and stops the scan: ${STRAY} (the trust base "trust"): ${notJson}; fix the file on the base branch, ` +
+        `or cover it with ignorePaths there. ${tail} (manifest-parse)`
+    );
+  });
+
+  test.each([100, 101])('P15 the JSON lists at most 100 paths that were not judged and counts them all: %i', async (broken) => {
+    await write('package.json', manifestJson({}));
+    const paths: string[] = [];
+    for (let index = 0; index < broken; index += 1) {
+      const relPath = `stray/s${String(index).padStart(3, '0')}/package.json`;
+      paths.push(relPath);
+      await write(relPath, BROKEN_PACKAGE_JSON);
+    }
+
+    const { result } = await held();
+
+    expect(result.run.manifests.found).toBe(broken + 1);
+    expect(result.run.manifests.notJudged.count).toBe(broken);
+    expect(result.run.manifests.notJudged.paths).toEqual(paths.slice(0, 100));
   });
 
   test('P11 a caller that did not ask for the rest still gets the refusal', async () => {
