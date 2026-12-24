@@ -2714,7 +2714,7 @@ still names one exact release.
 `scripts/data/top-packages.txt` is the list typosquat reads, and it is the
 only corpus artifact that grants something rather than describing it. A
 name in it is permanently exempt from being reported as a squat of
-anything, so getting a name onto it buys immunity from the rule. Four
+anything, so getting a name onto it buys immunity from the rule. Five
 constraints follow, and none of them are conveniences.
 
 - **Every name is verified twice, independently, before it is listed.** It
@@ -2725,8 +2725,27 @@ constraints follow, and none of them are conveniences.
 - **The floor is ten thousand downloads in the last week.** It is orders of
   magnitude above what a package with no adopters receives and cannot be
   reached by publishing alone, so clearing it means real installs. It is a
-  bar and not a proof: counts can be bought, which is why the other three
+  bar and not a proof: counts can be bought, which is why the other
   constraints exist.
+- **A name we put forward ourselves enters only by a reviewed nomination
+  that passed both the floor and an age check.** Nominations live in
+  `scripts/data/popularity-nominations.txt`, each with the recorded run that
+  reported the name wrongly, and never come from a package's author.
+  `checkNominations` in `scripts/lib/nominations.mjs` accepts one only at
+  ten thousand downloads or more in the last week AND over 366 days on npm,
+  by its creation date and by its oldest version still published. The floor
+  is not lowered by `--floor`, and the figure is measured on that run, never
+  taken from the cache. Missing or odd data, a failed request, a redirect or
+  an answer about another name refuses it. The file is not merged into the
+  candidates, and `verifyCandidates` in `scripts/refresh-top-list.mjs` leaves
+  a refused name off the list whatever else proposed it, and still requires
+  the registry walk to have seen an accepted one. `--check-nominations`
+  writes nothing. Held by `scripts/tests/nominations.test.mjs` and
+  `scripts/tests/refresh-top-list.test.mjs`. The age check covers this source
+  only: the ranking, the sweep and the seed can still propose a young name.
+  Nor does it stop an old squat with bought downloads, or a listed package
+  that changes hands later; review is what stands in front of the first, and
+  nothing here covers the second.
 - **No third-party fetch at build time.** The list is checked in, reviewed
   and diffed like source. A public ranking may nominate candidates, but it
   is vendored into the repository with its version and integrity recorded

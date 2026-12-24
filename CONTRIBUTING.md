@@ -73,6 +73,66 @@ and line. It also runs `scripts/check-doc-citations.mjs`, which fails when a
 doc that cites code by symbol (docs/pull-request-mode.md) cites a line
 number instead. It does not check that a cited symbol exists.
 
+## Nominating a name for the popularity list
+
+`scripts/data/top-packages.txt` exempts every name in it from resemblance
+findings, for good. Nothing is added to it by hand. When one of our own
+recorded runs reports an established package as a near-miss of another, the
+name can be nominated:
+
+1. Add a line to `scripts/data/popularity-nominations.txt`: the npm name, a
+   space, then the recorded run that reported it. Only a run on a repository
+   this project picked can nominate a name. A request from a package's
+   author, or from anybody on their behalf, cannot.
+2. Run `node scripts/refresh-top-list.mjs --check-nominations` (after
+   `pnpm build`). It prints one line per nomination, writes nothing, and
+   exits 1 if any is refused.
+3. Put that output in the pull request.
+
+A nomination grants nothing. The name is accepted only if all of these hold:
+
+- npm's downloads API reports at least 10,000 downloads in its last full
+  week. `--floor` cannot lower this for a nomination.
+- It has been on npm for over 366 days, counted in UTC from both the
+  registry's creation date and its oldest version that can still be
+  installed. An age of exactly 366 days is refused.
+- It is not on the alias list, was not unpublished, and is not a name npm
+  holds for security reasons.
+
+A missing figure or date, a date in the future, a failed request, a redirect
+or an answer about another name refuses the nomination and says why. When the
+list itself is rebuilt with `--verify`, an accepted name also has to be in
+the registry walk, and the same lines are written into the list's header. A
+refused name is then left off the list even if another source proposes it, so
+read the refusals: a request that failed is a reason to run it again.
+
+A nomination comes as its own pull request, apart from the rebuilt list.
+
+### Reviewing a nomination
+
+Check that the run is one we recorded and that the finding was wrong. Then
+ask npm the same two questions, with a scoped name written as `@scope%2Fname`:
+
+```
+https://api.npmjs.org/downloads/point/last-week/<name>
+https://registry.npmjs.org/<name>
+```
+
+The first gives the figure and the week it covers. The second gives
+`time.created` and the date of each version. Then read the package itself:
+who publishes it, what its repository is, and which popular name it is close
+to.
+
+That last step matters because the checks are a bar, not a proof. They do not
+stop:
+
+- a squat that has been up for over a year with bought downloads, or with
+  real ones from people who mistyped the name
+- an established package that somebody else takes over later. A listed name
+  is never reported as a resemblance again, even then
+- a young package that the ranking or the search sweep proposes. The age
+  check applies to nominations only
+
 ## Findings log
 
 [FINDINGS.md](./FINDINGS.md) is a durable, append-by-PR record of what

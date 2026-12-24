@@ -20,6 +20,7 @@ GitHub release notes, which are generated from the commit history.
 - The CI gate pin and the dep-guard devDependency move to dep-guard 0.23.1, and the README Action example pins the v0.23.1 commit.
 - The guardrails job in CI runs the conductor Action at v1.3.1 (from v1.2.0), and the other family devDependencies move to what that release defaults to: conductor 1.3.1, vault-guard 1.15.4 and intent-guard 1.13.1. Nothing shipped in the package changes.
 - The guardrails job in CI runs the conductor Action at v1.4.0 (from v1.3.1), the conductor devDependency moves to 1.4.0, and the vault-guard devDependency moves to 1.15.5, one patch past the 1.15.4 that conductor 1.4.0 defaults to. intent-guard stays at 1.13.1. Nothing shipped in the package changes.
+- Development only: a name our own recorded runs reported wrongly as a resemblance can be nominated for the popularity list, in `scripts/data/popularity-nominations.txt`. `scripts/refresh-top-list.mjs` accepts a nomination only if the name had at least 10,000 downloads in the last week and has been on npm for over 366 days, and refuses it when either cannot be read. `--check-nominations` reports the outcome and writes nothing. The shipped list is unchanged, so no finding changes (issue 217, scripts only).
 
 ## [0.23.1] - 2026-12-21
 
