@@ -120,6 +120,46 @@ function plural(count: number, one: string, many: string = `${one}s`): string {
 }
 
 /**
+ * True for a run that left out manifests that do not parse (issue 215): the
+ * report covers the judged manifests only and the exit is 2, so nothing it
+ * prints may read as a clean or complete result.
+ */
+export function manifestsUnread(result: ScanResult): boolean {
+  return result.run.couldNotRun?.code === 'manifest-parse';
+}
+
+const MAX_LISTED_MANIFESTS = 10;
+
+/**
+ * The first lines of the report: how many of the manifests found were
+ * judged, printed when it is all of them too. Counts come before names, so a
+ * long list cannot push them out of sight. Empty for checkSingle, which has
+ * no repository behind it. A path is repository content and is sanitized.
+ */
+export function renderManifestLines(result: ScanResult): string[] {
+  const { found, judged, ignored, notJudged } = result.run.manifests;
+  const unread = manifestsUnread(result);
+  if (result.run.ecosystems.npm.lockfile === 'not-applicable' && !unread) {
+    return [];
+  }
+  let line = `Judged ${judged} of ${plural(found, 'manifest')}.`;
+  if (ignored > 0) {
+    line += ` ${ignored} did not parse and ${ignored === 1 ? 'is' : 'are'} covered by ignorePaths.`;
+  }
+  if (!unread) {
+    return [line];
+  }
+  if (notJudged.count > 0) {
+    const shown = notJudged.paths.slice(0, MAX_LISTED_MANIFESTS).map(sanitizeText);
+    const rest = notJudged.count - shown.length;
+    line += ` NOT judged (${notJudged.count}): ${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`;
+  } else {
+    line += ' A manifest on the comparison side does not parse, so the comparison is incomplete.';
+  }
+  return [`${line} This run cannot pass.`, 'The findings below are for the judged manifests only.', ''];
+}
+
+/**
  * The coverage statement: for each ecosystem the run saw (npm, Python, and
  * Go when go.mod or go.sum is present), whether it was read, which checks
  * ran, and which did not and why. Built only from run.ecosystems and
@@ -130,6 +170,10 @@ function plural(count: number, one: string, many: string = `${one}s`): string {
 export function renderCoverageLines(result: ScanResult): string[] {
   const { npm, pypi, go } = result.run.ecosystems;
   const online = result.run.online.enabled;
+  const unread = manifestsUnread(result);
+  // Why the online checks did not run. While a manifest is unread they do
+  // not run whatever the flags say (scan.ts).
+  const needsOnline = unread ? 'they do not run while a manifest does not parse' : 'they need --online';
   const lines: string[] = [];
 
   if (npm.manifests > 0 && npm.lockfile !== 'not-applicable') {
@@ -156,7 +200,7 @@ export function renderCoverageLines(result: ScanResult): string[] {
     if (online) {
       ran.push('registered-squat', 'publish-age');
     } else {
-      didNot.push('registered-squat and publish-age (they need --online)');
+      didNot.push(`registered-squat and publish-age (${needsOnline})`);
     }
     lines.push(
       `  npm: read, ${npm.lockfile === 'missing' ? 'no lockfile' : 'with a lockfile'}. Ran: ${ran.join(', ')}.` +
@@ -170,7 +214,11 @@ export function renderCoverageLines(result: ScanResult): string[] {
       : ["typosquat against this repository's own Python names", 'non-registry-source'];
     const didNot: string[] = [];
     if (!online) {
-      didNot.push('unknown-package (it needs --online; no PyPI corpus ships)');
+      didNot.push(
+        unread
+          ? 'unknown-package (online checks do not run while a manifest does not parse; no PyPI corpus ships)'
+          : 'unknown-package (it needs --online; no PyPI corpus ships)'
+      );
     }
     didNot.push(
       'lockfile-tamper comparison and install-script (dep-guard reads npm and pnpm lockfiles only; Python lockfiles are read for names)'
@@ -179,7 +227,7 @@ export function renderCoverageLines(result: ScanResult): string[] {
       `  pypi: read (${plural(pypi.manifests, 'manifest')}, ${plural(pypi.lockfiles, 'lockfile')}). ` +
       `Ran: ${ran.join(', ')}. Did not run: ${didNot.join(', ')}.`;
     if (pypi.requirements > 0 && pypi.pinned === pypi.requirements) {
-      line += ` All ${pypi.requirements} requirements are pinned exactly; pinned requirements are not a lockfile dep-guard compares.`;
+      line += ` All ${pypi.requirements} requirements${unread ? ' in the judged manifests' : ''} are pinned exactly; pinned requirements are not a lockfile dep-guard compares.`;
     }
     lines.push(line);
   }
@@ -191,11 +239,11 @@ export function renderCoverageLines(result: ScanResult): string[] {
   const denyEntries = result.run.deny?.entries ?? 0;
   if (denyEntries > 0) {
     lines.push(
-      `  deny list: ran denied-package (${plural(denyEntries, 'deny entry', 'deny entries')}) over every manifest and every lockfile dep-guard reads.`
+      `  deny list: ran denied-package (${plural(denyEntries, 'deny entry', 'deny entries')}) over every ${unread ? 'judged ' : ''}manifest and every lockfile dep-guard reads.`
     );
   }
 
-  return lines.length === 0 ? [] : ['coverage:', ...lines];
+  return lines.length === 0 ? [] : [unread ? 'coverage of the judged manifests only:' : 'coverage:', ...lines];
 }
 
 // Notes that state what an audit scan (no earlier revision to compare
@@ -237,7 +285,8 @@ function renderDiagnosticLines(result: ScanResult): string[] {
 }
 
 export function renderText(result: ScanResult): string {
-  const lines: string[] = [];
+  const unread = manifestsUnread(result);
+  const lines: string[] = renderManifestLines(result);
 
   const bySeverity = new Map<Severity, Finding[]>();
   for (const severity of SEVERITY_DISPLAY_ORDER) {
@@ -248,7 +297,7 @@ export function renderText(result: ScanResult): string {
   }
 
   if (result.findings.length === 0) {
-    lines.push('No findings.');
+    lines.push(unread ? 'Nothing reported in the judged manifests. This is not a clean result.' : 'No findings.');
   } else {
     for (const severity of SEVERITY_DISPLAY_ORDER) {
       const findings = bySeverity.get(severity) ?? [];
@@ -343,7 +392,8 @@ export function renderText(result: ScanResult): string {
       (ignoreRuleApplies ? `${result.ignoreKept ?? 0} kept over ignorePaths, ` : '') +
       `${result.allowed} allowed, ` +
       `fail-on=${result.run.failOn}, blocking=${result.run.blockingMatches}, ` +
-      `exit=${result.exitCode}`
+      `exit=${result.exitCode}` +
+      (unread ? ', INCOMPLETE: judged manifests only' : '')
   );
   const names = renderNamesLine(result);
   if (names !== null) {

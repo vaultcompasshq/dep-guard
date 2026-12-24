@@ -199,6 +199,15 @@ the base has not moved since the fork, *is* the head branch's tree, so
 `--trust-base` pointed at the merge or head SHA would read every control
 input straight back out of the tree under judgment. Pass the base *branch*.
 
+A manifest that does not parse is exit 2 as well. When it is a stray on the
+head only, the other manifests are judged and reported, and the run still
+cannot pass (see [Lockfile support](lockfile-support.md)). The run stops
+with no report when the file is a project on the head, on the `--base` ref
+or on the trust base, so a change cannot delete a lockfile or a workspace
+entry to have its broken manifest treated as a stray. It also stops with no
+report when the trust base itself holds a broken manifest its own
+`ignorePaths` does not cover.
+
 `--format json` gains a `trustBase` block (`ref`, `proposals`,
 `configChanged`, `baselineChanged`, `npmrcChanged`, `configShapeChange`,
 `baselineShapeChange`, `npmrcShapeChange`, `projectPathsChanged`,

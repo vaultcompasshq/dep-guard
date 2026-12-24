@@ -1309,8 +1309,9 @@ stops the scan; its dependencies are not read.
 2026-10-13 a lockfile under such a directory was read while the manifest
 beside it was dropped, so none of its names were checked (see "A manifest
 beside a lockfile is a project" below). Every other `package.json` git tracks is read, test fixtures and
-templates included; `ignorePaths` on the comparison side is how one is
-dropped. `pyproject.toml` is parsed as TOML and dependencies come from
+templates included; an `ignorePaths` entry is how one is dropped, read from
+the trust base on a run with `--trust-base` and from the tree being scanned
+otherwise, plain `--base` included. `pyproject.toml` is parsed as TOML and dependencies come from
 `project.dependencies`, `project.optional-dependencies` and the poetry
 tables only.
 
@@ -1330,6 +1331,32 @@ Manifests that do not parse (0.15.0; design
   installable", and no syntax test separates a broken fixture from a file
   bun installs from. A head that adds the entry for its own broken file
   still exits 2 under `--trust-base`.
+- When every manifest that does not parse is a stray, the others are judged
+  and reported, and the run is still exit 2 with `run.couldNotRun` code
+  `manifest-parse` (issue 215). The exit reads no finding and no finding
+  control: `failOn`, the baseline, `allow` and an `ignorePaths` entry for
+  some other path all leave it at 2, and so does a run that found nothing.
+  The findings are those of a run whose `ignorePaths` covered exactly the
+  broken files, before any other effect of such an entry. `loadStates`
+  (`git-source.ts`) hands back a `ManifestHold` only to a caller that asks
+  with `judgeRest`, and `scan` is the only one that does; any other caller
+  gets the throw. The scan stops with no report, as it did before, when any
+  broken manifest is a project, when one is on the trust base
+  (`loadRefState`, and `stopIfTrustBaseForbids` in `scan.ts` when the
+  `--base` ref is the same tree), or when no manifest is left to judge. A
+  `--staged` run with `--trust-base` reads only which paths are projects on
+  that ref, so a broken stray there does not stop it, as before.
+- What such a run must not do: look anything up online (a manifest nobody
+  read may define a private name), write SARIF (an uploader sends whatever is
+  written, and code scanning would close the open alerts of the unread
+  file), or print a line that reads as clean. A reason that would otherwise
+  hold `run.couldNotRun` is said as a diagnostic, and an error thrown while
+  the rest is judged is reported after the broken manifests, under
+  `manifest-parse`.
+- `run.manifests` is on every run: `found` is the sum of `judged`, `ignored`
+  (did not parse, and `ignorePaths` covers it) and `notJudged.count`, all on
+  the judged side, and `notJudged.paths` is not capped. The text report
+  prints the counts on its first line, at zero too.
 - A manifest is a project, and stops the scan when it does not parse
   whatever `ignorePaths` says, when it is the root `package.json`; a root
   workspace member; in a directory with a lockfile dep-guard recognises, of
@@ -1362,10 +1389,17 @@ Manifests that do not parse (0.15.0; design
   its `manifest-skipped-dirname` note says so.
 - Each side computes its own project paths. A judged-side error is fatal
   when the judged side or the `--base` or `HEAD` comparison side counts the
-  path as a project; a comparison-side error only when that side does. The
-  trust base contributes `ignorePaths` only, never project paths; its own
-  errors are decided by its own projects (`settleParseFailures`). Its
-  reasons excuse an `ignorePaths` drop, never make a parse failure fatal
+  path as a project; a comparison-side error only when that side does. For
+  a file `ignorePaths` covers, the trust base contributes the entry only,
+  never project paths; its own errors are decided by its own projects
+  (`settleParseFailures`). For a judged-side stray no entry covers, the
+  trust base's projects count too: a path that is a project there stops the
+  scan with no report (`stopIfTrustBaseForbids`, `scan.ts`; issue 215), and
+  so does any path when that ref's projects could not be read. Without it a
+  head could delete the lockfile beside a project, or its workspace entry,
+  and have its own broken manifest treated as a stray on a run with
+  `--trust-base` and no `--base`. The trust base's reasons excuse an
+  `ignorePaths` drop, and never make the failure of a covered file fatal
   (0.16.0, "ignorePaths cannot cover a path the change wires into the
   install").
 - The project set is computed from the whole listing whatever the scan
@@ -1389,10 +1423,10 @@ Manifests that do not parse (0.15.0; design
   (`npmNameFragment`, `manifest.ts`), and the syntax or shape class is
   decided after the byte order mark is stripped.
 - The same error says how many manifests were found on the judged side (the
-  ones that did not parse included) and that none was judged, and, when a
-  listed path can be cleared by an entry, shows the `ignorePaths` JSON for
-  `.dep-guard.json` (issue 215). A path that is a project on any side is
-  never in that JSON, since no entry clears it. Nor is a path the matcher
+  ones that did not parse included) and how many were judged, none on a run
+  that stops with no report, and, when a listed path can be cleared by an
+  entry, shows the `ignorePaths` JSON for `.dep-guard.json` (issue 215). A
+  path that is a project on any side is never in that JSON, since no entry clears it. Nor is a path the matcher
   would read as more than that one file (`writableAsExactEntry`,
   `git-source.ts`): one with a `*`, which makes the entry a glob, or one
   whose entry also matches another manifest, failure or lockfile path on a
@@ -1436,7 +1470,11 @@ alone counts a path as a project does not make it fatal, with a control),
 (a symlinked member under `--base` and `--trust-base`, a gitignored member
 present on disk), `subdirectory scans (0.15.0)` (S1 to S10), `every fatal
 parse error in one exit 2 (0.15.0)` (E1 to E9) and `manifest-parse
-messages carry no file content (0.15.0)` (M1 to M3). Bench tests
+messages carry no file content (0.15.0)` (M1 to M3), and `strays that do not
+parse: the rest is judged and the run is still exit 2` (P1 to P12, issue
+215). What the text report says on such a run is held by `renderText: the
+manifests judged and not judged` in `output-text.test.ts`, and stdout,
+stderr and the exit code by `cli.test.ts`. Bench tests
 (`bench/tests/row-config.test.mjs`): B1 to B4.
 
 Mutation-checked, each applied, shown red, and reverted (2026-10-18): any
@@ -1478,7 +1516,14 @@ the `--trust-base` test red. Bench: accepting a `config` without
 `configNote` turns B1 red, allowing any config key turns B2 red, checking
 only `.dep-guard.json` turns the B3 `.dep-guard.local.json` row red, and
 treating a missing `configApplied` as no drift turns both B4 direction
-tests red.
+tests red. For issue 215 (2026-12-23), each applied alone and reverted:
+exit 1, or the findings' own exit, on a held run turns P1 to P6, P8 and P12
+or a part of them red; letting `failOn` or the baseline decide it turns only
+the P2 controls test red; treating a broken project as a stray turns the
+P10 `--base` rows, E4, T1, T4, T5 and M3 rows red; ignoring the trust
+base's projects turns ten P10 tests red; not stopping for a trust base that
+is also the `--base` side turns only P9 red; doing the lookups turns only P5
+red; dropping the nothing-judged rule turns only the P3 rows for it red.
 
 Lockfile
 coverage is judged per directory: an unread root lockfile that changed is a
@@ -1747,15 +1792,18 @@ not a finding, because inventing a finding for a package the engine cannot
 name is how a gate becomes noise people learn to skip.
 
 One exit is not a finding and not a diagnostic either (0.16.0, audit B2):
-`run.couldNotRun`, which has three codes: `online-names-unchecked`, a
+`run.couldNotRun`, which has four codes: `online-names-unchecked`, a
 `--base` or `--trust-base` run that left a candidate name unchecked online;
 `online-local-name-unconfirmed` (0.21.0), such a run that withheld from the
 registries a name only the head says is local, whatever `onlineUnchecked`
 says (see "A name the repository defines is never sent to a public
-registry" below); and `deny-lockfile-unread` (0.20.0), a `--base` or
+registry" below); `deny-lockfile-unread` (0.20.0), a `--base` or
 `--trust-base` run with a deny list and an install it could not read (see
-the deny list section below). In all three the run
-scanned, the report is complete, and `exitCode` is 2. It is a separate
+the deny list section below); and `manifest-parse` (issue 215), a run of any
+kind that left out stray manifests that do not parse. In all four the run
+scanned and `exitCode` is 2. In the first three the report is complete;
+under `manifest-parse` it covers the judged manifests only, and says so. It
+is a separate
 field precisely so that this section stays true of every diagnostic,
 including the `online-deadline-exceeded` and `online-check-unreachable`
 notes that accompany it. `evaluateGate` stays 0 or 1.
@@ -1794,6 +1842,7 @@ Current diagnostic codes: `audit-anchor-differs`,
 `npm-lockfile-unverifiable-name`, `npm-lockfile-v1`,
 `npmrc-pin-unparseable`, `online-check-unreachable`,
 `online-deadline-exceeded`, `online-local-name-not-sent`,
+`online-local-name-unconfirmed`, `online-names-unchecked`,
 `path-outside-root`, `pnpm-lockfile-invalid-entry`,
 `pnpm-multi-document-lockfile`, `pnpm-no-install-script-flag`,
 `publish-age-allowed`, `publish-age-package-unknown`,
@@ -1819,10 +1868,11 @@ here must be found that way. `Diagnostic.code` is still typed `string`, so
 that test is the only check there is, and it reads `code:` properties and
 nothing else: a code that reached a diagnostic some other way (assembled
 from parts, or handed over as a bare argument) would be invisible to it and
-would still have to be added here by hand. Three codes a `code:` property
-carries are left out because none is a diagnostic: `online-names-unchecked`
-and `online-local-name-unconfirmed` are `run.couldNotRun` codes and are
-never pushed as diagnostics (`deny-lockfile-unread` is both, and is
+would still have to be added here by hand. Two codes a `code:` property
+carries are left out because neither is a diagnostic: `manifest-parse` is a
+`run.couldNotRun` code and is never pushed as one (`deny-lockfile-unread`,
+`online-names-unchecked` and `online-local-name-unconfirmed` are both, the
+last two only on a run where `manifest-parse` holds the field, and are
 listed), and `audit-limits` is the label the text report gives the line it
 folds an audit run's limits into. The codes a thrown `DepGuardError`
 carries are exit 2 reasons, not diagnostics, and are not listed either.
@@ -1911,7 +1961,10 @@ The codes, and what each one means:
   workspace packages.
 - `baseline-invalid` -- the baseline file is present but not the shape a
   baseline has. Accepting a broken baseline would accept everything in it.
-- `manifest-parse` -- a manifest is present and unparseable.
+- `manifest-parse` -- a manifest is present and unparseable, and is not a
+  stray that `ignorePaths` covers. When only strays are, the other manifests
+  are judged and reported, and the exit is 2 all the same (see "Manifests
+  that do not parse" above).
 - `lockfile-parse` -- a lockfile is present and unparseable, including a
   lockfile that declares a format version whose required structure is
   missing (an npm lockfile whose version promises a packages map it does

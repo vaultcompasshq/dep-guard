@@ -62,6 +62,7 @@ function scanResult(findings: Finding[], overrides: Partial<ScanResult['run']> =
           excluded: { url: 0, vcs: 0, path: 0, editable: 0, constraint: 0, self: 0, invalidName: 0, unrecognised: 0 },
         },
       },
+      manifests: { found: 1, judged: 1, ignored: 0, notJudged: { count: 0, paths: [] } },
       ...overrides,
     },
     exitCode: 0,
