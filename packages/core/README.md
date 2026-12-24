@@ -42,7 +42,7 @@ optional `corpusDir` that overrides the corpus shipped inside this package.
 treat the two answers identically: `findings`, the `suppressed` and `ignored`
 counts, a `run` block carrying the mode, the effective threshold, the
 blocking-match count, the lockfile format that was read, any diagnostics, and
-the corpus build date, and an `exitCode` of 0 or 1. A `checkSingle` result
+the corpus build date, and an `exitCode` of 0, 1 or 2. A `checkSingle` result
 always carries a note saying that only the three name-based rules were
 meaningfully run, since there is no lockfile or real specifier behind a bare
 name.
@@ -51,8 +51,8 @@ Alongside those, the package exports `loadConfig` and its `ResolvedConfig`
 type for reading `.dep-guard.json` the way a scan does, `FAIL_ON_LEVELS` for
 validating a threshold before passing it in, `DepGuardError` (every failure
 this engine raises deliberately, each carrying a `code`), and the
-`Diagnostic`, `FailOn`, `Finding`, `RuleId`, `ScanMode`, `ScanResult`, and
-`Severity` types.
+`Diagnostic`, `FailOn`, `Finding`, `ManifestCounts`, `RuleId`, `ScanMode`,
+`ScanResult`, and `Severity` types.
 
 That is the entire public surface. The package's `exports` map resolves only
 the index and `package.json`, so a deep import into `dist/` is unsupported
@@ -65,8 +65,11 @@ someone depends on an internal path is not, which is why it starts here.
 corpus, an invalid config or baseline file, a path that is not scannable.
 The engine never answers "clean" when it could not read what it needed --
 the CLI turns these into exit code 2, and an embedder should treat them the
-same way rather than falling through to a pass. `exitCode` on a returned
-result is only ever 0 or 1, and diagnostics never move it.
+same way rather than falling through to a pass. A returned result can be a
+could-not-run too: `exitCode` is then 2 and `run.couldNotRun` says why. With
+the code `manifest-parse` the findings cover only part of the repository,
+and `run.manifests` says how many manifests were not judged and which. So
+check `exitCode`, never `findings` alone. Diagnostics never move it.
 
 ## The corpus
 

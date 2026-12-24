@@ -534,14 +534,19 @@ human-readable report.
 Exit codes are the contract: 0 clean, 1 findings at or above the threshold,
 2 something went wrong. A gate that cannot read its own
 inputs fails closed rather than reporting clean. Almost every exit 2 stops
-before a report exists. Three do not, each on a `--base` or `--trust-base`
-run: one that left a candidate name unchecked online
+before a report exists. Four do not. One is a run of any kind where stray
+manifests do not parse (`manifest-parse`): the other manifests are judged
+and reported in text and JSON, the report names the ones that were not, no
+SARIF is written, and the exit is 2 whatever was found (see
+[Lockfile support](docs/lockfile-support.md)). So JSON on stdout is not by
+itself a complete run: check the exit code or `run.couldNotRun`. The other
+three are each on a `--base` or `--trust-base` run: one that left a candidate name unchecked online
 (`online-names-unchecked`), one that kept off the registries a name only
 the pull request says is local (`online-local-name-unconfirmed`, which
 `"onlineUnchecked": "note"` does not downgrade; see
 [Online checks](docs/online-checks.md) for both), and one with a deny list
 and an install it cannot read (`deny-lockfile-unread`; see
-[configuration](docs/configuration.md)). Each prints its
+[configuration](docs/configuration.md)). Each of those three prints its
 full report and still exits 2, with `run.couldNotRun` in the JSON and, in
 SARIF, `executionSuccessful: false` and one error notification in the
 single invocation.
