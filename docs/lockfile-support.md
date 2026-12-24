@@ -190,9 +190,8 @@ quiet:
   not read, and the `manifest-skipped-dirname` note says so. Under
   `node_modules` only lockfiles are read. Every other `package.json` git tracks
   is read, test fixtures and templates included, so a fixture cannot hide
-  a dependency; an `ignorePaths` entry on the base branch is how one is
-  dropped. A manifest that does not parse stops the scan and names the
-  path. The one way to clear a broken fixture is an `ignorePaths` entry,
+  a dependency; an `ignorePaths` entry is how one is dropped. A manifest
+  that does not parse makes the run exit 2 and is named. The one way to clear a broken fixture is an `ignorePaths` entry,
   read from the trust base on a run with `--trust-base` and from the tree
   being scanned otherwise, `--base` included. It skips the file with a
   `manifest-unparsed` note, and that works only for a stray. The root `package.json`, a workspace member, a
@@ -202,14 +201,36 @@ quiet:
   target of a `file:`, `link:` or `portal:` dependency or of an npm
   lockfile link are projects, and stop the scan whatever `ignorePaths`
   says. There is no default skip for a file that is not JSON, because bun
-  installs from some files that are not. A broken manifest on the base
-  branch with no entry stops every pull request against it until the base
-  is fixed. Every manifest that stops the scan is listed in one error, ten
+  installs from some files that are not.
+
+  When every manifest that does not parse is a stray, the others are judged
+  and reported in text and JSON, and the run still exits 2, whatever the
+  findings, `failOn` or the baseline say. The report opens with the counts:
+
+      Judged 511 of 513 manifests. NOT judged (2): a/package.json, b/package.json. This run cannot pass.
+      The findings below are for the judged manifests only.
+
+  In JSON the counts are `run.manifests`, and `run.couldNotRun` has the code
+  `manifest-parse`; JSON on stdout is not by itself a complete run, so check
+  that field or the exit code. No SARIF is written on such a run, because
+  code scanning would close the open alerts of a file nobody read, and no
+  online check runs. On a `--base` run, a stray whose base copy does not
+  parse has nothing to be compared with, so every dependency in it reads as
+  added, and the message says so.
+
+  The scan stops with no report when one of the broken manifests is a
+  project, when one is on the trust base, or when none is left to judge. A
+  manifest that is a project on the base or on the trust base counts as one
+  even when the change removes what made it so, such as the lockfile beside
+  it. A broken manifest on the base branch with no entry makes every pull
+  request against it exit 2 until the base is fixed.
+
+  Every manifest that does not parse is listed in one error, ten
   at most, with its side and the reason. The error also says how many
-  manifests were found and that none was judged, and shows the JSON to add
+  manifests were found and how many were judged, and shows the JSON to add
   to `.dep-guard.json` for the listed paths an `ignorePaths` entry can
   clear as an exact entry, for example on a `--base` run with no trust
-  base:
+  base, where one of the two is a project and so nothing was judged:
 
       dep-guard: 2 manifests do not parse and stop the scan: packages/broken/package.json (judged side): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; a root workspace member is a project and stops the scan whatever ignorePaths says. | test/old/package.json (the --base ref "base"): not valid JSON; some package managers accept JSON with comments, trailing commas or text after the value, so this file may still install; fix the file on the base branch, or cover it with ignorePaths on the branch being scanned. 2 manifests were found and none of them was judged. To leave out a file that is broken on purpose, add its path to "ignorePaths" in .dep-guard.json at the repository root of the branch being scanned: { "ignorePaths": ["test/old/package.json"] } (manifest-parse)
 

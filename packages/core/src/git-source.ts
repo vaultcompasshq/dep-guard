@@ -82,7 +82,29 @@ export interface StatePair {
   // the repository, would otherwise be indistinguishable from a clean
   // scan of a repository that simply has no such packages.
   diagnostics: Diagnostic[];
+  // Set only for a caller that asked for it (loadStates, judgeRest): strays
+  // did not parse and were left out, so the run must end exit 2.
+  hold?: ManifestHold;
 }
+
+/**
+ * Strays that did not parse, on a run that judges the other manifests
+ * (issue 215). Whoever receives one must end the run could-not-run with the
+ * code manifest-parse: nothing the scanned tree says can clear it.
+ */
+export interface ManifestHold {
+  // Judged-side paths, sorted.
+  notJudged: string[];
+  // Comparison-side paths (the --base ref or HEAD), sorted.
+  comparisonUnread: string[];
+  // What a run that judged the rest says (run.couldNotRun).
+  message: string;
+  // What a run that then stops with no report says: the refusal as it reads
+  // when a project does not parse.
+  stopMessage: string;
+}
+
+export const MANIFEST_PARSE = 'manifest-parse';
 
 // Node's default execFile buffer is 1 MB. A real pnpm-lock.yaml and a
 // full file listing both exceed that routinely, and an overrun kills the
@@ -2163,6 +2185,10 @@ interface SideClassification {
   workspaceFields: Map<string, string[]>;
 }
 
+function positionTexts(classification: SideClassification): ReadonlyMap<string, string> {
+  return new Map([...classification.positions].map(([relPath, position]) => [relPath, POSITION_TEXT[position]]));
+}
+
 interface ParseFailure {
   path: string;
   // The parser's own fixed text, without the path.
@@ -3257,9 +3283,29 @@ function stoppingUnreadInputs(
     .map((failure) => failure.path);
 }
 
+/**
+ * run.manifests: how many manifests the judged side holds, and what became of
+ * each. `found` is always the sum of the other three. `ignored` counts the
+ * ones that did not parse and that ignorePaths covers, not a manifest that was
+ * judged and had its findings dropped.
+ */
+export interface ManifestCounts {
+  found: number;
+  judged: number;
+  ignored: number;
+  notJudged: { count: number; paths: string[] };
+}
+
+export function manifestCounts(state: RepoState): ManifestCounts {
+  const judged = state.manifests.length;
+  const ignored = (state.notParsed ?? []).length;
+  const paths = [...(state.notJudged ?? [])];
+  return { found: judged + ignored + paths.length, judged, ignored, notJudged: { count: paths.length, paths } };
+}
+
 /** How many manifests this tool found on one side, the ones that did not parse included. */
 export function manifestsFound(state: RepoState): number {
-  return state.manifests.length + (state.notParsed ?? []).length;
+  return manifestCounts(state).found;
 }
 
 function foundButNotJudged(found: number): string {
@@ -3301,6 +3347,10 @@ export function ignorePathsEntry(relPath: string): string {
  * clear: never one that is a project on any side. `judgedFound` is that
  * count for a caller that settles a comparison side on its own, after the
  * judged side was loaded; otherwise it is counted here.
+ *
+ * With `judgeRest`, and only when no fatal failure is a project and at least
+ * one judged-side manifest parsed, it returns a ManifestHold instead of
+ * throwing. A failure on the trust base is never held (loadRefState).
  */
 /**
  * True when the entry ignorePathsEntry writes for relPath is read by the
@@ -3369,6 +3419,10 @@ interface SettleContext {
   // and so ignorePaths, from that ref (loadTrustedControls). Otherwise it
   // reads it from the tree being scanned, under --base too (loadConfig).
   trustBase?: string;
+  // Return a ManifestHold instead of throwing when every fatal failure is a
+  // stray and a judged manifest is left (issue 215). Off unless asked for,
+  // so a caller that does not know about the hold still gets the throw.
+  judgeRest?: boolean;
 }
 
 function settleParseFailures(
@@ -3376,7 +3430,7 @@ function settleParseFailures(
   prefix: string,
   diagnostics: Diagnostic[],
   context: SettleContext = {}
-): void {
+): ManifestHold | null {
   const { judgedFound, trustBase } = context;
   const comparisons = sides.filter((side) => side.role.kind === 'comparison');
   const ordered = [...sides.filter((side) => side.role.kind === 'judged'), ...comparisons];
@@ -3420,7 +3474,14 @@ function settleParseFailures(
     return null;
   };
 
-  const fatal: Array<{ sideOrder: number; rank: number; path: string; entry: string }> = [];
+  const fatal: Array<{
+    sideOrder: number;
+    rank: number;
+    path: string;
+    entry: string;
+    kind: SideRole['kind'];
+    project: boolean;
+  }> = [];
   // Paths a project rule makes fatal on some side, which no entry clears.
   const protectedPaths = new Set<string>();
   const knownPaths = knownPathsOf(ordered);
@@ -3471,12 +3532,14 @@ function settleParseFailures(
         rank: protection?.rank ?? 2,
         path: failure.path,
         entry: `${failure.path} (${sideName}): ${failure.reason}; ${clauses.join('; ')}.`,
+        kind: side.role.kind,
+        project: protection !== null,
       });
     }
     side.state.notParsed = notParsed;
   });
   if (fatal.length === 0) {
-    return;
+    return null;
   }
   fatal.sort(
     (a, b) => a.sideOrder - b.sideOrder || a.rank - b.rank || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
@@ -3506,14 +3569,52 @@ function settleParseFailures(
         ]),
     ...(clearable.length < unprotected.length ? [NOT_WRITABLE_AS_ENTRY] : []),
   ];
-  throw new DepGuardError(
-    [
-      `${lead}${[...shown, ...(rest > 0 ? [`and ${rest} more.`] : [])].join(' | ')}`,
-      ...(found === undefined ? [] : [foundButNotJudged(found)]),
-      ...advice,
-    ].join(' '),
-    'manifest-parse'
-  );
+  const listing = [...shown, ...(rest > 0 ? [`and ${rest} more.`] : [])].join(' | ');
+  const stopMessage = [
+    `${lead}${listing}`,
+    ...(found === undefined ? [] : [foundButNotJudged(found)]),
+    ...advice,
+  ].join(' ');
+  // One project among the failures, or nothing left to judge, stops the
+  // scan: with a project unread the workspace patterns, the local names and
+  // the project positions the rest is judged by are unknown.
+  if (
+    context.judgeRest !== true ||
+    judged === undefined ||
+    judged.state.manifests.length === 0 ||
+    fatal.some((item) => item.project)
+  ) {
+    throw new DepGuardError(stopMessage, MANIFEST_PARSE);
+  }
+  const pathsOn = (kind: SideRole['kind']): string[] =>
+    uniquePaths(fatal.filter((item) => item.kind === kind).map((item) => item.path)).sort();
+  const notJudged = pathsOn('judged');
+  const comparisonUnread = pathsOn('comparison');
+  judged.state.notJudged = notJudged;
+  const judgedPaths = new Set(judged.state.manifests.map((manifest) => manifest.path));
+  // Fixed by the change, or parsed in the working tree: there is nothing to
+  // compare the judged copy with.
+  const comparedWithNothing = comparisonUnread.filter((relPath) => judgedPaths.has(relPath));
+  const counts = manifestCounts(judged.state);
+  const message = [
+    `${fatal.length === 1 ? '1 manifest does not parse, so this run cannot pass: ' : `${fatal.length} manifests do not parse, so this run cannot pass: `}${listing}`,
+    `${counts.judged} of ${counts.found} manifests ${counts.found === 1 ? 'was' : 'were'} judged, ` +
+      'and the findings are for the judged manifests only.',
+    ...(comparedWithNothing.length === 0
+      ? []
+      : [
+          `Compared with nothing, because the comparison side's copy does not parse, so every dependency in it reads ` +
+            `as added: ${cappedPaths(comparedWithNothing)}.`,
+        ]),
+    ...advice,
+  ].join(' ');
+  return { notJudged, comparisonUnread, message, stopMessage };
+}
+
+function cappedPaths(paths: readonly string[]): string {
+  const shown = paths.slice(0, MAX_LISTED_PARSE_FAILURES);
+  const rest = paths.length - shown.length;
+  return rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');
 }
 
 // Every lockfile on one side that does not parse, in one lockfile-parse
@@ -3924,6 +4025,7 @@ async function loadState(
       // Filled in by settleParseFailures from unreadInputs below, the
       // unread inputs that would have stopped a root scan.
       unreadInputs: [],
+      positions: positionTexts(classification),
     },
   };
   return { state, role, isIgnoredPath, classification, failures, loadedAgainst: comparisons, unreadInputs };
@@ -4199,7 +4301,12 @@ export async function loadRefProjects(
       isIgnoredPath,
       []
     );
-    return { reasons: classification.reasons, workspaceFields: classification.workspaceFields, unreadInputs };
+    return {
+      reasons: classification.reasons,
+      workspaceFields: classification.workspaceFields,
+      unreadInputs,
+      positions: positionTexts(classification),
+    };
   } catch {
     return EMPTY_PROJECTS;
   }
@@ -4269,11 +4376,14 @@ export async function loadStates(
   repoRoot: string,
   mode: ScanMode,
   // trustBase: the ref the run reads its config from, when it has one, so
-  // a manifest-parse message names where ignorePaths goes.
-  options: { isIgnoredPath?: (relPath: string) => boolean; trustBase?: string } = {}
+  // a manifest-parse message names where ignorePaths goes. judgeRest: when
+  // only strays do not parse, load the rest and return a ManifestHold, which
+  // the caller must turn into exit 2; without it every failure throws.
+  options: { isIgnoredPath?: (relPath: string) => boolean; trustBase?: string; judgeRest?: boolean } = {}
 ): Promise<StatePair> {
   const isIgnoredPath = options.isIgnoredPath ?? (() => false);
-  const settle = { trustBase: options.trustBase };
+  const settle = { trustBase: options.trustBase, judgeRest: options.judgeRest };
+  const withHold = (pair: StatePair, hold: ManifestHold | null): StatePair => (hold === null ? pair : { ...pair, hold });
   await assertScannablePath(repoRoot);
   const diagnostics: Diagnostic[] = [];
 
@@ -4289,8 +4399,8 @@ export async function loadStates(
       isIgnoredPath,
       []
     );
-    settleParseFailures([after], prefix, diagnostics, settle);
-    return { before: null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
+    const hold = settleParseFailures([after], prefix, diagnostics, settle);
+    return withHold({ before: null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) }, hold);
   }
 
   const root = await resolveRepoRoot(repoRoot);
@@ -4318,8 +4428,11 @@ export async function loadStates(
       isIgnoredPath,
       before === null ? [] : [before]
     );
-    settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics, settle);
-    return { before: before?.state ?? null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
+    const hold = settleParseFailures(before === null ? [after] : [after, before], prefix, diagnostics, settle);
+    return withHold(
+      { before: before?.state ?? null, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) },
+      hold
+    );
   }
 
   if (!isUsableRef(mode.ref)) {
@@ -4344,8 +4457,11 @@ export async function loadStates(
     isIgnoredPath,
     [before]
   );
-  settleParseFailures([after, before], prefix, diagnostics, settle);
-  return { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) };
+  const hold = settleParseFailures([after, before], prefix, diagnostics, settle);
+  return withHold(
+    { before: before.state, after: after.state, mode, diagnostics: dedupeDiagnostics(diagnostics) },
+    hold
+  );
 }
 
 const SETUP_CFG = 'setup.cfg';

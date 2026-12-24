@@ -286,6 +286,22 @@ async function scanError(run: () => Promise<unknown>): Promise<DepGuardError> {
   return caught as DepGuardError;
 }
 
+// Issue 215: a run whose only unread manifests are strays judges the others
+// and is still a could-not-run, whatever it found.
+async function heldRun(run: () => ReturnType<typeof scan>): Promise<{
+  result: Awaited<ReturnType<typeof scan>>;
+  code: string;
+  message: string;
+}> {
+  const result = await run();
+  expect(result.exitCode).toBe(2);
+  expect(result.run.couldNotRun?.code).toBe('manifest-parse');
+  const { found, judged, ignored, notJudged } = result.run.manifests;
+  expect(found).toBe(judged + ignored + notJudged.count);
+  expect(notJudged.count).toBe(notJudged.paths.length);
+  return { result, code: result.run.couldNotRun?.code ?? '', message: result.run.couldNotRun?.message ?? '' };
+}
+
 describe('an unparseable stray package.json', () => {
   test('an unreadable stray package.json on an ignorePaths path does not exit 2', async () => {
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['test/fixtures'] }));
@@ -306,7 +322,7 @@ describe('an unparseable stray package.json', () => {
     await write('package.json', manifestJson({}));
     await write('test/fixtures/bad/package.json', BROKEN_PACKAGE_JSON);
 
-    const error = await scanError(() =>
+    const error = await heldRun(() =>
       scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS })
     );
 
@@ -322,7 +338,7 @@ describe('an unparseable stray package.json', () => {
     await write('test/fixtures/bad/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
 
-    const error = await scanError(() =>
+    const error = await heldRun(() =>
       scan({
         repoRoot: repo,
         mode: { kind: 'base', ref: 'base' },
@@ -607,6 +623,10 @@ async function auditError(at = repo): Promise<DepGuardError> {
   return scanError(() => scan({ repoRoot: at, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS }));
 }
 
+async function auditHeld(at = repo): ReturnType<typeof heldRun> {
+  return heldRun(() => scan({ repoRoot: at, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS }));
+}
+
 function linkLock(target: string): string {
   return npmLock({
     [target]: { name: 'x', version: '1.0.0' },
@@ -662,7 +682,7 @@ describe('vouched positions (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('tools/x/package.json', '{"dependencies": {"reqeusts": "1.0.0"}} x');
 
-    const error = await auditError();
+    const error = await auditHeld();
 
     expect(error.code).toBe('manifest-parse');
     expect(error.message).toContain('tools/x/package.json');
@@ -1173,6 +1193,427 @@ describe('subdirectory scans (0.15.0)', () => {
   });
 });
 
+// Issue 215, part A. When every manifest that does not parse is a stray, the
+// others are judged and reported, and the run still cannot pass.
+describe('strays that do not parse: the rest is judged and the run is still exit 2', () => {
+  const STRAY = 'test/fixtures/bad/package.json';
+  type Opts = Partial<Parameters<typeof scan>[0]>;
+  const run = (opts: Opts = {}): ReturnType<typeof scan> =>
+    scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS, ...opts });
+  const held = (opts: Opts = {}): ReturnType<typeof heldRun> => heldRun(() => run(opts));
+  // One name can have several findings.
+  const names = (result: Awaited<ReturnType<typeof scan>>): string[] =>
+    [...new Set(result.findings.map((entry) => entry.packageName))].sort();
+  const codes = (result: Awaited<ReturnType<typeof scan>>): string[] => result.run.diagnostics.map((entry) => entry.code);
+
+  test('P1 a bad dependency beside a broken stray is reported, the stray is named and the exit is 2', async () => {
+    await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
+    const without = await run();
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+
+    const { result, message } = await held();
+
+    expect(names(result)).toContain('reqeusts');
+    expect(result.findings).toEqual(without.findings);
+    // Neither the findings nor what blocks shrinks because a stray is broken.
+    expect(without.run.blockingMatches).toBeGreaterThan(0);
+    expect(result.run.blockingMatches).toBe(without.run.blockingMatches);
+    expect(result.run.manifests).toEqual({
+      found: 2,
+      judged: 1,
+      ignored: 0,
+      notJudged: { count: 1, paths: [STRAY] },
+    });
+    expect(message).toContain(`1 manifest does not parse, so this run cannot pass: ${STRAY} (judged side)`);
+    expect(message).toContain('1 of 2 manifests were judged, and the findings are for the judged manifests only.');
+  });
+
+  test('P2 with nothing to report the exit is still 2', async () => {
+    await write('package.json', manifestJson({}));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+
+    const { result } = await held();
+
+    expect(result.findings).toEqual([]);
+  });
+
+  test('P2 failOn none, a full baseline, a critical threshold and ignorePaths on the finding all leave exit 2', async () => {
+    await write('package.json', manifestJson({}));
+    await write('tools/x/package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    const first = await held();
+    expect(names(first.result)).toContain('reqeusts');
+
+    await held({ failOn: 'critical' });
+    await write('.dep-guard.json', JSON.stringify({ failOn: 'none' }));
+    await held();
+    await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['tools'] }));
+    expect(names((await held()).result)).not.toContain('reqeusts');
+    await write('.dep-guard.json', '{}');
+    await write(
+      '.dep-guard.baseline.json',
+      JSON.stringify({ version: 1, fingerprints: first.result.findings.map((entry) => entry.fingerprint) })
+    );
+    expect((await held()).result.findings).toEqual([]);
+  });
+
+  test('P3 a manifest ignorePaths covers is counted apart from one that was not judged', async () => {
+    await write('package.json', manifestJson({}));
+    await write('covered/package.json', BROKEN_PACKAGE_JSON);
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await ignore('covered');
+
+    const { result } = await held();
+
+    expect(result.run.manifests).toEqual({ found: 3, judged: 1, ignored: 1, notJudged: { count: 1, paths: [STRAY] } });
+    expect(result.run.ecosystems.npm.notParsed).toBe(1);
+  });
+
+  // With a lockfile there is still something to scan, so only the rule that
+  // at least one manifest was judged keeps an empty report from being built.
+  test.each([
+    ['and nothing else in the repository', false],
+    ['beside a root lockfile with no manifest', true],
+  ])('P3 when no manifest is left to judge there is no report: a broken stray %s', async (_label, withLockfile) => {
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    if (withLockfile) {
+      await write('package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
+    }
+
+    const error = await auditError();
+
+    expect(error.code).toBe('manifest-parse');
+    expect(error.message.startsWith(`1 manifest does not parse and stops the scan: ${STRAY}`)).toBe(true);
+    expect(error.message).toContain('not judged');
+    expect(error.message).not.toContain('The scan also stopped on');
+  });
+
+  test('P3 a complete run counts every manifest as judged', async () => {
+    await write('package.json', manifestJson({}));
+    await write('tools/x/package.json', manifestJson({}));
+
+    const result = await run();
+
+    expect(result.exitCode).toBe(0);
+    expect(result.run.couldNotRun).toBeUndefined();
+    expect(result.run.manifests).toEqual({ found: 2, judged: 2, ignored: 0, notJudged: { count: 0, paths: [] } });
+  });
+
+  // The definition of the report: the findings an ignorePaths entry for
+  // exactly the broken files would give, with exit 2 in place of its exit.
+  test.each<[string, Opts]>([
+    ['a full scan', {}],
+    ['--staged', { mode: { kind: 'staged' } }],
+    ['--base', { mode: { kind: 'base', ref: 'base' } }],
+    ['--base with --trust-base', { mode: { kind: 'base', ref: 'base' }, trustBase: 'base' }],
+    ['--trust-base alone', { trustBase: 'base' }],
+  ])('P4 the findings are those of a run whose ignorePaths covers the broken files: %s', async (_label, opts) => {
+    async function build(config: string): Promise<void> {
+      await write('.dep-guard.json', config);
+      await write('package.json', manifestJson({ react: '1.0.0' }));
+      await write('tools/x/package.json', manifestJson({}));
+      await commitAll('base');
+      await git('tag', '-f', 'base');
+      await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0' }));
+      await write('tools/x/package.json', manifestJson({ raect: '1.0.0' }));
+      await write(STRAY, BROKEN_PACKAGE_JSON);
+      await write('b/pyproject.toml', BROKEN_PYPROJECT);
+      if (opts.mode?.kind === 'staged') {
+        await git('add', '-A');
+      } else {
+        await commitAll('head');
+      }
+    }
+    await build('{}');
+    const partial = await held(opts);
+
+    const firstRepo = repo;
+    repo = await mkdtemp(path.join(tmpdir(), 'dep-guard-nested-'));
+    tempDirs.push(repo);
+    await git('init', '-q', '-b', 'main');
+    await git('config', 'user.email', 'test@example.invalid');
+    await git('config', 'user.name', 'dep guard test');
+    await git('config', 'commit.gpgsign', 'false');
+    await build(JSON.stringify({ ignorePaths: [STRAY, 'b/pyproject.toml'] }));
+    const covered = await run(opts);
+
+    expect(repo).not.toBe(firstRepo);
+    expect(covered.exitCode).toBe(1);
+    expect(covered.run.manifests.ignored).toBe(2);
+    expect(names(partial.result)).toEqual(['raect', 'reqeusts']);
+    expect(partial.result.findings).toEqual(covered.findings);
+    expect(partial.result.run.blockingMatches).toBe(covered.run.blockingMatches);
+    expect(partial.result.run.manifests.notJudged.paths).toEqual(['b/pyproject.toml', STRAY]);
+  });
+
+  test.each<[string, Opts, object]>([
+    ['the flag', { online: true }, {}],
+    ['the config', {}, { online: true }],
+  ])('P5 no request is made when online checks are on through %s', async (_label, opts, config) => {
+    const realFetch = globalThis.fetch;
+    const realCache = process.env.XDG_CACHE_HOME;
+    const cache = await mkdtemp(path.join(tmpdir(), 'dep-guard-cache-'));
+    tempDirs.push(cache);
+    process.env.XDG_CACHE_HOME = cache;
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: unknown) => {
+      asked.push(String(url));
+      throw new Error('no network in this test');
+    }) as typeof fetch;
+    try {
+      await write('.dep-guard.json', JSON.stringify(config));
+      await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
+      await write('requirements.txt', 'some-name-nobody-has==1.0.0\n');
+      await write(STRAY, BROKEN_PACKAGE_JSON);
+
+      const { result, message } = await held(opts);
+
+      expect(asked).toEqual([]);
+      expect(result.run.online.enabled).toBe(false);
+      expect(message).toContain('Online checks did not run');
+      const pypi = result.run.diagnostics.filter((entry) => entry.message.includes('PyPI existence check'));
+      expect(pypi.map((entry) => entry.message).join(' ')).toContain('a manifest does not parse');
+
+      // The stub is what a complete run would have called.
+      await write(STRAY, manifestJson({}));
+      await run(opts);
+      expect(asked.length).toBeGreaterThan(0);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realCache === undefined) {
+        delete process.env.XDG_CACHE_HOME;
+      } else {
+        process.env.XDG_CACHE_HOME = realCache;
+      }
+    }
+  });
+
+  test('P5 a run with online checks off does not say they were skipped', async () => {
+    await write('package.json', manifestJson({}));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+
+    expect((await held()).message).not.toContain('Online checks did not run');
+  });
+
+  test('P6 another could-not-run reason becomes a diagnostic and manifest-parse holds the field', async () => {
+    await write('.dep-guard.json', JSON.stringify({ deny: [{ name: 'event-stream', reason: 'refused' }] }));
+    await write('package.json', manifestJson({ ms: '2.1.3' }));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const { result } = await held({ mode: { kind: 'base', ref: 'base' }, trustBase: 'base' });
+
+    expect(codes(result)).toContain('deny-lockfile-unread');
+  });
+
+  test('P6 names --no-online left unchecked against the config become a diagnostic too', async () => {
+    await write('.dep-guard.json', JSON.stringify({ online: true }));
+    await write('package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('package.json', manifestJson({ 'some-name-nobody-has': '1.0.0' }));
+    await commitAll('head');
+    const opts: Opts = { mode: { kind: 'base', ref: 'base' }, trustBase: 'base', online: false };
+    const complete = await run(opts);
+    expect(complete.run.couldNotRun?.code).toBe('online-names-unchecked');
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('stray');
+
+    const { result } = await held(opts);
+
+    expect(result.run.diagnostics).toContainEqual(complete.run.couldNotRun);
+  });
+
+  test('P7 a scan that then stops still leads with the manifests that do not parse', async () => {
+    await write('package.json', manifestJson({ 'left-pad': '1.0.0' }));
+    await write('package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'package-lock.json'));
+    await write('yarn.lock', '# yarn lockfile v1\n\n\nleft-pad@1.0.0:\n  version "1.0.0"\n');
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() => run({ mode: { kind: 'base', ref: 'base' } }));
+
+    expect(error.code).toBe('manifest-parse');
+    expect(error.message.startsWith(`1 manifest does not parse and stops the scan: ${STRAY}`)).toBe(true);
+    expect(error.message).toMatch(/The scan also stopped on: .*\(lockfile-downgrade\)$/s);
+  });
+
+  test('P8 a stray broken on both sides is listed once for each, and the rest is judged against the base', async () => {
+    await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0' }));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0', raect: '1.0.0' }));
+    await commitAll('head');
+
+    const { result, message } = await held({ mode: { kind: 'base', ref: 'base' } });
+
+    expect(names(result)).toEqual(['raect']);
+    expect(message.startsWith(`2 manifests do not parse, so this run cannot pass: ${STRAY} (judged side)`)).toBe(true);
+    expect(message).toContain(`${STRAY} (the --base ref "base")`);
+    expect(message).not.toContain('Compared with nothing');
+    expect(result.run.manifests.notJudged).toEqual({ count: 1, paths: [STRAY] });
+  });
+
+  test('P8 a stray broken on the base and fixed in the change is compared with nothing, and said to be', async () => {
+    await write('package.json', manifestJson({}));
+    await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('tools/x/package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await commitAll('head');
+
+    const { result, message } = await held({ mode: { kind: 'base', ref: 'base' } });
+
+    expect(names(result)).toEqual(['reqeusts']);
+    expect(message).toContain('Compared with nothing');
+    expect(message).toContain('every dependency in it reads as added: tools/x/package.json.');
+    expect(result.run.manifests).toEqual({ found: 2, judged: 2, ignored: 0, notJudged: { count: 0, paths: [] } });
+  });
+
+  test.each<[string, Opts]>([
+    ['the --base side too', { mode: { kind: 'base', ref: 'base' }, trustBase: 'base' }],
+    ['the only other side', { trustBase: 'base' }],
+  ])('P9 a stray broken on the trust base stops the scan with no report, as %s', async (_label, opts) => {
+    await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+    await commitAll('base');
+    await git('tag', 'base');
+    await write(STRAY, manifestJson({}));
+    await commitAll('head');
+
+    const error = await scanError(() => run(opts));
+
+    expect(error.code).toBe('manifest-parse');
+    expect(error.message).toContain('none of them was judged');
+    // Said once: the refusal is not wrapped in itself.
+    expect(error.message.split('stops the scan').length).toBe(2);
+  });
+
+  // The head cannot turn a project into a stray and be judged leniently for
+  // it: what a manifest is on the side it is compared with, and on the trust
+  // base, counts as well.
+  const flips: Array<[string, () => Promise<void>, () => Promise<void>]> = [
+    [
+      'deletes the lockfile beside it',
+      async () => {
+        await write('package.json', manifestJson({}));
+        await write('apps/x/package.json', manifestJson({}));
+        await write('apps/x/package-lock.json', npmLock({}));
+      },
+      async () => rm(path.join(repo, 'apps/x/package-lock.json')),
+    ],
+    [
+      'drops it from the workspace list',
+      async () => {
+        await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['apps/*'] }));
+        await write('apps/x/package.json', manifestJson({}));
+      },
+      async () => write('package.json', JSON.stringify({ name: 'app', version: '1.0.0' })),
+    ],
+    [
+      'removes the file: reference to it',
+      async () => {
+        await write('package.json', manifestJson({ x: 'file:apps/x' }));
+        await write('apps/x/package.json', manifestJson({}));
+      },
+      async () => write('package.json', manifestJson({})),
+    ],
+  ];
+  const flipModes: Array<[string, Opts]> = [
+    ['--base', { mode: { kind: 'base', ref: 'base' } }],
+    ['--base with --trust-base', { mode: { kind: 'base', ref: 'base' }, trustBase: 'base' }],
+    ['--trust-base alone', { trustBase: 'base' }],
+    ['--staged with --trust-base', { mode: { kind: 'staged' }, trustBase: 'base' }],
+    ['--base at a later ref with --trust-base', { mode: { kind: 'base', ref: 'HEAD~1' }, trustBase: 'base' }],
+  ];
+  test.each(flips.flatMap(([flip, before, after]) => flipModes.map(([mode, opts]) => ({ flip, mode, before, after, opts }))))(
+    'P10 a broken project the head no longer shows as one stops the scan: the head $flip, $mode',
+    async ({ before, after, opts }) => {
+      await before();
+      await commitAll('base');
+      await git('tag', 'base');
+      await after();
+      await write('apps/x/package.json', BROKEN_PACKAGE_JSON);
+      await commitAll('head');
+      await write('README.md', 'later\n');
+      await commitAll('later');
+
+      const error = await scanError(() => run(opts));
+
+      expect(error.code).toBe('manifest-parse');
+      expect(error.message).toContain('apps/x/package.json');
+      expect(error.message).toContain('none of them was judged');
+    }
+  );
+
+  test('P10 the trust base refusal names the position the manifest has there', async () => {
+    await write('package.json', manifestJson({}));
+    await write('apps/x/package.json', manifestJson({}));
+    await write('apps/x/package-lock.json', npmLock({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await rm(path.join(repo, 'apps/x/package-lock.json'));
+    await write('apps/x/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() => run({ trustBase: 'base' }));
+
+    expect(error.message).toMatch(/because apps\/x\/package\.json is a project \(.*lockfile.*\) on the trust base "base"\.$/);
+  });
+
+  test('P10 a trust base whose projects could not all be read counts a broken manifest as one', async () => {
+    // Outside the scanned directory and unreadable on the trust base, so what
+    // it names there is unknown.
+    await write('package.json', BROKEN_PACKAGE_JSON);
+    await write('tools/z/package.json', manifestJson({}));
+    await commitAll('base');
+    await git('tag', 'base');
+    await write('package.json', manifestJson({}));
+    await write('tools/y/package.json', BROKEN_PACKAGE_JSON);
+    await commitAll('head');
+
+    const error = await scanError(() => run({ repoRoot: path.join(repo, 'tools'), trustBase: 'base' }));
+
+    expect(error.code).toBe('manifest-parse');
+    expect(error.message).toContain('because tools/y/package.json may be a project on the trust base "base".');
+  });
+
+  test('P10 a project that does not parse stops the scan even when a stray does not parse either', async () => {
+    await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'] }));
+    await write('packages/a/package.json', BROKEN_PACKAGE_JSON);
+    await write('tools/x/package.json', manifestJson({ reqeusts: '1.0.0' }));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+
+    const error = await auditError();
+
+    expect(error.message.startsWith('2 manifests do not parse and stop the scan: ')).toBe(true);
+  });
+
+  test('P11 a caller that did not ask for the rest still gets the refusal', async () => {
+    await write('package.json', manifestJson({}));
+    await write(STRAY, BROKEN_PACKAGE_JSON);
+
+    const error = await scanError(() => loadStates(repo, { kind: 'audit' }));
+
+    expect(error.code).toBe('manifest-parse');
+  });
+
+  test('P12 the held message does not echo the file', async () => {
+    await write('package.json', manifestJson({}));
+    await write(STRAY, '{"dependencies": NOPE}');
+
+    const { result } = await held();
+
+    expect(JSON.stringify(result)).not.toContain('NOPE');
+  });
+});
+
 describe('every fatal parse error in one exit 2 (0.15.0)', () => {
   test('E1 every side and every parse site is listed, judged side first, in order', async () => {
     await write('package.json', manifestJson({}));
@@ -1210,13 +1651,15 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
       await write(`s${String(index).padStart(2, '0')}/package.json`, BROKEN_PACKAGE_JSON);
     }
 
-    const error = await auditError();
+    const error = await auditHeld();
 
     expect(error.code).toBe('manifest-parse');
     expect(error.message.startsWith('11 manifests do not parse')).toBe(true);
+    // The JSON field is not capped.
+    expect(error.result.run.manifests.notJudged.paths).toHaveLength(11);
     expect(error.message).toContain('s10/package.json');
     expect(error.message).not.toContain('s11/package.json');
-    expect(error.message).toContain('and 1 more');
+    expect(error.message).toContain('| and 1 more. 1 of 12 manifests were judged');
   });
 
   // Issue 215. The advice is only for a path an ignorePaths entry can clear.
@@ -1257,13 +1700,13 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('new/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
 
-    const error = await scanError(() =>
+    const error = await heldRun(() =>
       scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS })
     );
 
-    expect(error.message.startsWith('3 manifests do not parse and stop the scan: ')).toBe(true);
+    expect(error.message.startsWith('3 manifests do not parse, so this run cannot pass: ')).toBe(true);
     expect(error.message.endsWith(
-      '3 manifests were found and none of them was judged. ' +
+      '1 of 3 manifests were judged, and the findings are for the judged manifests only. ' +
         `${HOW}: { "ignorePaths": ["new/package.json", "old/package.json"] }`
     )).toBe(true);
   });
@@ -1296,7 +1739,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
       await write(`s${String(index).padStart(2, '0')}/package.json`, BROKEN_PACKAGE_JSON);
     }
 
-    const error = await auditError();
+    const error = await auditHeld();
 
     const shown = JSON.parse(error.message.slice(error.message.indexOf(`${HOW}: `) + HOW.length + 2)) as {
       ignorePaths: string[];
@@ -1304,7 +1747,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     expect(shown.ignorePaths).toEqual(
       Array.from({ length: 10 }, (_, index) => `s${String(index + 1).padStart(2, '0')}/package.json`)
     );
-    expect(error.message).toContain('| and 1 more. 12 manifests were found and none of them was judged.');
+    expect(error.message).toContain('| and 1 more. 1 of 12 manifests were judged, and the findings are for the judged manifests only.');
   });
 
   test('E9 a broken file whose path is a directory of manifests on the base side is not offered', async () => {
@@ -1315,11 +1758,11 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await rm(path.join(repo, 'd'), { recursive: true });
     await write('d/package.json', BROKEN_PACKAGE_JSON);
 
-    const error = await scanError(() =>
+    const error = await heldRun(() =>
       scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS })
     );
 
-    expect(error.message.startsWith('1 manifest does not parse and stops the scan: d/package.json (judged side)')).toBe(
+    expect(error.message.startsWith('1 manifest does not parse, so this run cannot pass: d/package.json (judged side)')).toBe(
       true
     );
     expect(error.message).not.toContain('"ignorePaths": [');
@@ -1355,7 +1798,7 @@ describe('manifest-parse messages carry no file content (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('apps/s/package.json', JSON.stringify({ dependencies: { 'tok_SECRET-123 abc\u0001': 1 } }));
 
-    const error = await auditError();
+    const error = await auditHeld();
 
     expect(error.code).toBe('manifest-parse');
     expect(error.message).toContain('"tok_SECRET-123..."');
@@ -3485,8 +3928,7 @@ describe('a change that wires an ignored path into the install (0.16.0)', () => 
       expect(result.exitCode).toBe(0);
       expect(diagnostic(result, 'manifest-unparsed')).toBe('build/other/package.json: not parsed; covered by ignorePaths');
     } else {
-      const error = await scanError(stagedScan);
-      expect(error.code).toBe('manifest-parse');
+      const error = await heldRun(stagedScan);
       expect(error.message).toContain('build/other/package.json (judged side)');
       // A staged run reads its config from the working tree, not from HEAD.
       expect(error.message).toContain('fix the file, or cover it with ignorePaths.');
