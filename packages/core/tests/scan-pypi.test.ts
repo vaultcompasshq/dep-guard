@@ -703,6 +703,10 @@ describe('typosquat for Python', () => {
       expect.objectContaining({
         packageName: 'flaks',
         severity: 'low',
+        message:
+          '"flaks" transposes two characters of "flask", another Python name this repository declares. ' +
+          'This is a resemblance only. dep-guard has no usage data for this name offline. ' +
+          'Confirm the name is the project you meant to install.',
         details: expect.objectContaining({ target: 'flask', comparedAgainst: 'repository', ecosystem: 'pypi' }),
       }),
     ]);
