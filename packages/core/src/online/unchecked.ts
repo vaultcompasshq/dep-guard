@@ -27,6 +27,8 @@
 // 2) unless the governing config sets "onlineUnchecked": "note". On a plain
 // or audit run the names are reported and nothing else changes.
 
+import { shown, type QuotedKind } from '../quoting.js';
+
 export type UncheckedReason = 'budget' | 'unreachable' | 'online-disabled' | 'local-name' | 'local-name-unconfirmed';
 
 export type OnlineStep = 'unknown-package' | 'pypi-existence' | 'asymmetry' | 'registered-squat' | 'publish-age';
@@ -45,6 +47,11 @@ export const ONLINE_NAMES_UNCHECKED = 'online-names-unchecked';
 export const ONLINE_LOCAL_NAME_UNCONFIRMED = 'online-local-name-unconfirmed';
 
 const MAX_LISTED = 10;
+
+// How an npm name in the list is read (quoting.ts, npmNameKind). The caller
+// that has the delta passes it, since a pnpm key can stand in for a name.
+type NpmKind = (name: string) => QuotedKind;
+const plainNpmName: NpmKind = () => 'npm-name';
 
 // The HTTP status a client error carries, when it carries one.
 export function errorStatus(err: unknown): number | undefined {
@@ -105,26 +112,30 @@ function reasonText(entry: UncheckedName): string {
 // run.couldNotRun.message. It counts distinct names (one name two steps
 // left unchecked is one name), each with every step's reason; ten names at
 // most, then a count. The per-step entries are run.online.unchecked.names.
-function groupedList(entries: readonly UncheckedName[]): { count: number; list: string } {
-  const byName = new Map<string, { name: string; reasons: string[] }>();
+function groupedList(entries: readonly UncheckedName[], npmKind: NpmKind): { count: number; list: string } {
+  const byName = new Map<string, { entry: UncheckedName; reasons: string[] }>();
   for (const entry of entries) {
     const key = JSON.stringify([entry.ecosystem, entry.name]);
-    const grouped = byName.get(key) ?? { name: entry.name, reasons: [] };
+    const grouped = byName.get(key) ?? { entry, reasons: [] };
     grouped.reasons.push(reasonText(entry));
     byName.set(key, grouped);
   }
   const names = [...byName.values()];
-  const shown = names
-    .slice(0, MAX_LISTED)
-    .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
-  const rest = names.length - shown.length;
-  return { count: names.length, list: rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ') };
+  const listed = names.slice(0, MAX_LISTED).map(({ entry, reasons }) => {
+    const kind = entry.ecosystem === 'pypi' ? 'python-name' : npmKind(entry.name);
+    return `${shown(kind, entry.name)}: ${[...new Set(reasons)].join('; ')}`;
+  });
+  const rest = names.length - listed.length;
+  return { count: names.length, list: rest > 0 ? `${listed.join(', ')}, and ${rest} more` : listed.join(', ') };
 }
 
 // The could-not-run line for names only the head says are local. Never
 // downgraded by onlineUnchecked "note" (scan.ts, settleOnlineUnchecked).
-export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): string {
-  const { count, list } = groupedList(entries.filter((entry) => entry.reason === 'local-name-unconfirmed'));
+export function unconfirmedLocalMessage(entries: readonly UncheckedName[], npmKind: NpmKind = plainNpmName): string {
+  const { count, list } = groupedList(
+    entries.filter((entry) => entry.reason === 'local-name-unconfirmed'),
+    npmKind
+  );
   return (
     `could not run: ${count} candidate name(s) were withheld from public registries because the repository ` +
     `defines them, and nothing the run trusts confirms them local for the check that needed them (${list}). ` +
@@ -137,20 +148,8 @@ export function unconfirmedLocalMessage(entries: readonly UncheckedName[]): stri
   );
 }
 
-export function uncheckedMessage(entries: readonly UncheckedName[]): string {
-  const byName = new Map<string, { name: string; reasons: string[] }>();
-  for (const entry of entries) {
-    const key = JSON.stringify([entry.ecosystem, entry.name]);
-    const grouped = byName.get(key) ?? { name: entry.name, reasons: [] };
-    grouped.reasons.push(reasonText(entry));
-    byName.set(key, grouped);
-  }
-  const names = [...byName.values()];
-  const shown = names
-    .slice(0, MAX_LISTED)
-    .map((grouped) => `${grouped.name}: ${[...new Set(grouped.reasons)].join('; ')}`);
-  const rest = names.length - shown.length;
-  const list = rest > 0 ? `${shown.join(', ')}, and ${rest} more` : shown.join(', ');
+export function uncheckedMessage(entries: readonly UncheckedName[], npmKind: NpmKind = plainNpmName): string {
+  const { count, list } = groupedList(entries, npmKind);
   // A local name is never sent, so neither a bigger budget nor a retry
   // changes it: say what does.
   const local = entries.some((entry) => entry.reason === 'local-name')
@@ -159,7 +158,7 @@ export function uncheckedMessage(entries: readonly UncheckedName[]): string {
       'workspace source, or declare its index on the base branch'
     : '';
   return (
-    `could not run: ${names.length} candidate name(s) were not checked online (${list}). ` +
+    `could not run: ${count} candidate name(s) were not checked online (${list}). ` +
     'A pull-request run does not pass a name it could not check: raise onlineBudgetMs, re-run once ' +
     `the registry answers, or set "onlineUnchecked": "note" on the base branch${local}`
   );

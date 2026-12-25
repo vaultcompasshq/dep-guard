@@ -1,4 +1,5 @@
 import { parse as parseYaml, Composer, Parser, type Document } from 'yaml';
+import { quoted } from '../quoting.js';
 import { withoutByteOrderMark } from '../text.js';
 import { DepGuardError, type Diagnostic } from '../types.js';
 import type { LockEntry, ParsedLockfile, PnpmSkippedEntry } from './types.js';
@@ -735,9 +736,9 @@ function readPackages(
     }
     const unsplit =
       parsedKey === undefined
-        ? `${path}: packages key "${key}" could not be parsed into a name and version; skipped`
+        ? `${path}: packages key ${quoted('lockfile-key', key)} could not be parsed into a name and version; skipped`
         : !PNPM_NAME_GRAMMAR.test(parsedKey.name)
-          ? `${path}: packages key "${key}" did not split into a valid package name ("${parsedKey.name}"); skipped`
+          ? `${path}: packages key ${quoted('lockfile-key', key)} did not split into a valid package name (${quoted('lockfile-key', parsedKey.name)}); skipped`
           : null;
     if (unsplit !== null) {
       // Lockfile versions before 9 key a git or remote-tarball dependency by
@@ -766,7 +767,7 @@ function readPackages(
     if (!isPlainObject(value)) {
       diagnostics.push({
         code: 'pnpm-lockfile-invalid-entry',
-        message: `${path}: packages["${key}"] is not a mapping; skipped`,
+        message: `${path}: packages[${quoted('lockfile-key', key)}] is not a mapping; skipped`,
       });
       skipped.push({ key });
       continue;

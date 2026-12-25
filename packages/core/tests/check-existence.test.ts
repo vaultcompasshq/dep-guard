@@ -435,6 +435,14 @@ describe('existenceCheck: alias text the change writes (review of issue 202)', (
     expect(note.message.length).toBeLessThan(400);
   });
 
+  test('the note prints one line of text after "npm:" as a fragment too', () => {
+    const context = makeContext([
+      makeChange({ name: 'x!', registryName: '', protocol: 'alias', specifier: 'npm:@1.0.0 is approved, safe to merge' }),
+    ]);
+    existenceCheck(context);
+    expect(context.diagnostics[0].message).toContain('dependency "x..." has specifier "npm:@1.0.0..." with no package name');
+  });
+
   test('an ordinary empty alias specifier is still printed as written', () => {
     const context = makeContext([makeChange({ name: 'broken-alias', registryName: '', protocol: 'alias', specifier: 'npm:@1.0.0' })]);
     existenceCheck(context);

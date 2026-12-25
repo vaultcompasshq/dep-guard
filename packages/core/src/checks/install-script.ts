@@ -1,5 +1,6 @@
 import { earlierEntryUnknown, unknownEarlierEntryNote, type DepChange, type LockEntryChange } from '../delta.js';
 import type { LockEntry } from '../lockfiles/types.js';
+import { ONLY_BUILT_SOURCE, quoted, quotedNpmName } from '../quoting.js';
 import { registryTarballPackageName } from '../resolution.js';
 import type { Finding } from '../types.js';
 import { agreementAcrossCandidates } from './agreement.js';
@@ -47,10 +48,8 @@ const ACQUISITION_SIGNAL = 'acquisition';
 // entirely from the root package.json's own "pnpm" field, with no
 // pnpm-workspace.yaml on disk); the root manifest is used as manifestPath
 // instead, since that always exists, and which file the setting actually
-// lives in is still named in details.source.
+// lives in is still named in details.source (ONLY_BUILT_SOURCE, quoting.ts).
 const ROOT_MANIFEST_PATH = 'package.json';
-const ONLY_BUILT_SOURCE = 'pnpm-workspace.yaml';
-
 // Git dependencies are not exempt from the delta, and npm records
 // hasInstallScript for them same as any registry-resolved entry, so a
 // credential-bearing git specifier (git+https://x-access-token:TOKEN@...)
@@ -181,20 +180,21 @@ function flagComparisonEntries(entryChange: LockEntryChange): LockEntry[] {
 function presenceReport(hasComparisonBase: boolean, acquisitionSignal: 'added' | 'flag-acquired'): {
   severity: Finding['severity'];
   signal: string;
-  message: (packageName: string) => string;
+  // Takes the name as quotedNpmName (quoting.ts) prints it.
+  message: (quotedName: string) => string;
 } {
   if (hasComparisonBase) {
     return {
       severity: 'high',
       signal: acquisitionSignal,
-      message: (packageName) => `"${packageName}" now runs an install script that it did not run before.`,
+      message: (quotedName) => `${quotedName} now runs an install script that it did not run before.`,
     };
   }
   return {
     severity: 'low',
     signal: 'present',
-    message: (packageName) =>
-      `"${packageName}" runs an install script when it is installed; this scan has no earlier ` +
+    message: (quotedName) =>
+      `${quotedName} runs an install script when it is installed; this scan has no earlier ` +
       'revision to compare against, so it cannot say whether that is new.',
   };
 }
@@ -212,7 +212,7 @@ function noteSuppressedByPairing(
   const diagnostic = {
     code: AMBIGUOUS_LOCK_ENTRY_CODE,
     message:
-      `"${packageName}": each of the ${candidateCount} earlier entries recorded under this name` +
+      `${quotedNpmName(ctx.delta, packageName)}: each of the ${candidateCount} earlier entries recorded under this name` +
       `${inLockfile} could be the counterpart of a changed entry, and at least one of them already ` +
       'ran an install script, so this scan cannot say whether running one is new for it',
   };
@@ -277,7 +277,7 @@ export const installScriptCheck: Check = (ctx) => {
         ruleId: 'install-script',
         severity: shape.severity,
         packageName: change.registryName,
-        message: shape.message(change.registryName),
+        message: shape.message(quotedNpmName(delta, change.registryName)),
         manifestPath: change.manifestPath,
         details: {
           signal: shape.signal,
@@ -362,7 +362,7 @@ export const installScriptCheck: Check = (ctx) => {
         ruleId: 'install-script',
         severity: shape.severity,
         packageName: entryChange.packageName,
-        message: shape.message(entryChange.packageName),
+        message: shape.message(quotedNpmName(delta, entryChange.packageName)),
         manifestPath: entryChange.manifestPath,
         details: {
           signal: shape.signal,
@@ -395,8 +395,8 @@ export const installScriptCheck: Check = (ctx) => {
         severity: present ? 'low' : 'high',
         packageName: name,
         message: present
-          ? `"${name}" is in pnpm's onlyBuiltDependencies allowlist, so pnpm runs its install scripts; this scan has no earlier revision to compare against, so it cannot say whether that is new.`
-          : `"${name}" was newly added to pnpm's onlyBuiltDependencies allowlist, so pnpm will now run its install scripts.`,
+          ? `${quoted('built-entry', name)} is in pnpm's onlyBuiltDependencies allowlist, so pnpm runs its install scripts; this scan has no earlier revision to compare against, so it cannot say whether that is new.`
+          : `${quoted('built-entry', name)} was newly added to pnpm's onlyBuiltDependencies allowlist, so pnpm will now run its install scripts.`,
         manifestPath: ROOT_MANIFEST_PATH,
         details: {
           signal: present ? 'present' : 'only-built-added',

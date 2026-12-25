@@ -1,3 +1,4 @@
+import { quoted, shown } from '../quoting.js';
 import { DepGuardError, type Diagnostic } from '../types.js';
 import { registryTarballPackageName, resolutionOf } from '../resolution.js';
 import { withoutByteOrderMark } from '../text.js';
@@ -215,7 +216,8 @@ function entryFromPackageValue(
       diagnostics.push({
         code: UNVERIFIABLE_NAME_CODE,
         message:
-          `${path}: packages["${key}"] declares "name": "${value.name}", but its resolved location ` +
+          `${path}: packages[${quoted('lockfile-key', key)}] declares "name": ${quoted('npm-name', value.name)}, ` +
+          'but its resolved location ' +
           'does not vouch for that name (no registry tarball URL naming it exactly); that name is ' +
           'name-checked but never used as the entry\'s identity or for registry lookups',
       });
@@ -296,7 +298,7 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
     // had one.
     diagnostics.push({
       code: NPM_LOCKFILE_V1_CODE,
-      message: `${path}: lockfileVersion ${versionLabel} has no "packages" map; upgrade to lockfileVersion 2 or 3 for dep-guard to inspect it`,
+      message: `${path}: lockfileVersion ${shown('lockfile-version', versionLabel)} has no "packages" map; upgrade to lockfileVersion 2 or 3 for dep-guard to inspect it`,
     });
     return { format: 'npm', path, entries, diagnostics, workspaceLocalNames: new Set() };
   }
@@ -306,7 +308,7 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
     // lockfile (that has no such key at all); it is a corrupt one, and
     // failing open on it would silently stop every lockfile-backed check.
     throw new DepGuardError(
-      `${path}: lockfileVersion ${versionLabel} declared but "packages" is missing or not an object`,
+      `${path}: lockfileVersion ${shown('lockfile-version', versionLabel)} declared but "packages" is missing or not an object`,
       'lockfile-parse'
     );
   }
@@ -347,7 +349,7 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
     if (!isPlainObject(value)) {
       diagnostics.push({
         code: 'npm-lockfile-invalid-entry',
-        message: `${path}: packages["${key}"] is not an object; skipped`,
+        message: `${path}: packages[${quoted('lockfile-key', key)}] is not an object; skipped`,
       });
       continue;
     }

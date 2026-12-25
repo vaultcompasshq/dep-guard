@@ -33,6 +33,7 @@
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
 import { scopeOf } from '../checks/confusion.js';
+import { boundedNpmErrorText, npmNameKind, quotedNpmName, quotedRelease } from '../quoting.js';
 import { originOf } from '../resolution.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
@@ -201,7 +202,7 @@ function collectCandidates(ctx: CheckContext, diagnostics: Diagnostic[], uncheck
       // about" from "nothing needed checking".
       diagnostics.push({
         code: 'publish-age-private-origin-skipped',
-        message: `publish-age: "${name}" did not resolve from the public npm registry (or its scope is pinned to another registry in .npmrc), so it was not sent to the registry for a publish-age check`,
+        message: `publish-age: ${quotedNpmName(ctx.delta, name)} did not resolve from the public npm registry (or its scope is pinned to another registry in .npmrc), so it was not sent to the registry for a publish-age check`,
       });
       continue;
     }
@@ -242,21 +243,20 @@ function ageInDays(iso: string, now: () => number): number {
 }
 
 function buildMessage(
-  name: string,
-  version: string,
+  release: string,
   publishedAtIso: string,
   ageDays: number,
   minAgeDays: number
 ): string {
   if (ageDays < 0) {
     return (
-      `"${name}@${version}" has a publish timestamp of ${publishedAtIso}, which is in the ` +
+      `${release} has a publish timestamp of ${publishedAtIso}, which is in the ` +
       `future; the configured minimum publish age is ${minAgeDays} day(s), so any future-dated ` +
       'publish is refused regardless of the floor.'
     );
   }
   return (
-    `"${name}@${version}" was published ${publishedAtIso}, ${Math.floor(ageDays)} day(s) ago, ` +
+    `${release} was published ${publishedAtIso}, ${Math.floor(ageDays)} day(s) ago, ` +
     `which is below the configured minimum publish age of ${minAgeDays} day(s).`
   );
 }
@@ -333,7 +333,8 @@ export async function findPublishAgeFindings(
       diagnostics.push({
         code: 'online-check-unreachable',
         message:
-          `publish-age: could not reach the npm registry for "${lookupName}" (${(err as Error).message}); ` +
+          `publish-age: could not reach the npm registry for ${quotedNpmName(ctx.delta, lookupName)} ` +
+          `(${boundedNpmErrorText(ctx.delta, (err as Error).message, [lookupName])}); ` +
           `${group.length} dependency(ies) were not checked`,
       });
       continue;
@@ -354,13 +355,14 @@ export async function findPublishAgeFindings(
       // "nothing needed checking".
       diagnostics.push({
         code: 'publish-age-package-unknown',
-        message: `publish-age: the npm registry does not know package "${lookupName}"; ${group.length} dependency(ies) resolved to it were not checked for publish age`,
+        message: `publish-age: the npm registry does not know package ${quotedNpmName(ctx.delta, lookupName)}; ${group.length} dependency(ies) resolved to it were not checked for publish age`,
       });
       continue;
     }
 
     for (const candidate of group) {
       const key = `${candidate.name}@${candidate.version}`;
+      const release = quotedRelease(npmNameKind(ctx.delta, candidate.name), candidate.name, candidate.version);
       if (allowSet.has(key)) {
         // A reviewed exception for one specific release, not a standing
         // exemption for the name -- see ResolvedConfig.minAgeAllow. Visible
@@ -370,7 +372,7 @@ export async function findPublishAgeFindings(
         // from a check that had nothing to say.
         diagnostics.push({
           code: 'publish-age-allowed',
-          message: `publish-age: "${key}" is in the configured minAgeAllow list and was not checked for publish age`,
+          message: `publish-age: ${release} is in the configured minAgeAllow list and was not checked for publish age`,
         });
         continue;
       }
@@ -389,7 +391,7 @@ export async function findPublishAgeFindings(
         // unknown-package case above.
         diagnostics.push({
           code: 'publish-age-version-unknown',
-          message: `publish-age: "${candidate.name}@${candidate.version}" is missing from the registry's publish-time record for "${candidate.lookupName}"; publish age could not be checked for this version`,
+          message: `publish-age: ${release} is missing from the registry's publish-time record for ${quotedNpmName(ctx.delta, candidate.lookupName)}; publish age could not be checked for this version`,
         });
         continue;
       }
@@ -404,7 +406,7 @@ export async function findPublishAgeFindings(
         severity: 'high',
         packageName: candidate.name,
         manifestPath: candidate.manifestPath,
-        message: buildMessage(candidate.name, candidate.version, publishedAt, days, minAgeDays),
+        message: buildMessage(release, publishedAt, days, minAgeDays),
         details: {
           signal: 'publish-age',
           version: candidate.version,

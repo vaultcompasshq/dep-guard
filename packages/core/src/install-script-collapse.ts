@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { shown } from './quoting.js';
 import type { Finding } from './types.js';
 
 // A change that adds the npm lockfile, or replaces it with one sharing no
@@ -54,6 +55,8 @@ export function collapseInstallScriptFindings(
     return { findings, suppressed: 0 };
   }
   const rest = packages.length - MAX_NAMED_PACKAGES;
+  // npm lockfiles only (the signals above), so every name is an npm name.
+  const named = packages.slice(0, MAX_NAMED_PACKAGES).map((name) => shown('npm-name', name));
   const fingerprint = collapsedFingerprint(lockfilePath, packages);
   const kept = findings.filter((finding) => !scripted.includes(finding));
   if (options.baseline.has(fingerprint)) {
@@ -65,7 +68,7 @@ export function collapseInstallScriptFindings(
     packageName: lockfilePath,
     message:
       `${packages.length} packages in ${lockfilePath} now run an install script that they did not run ` +
-      `before: ${packages.slice(0, MAX_NAMED_PACKAGES).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}. ` +
+      `before: ${named.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}. ` +
       'This npm lockfile is new in this change or no entry in it was there before, so each one reads as ' +
       'acquired. Review the list; to clear packages you have reviewed, add them to the allow list in ' +
       '.dep-guard.json.',

@@ -28,6 +28,7 @@ import type { ManifestDep, ParsedManifest } from './manifest.js';
 import { isPypiOrigin } from './python-index.js';
 import { invalidNameFragment, normalizePypiName } from './python-names.js';
 import { archiveDistributionName, isArchiveFile } from './python-requirement.js';
+import { quoted } from './quoting.js';
 import { emptyIndexDeclarations, isFullCommitId, type PythonIndexDeclarations, type UvSource } from './python-types.js';
 import type { Diagnostic } from './types.js';
 
@@ -265,7 +266,7 @@ export function applyUvSources(
             diagnostics.push({
               code: PYTHON_WORKSPACE_UNCONFIRMED,
               message:
-                `${manifest.path}: "${dep.name}" is outside the scope of the [tool.uv.sources] entry in ` +
+                `${manifest.path}: ${quoted('python-name', dep.name)} is outside the scope of the [tool.uv.sources] entry in ` +
                 `${outside.path}: this change widens [tool.uv.workspace].members there to cover it, and ` +
                 `${controls.label === null ? 'that' : `on a pull request the members of ${controls.label}`} ` +
                 'decide the scope, so the name is checked like any other',
@@ -311,8 +312,8 @@ export function applyUvSources(
           diagnostics.push({
             code: PYTHON_WORKSPACE_UNCONFIRMED,
             message:
-              `${manifest.path}: "${dep.name}" is declared a uv workspace source, and the member named ` +
-              `"${dep.registryName}" is covered only by this change's own, wider [tool.uv.workspace].members, ` +
+              `${manifest.path}: ${quoted('python-name', dep.name)} is declared a uv workspace source, and the member named ` +
+              `${quoted('python-name', dep.registryName)} is covered only by this change's own, wider [tool.uv.workspace].members, ` +
               'so the name is checked like any other',
           });
         }

@@ -58,6 +58,24 @@ afterEach(async () => {
   await rm(repo, { recursive: true, force: true });
 });
 
+// Exit 1 and the reason as written are what 0.23.1 gave for these four.
+test.each([
+  ['U+2028', '\u2028'],
+  ['U+2029', '\u2029'],
+  ['U+061C', '\u061c'],
+  ['U+FEFF', '\ufeff'],
+])('a reason with %s keeps the config valid and the exit code 1, and prints cleaned', async (_name, character) => {
+  const reason = `see${character}the write-up`;
+  await writeFile(path.join(repo, '.dep-guard.json'), JSON.stringify({ deny: [{ name: 'event-stream', reason }] }));
+  const result = await scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS });
+  expect(result.exitCode).toBe(1);
+  const denied = result.findings.filter((finding) => finding.ruleId === 'denied-package');
+  expect(denied.map((finding) => finding.details?.reason)).toEqual([reason]);
+  const text = renderText(result);
+  expect(text).toContain('seethe write-up');
+  expect(text).not.toContain(character);
+});
+
 test('65 reason sanitized in text; carried in JSON and SARIF; no resolved URL anywhere', async () => {
   const result = await scan({ repoRoot: repo, mode: { kind: 'audit' }, corpusDir: FIXTURE_CORPUS });
   const denied = result.findings.filter((finding) => finding.ruleId === 'denied-package');

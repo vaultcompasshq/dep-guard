@@ -26,6 +26,7 @@ import { isArchiveFile } from './python-requirement.js';
 import { pathFragment } from './python-names.js';
 import { readSetupCfgName, readSetupPyName } from './python-setup-files.js';
 import { emptyIndexDeclarations, type PythonLockfile, type PythonManifestInfo } from './python-types.js';
+import { quoted, shown } from './quoting.js';
 import {
   EMPTY_PROJECTS,
   isReadLockfile,
@@ -1273,7 +1274,7 @@ async function expandPattern(
     }
     if (depth > MAX_WORKSPACE_PATTERN_DEPTH) {
       throw new DepGuardError(
-        `workspace pattern "${pattern}": the directory tree under it is deeper than ` +
+        `workspace pattern ${quoted('workspace-pattern', pattern)}: the directory tree under it is deeper than ` +
           `${MAX_WORKSPACE_PATTERN_DEPTH} levels, so it could not be expanded completely; list the ` +
           'workspace directories explicitly instead of this pattern. Refusing to report a clean pass ' +
           'over workspace packages that were not discovered',
@@ -1522,7 +1523,7 @@ async function discoverWorkspaceDirs(
   const { positives, negatedPatterns } = partitionWorkspacePatterns(patterns, (raw) => {
     diagnostics.push({
       code: GLOB_UNSUPPORTED,
-      message: `workspace exclusion "${raw}": this tool cannot apply it exactly, so it was not applied and the directories it names were scanned`,
+      message: `workspace exclusion ${quoted('workspace-pattern', raw)}: this tool cannot apply it exactly, so it was not applied and the directories it names were scanned`,
     });
   });
 
@@ -1536,7 +1537,7 @@ async function discoverWorkspaceDirs(
     const staysInside = !/^[a-zA-Z]:/.test(pattern) && !path.posix.normalize(pattern).startsWith('..');
     if (reach === 'outside' && staysInside) {
       throw new DepGuardError(
-        `workspace pattern "${raw}": contains a ".." parent segment, which this tool does not expand; ` +
+        `workspace pattern ${quoted('workspace-pattern', raw)}: contains a ".." parent segment, which this tool does not expand; ` +
           'refusing to report a clean pass over workspace packages that were not read. Write the ' +
           'pattern without it',
         GLOB_UNEXPANDABLE
@@ -1544,7 +1545,7 @@ async function discoverWorkspaceDirs(
     }
     if (reach === 'outside') {
       throw new DepGuardError(
-        `workspace pattern "${raw}": names a directory outside the repository, which this scan cannot ` +
+        `workspace pattern ${quoted('workspace-pattern', raw)}: names a directory outside the repository, which this scan cannot ` +
           'read; refusing to report a clean pass over workspace packages that were not read. Rewrite it ' +
           'as a path inside the repository, or remove it',
         GLOB_UNEXPANDABLE
@@ -1555,8 +1556,8 @@ async function discoverWorkspaceDirs(
         code: GLOB_UNSUPPORTED,
         message:
           pattern === '.'
-            ? `workspace pattern "${raw}": npm maps it to the repository root, whose package.json is always scanned; it adds nothing`
-            : `workspace pattern "${raw}": has a "." segment, which npm maps to no workspace; it was ignored`,
+            ? `workspace pattern ${quoted('workspace-pattern', raw)}: npm maps it to the repository root, whose package.json is always scanned; it adds nothing`
+            : `workspace pattern ${quoted('workspace-pattern', raw)}: has a "." segment, which npm maps to no workspace; it was ignored`,
       });
       return;
     }
@@ -1571,12 +1572,12 @@ async function discoverWorkspaceDirs(
       if ((await source.listChildDirs(literalParent)).length === 0) {
         diagnostics.push({
           code: GLOB_UNSUPPORTED,
-          message: `workspace pattern "${raw}": uses glob syntax this tool does not expand, and "${literalParent === '' ? '.' : literalParent}" has no subdirectories for it to match`,
+          message: `workspace pattern ${quoted('workspace-pattern', raw)}: uses glob syntax this tool does not expand, and ${quoted('workspace-pattern', literalParent === '' ? '.' : literalParent)} has no subdirectories for it to match`,
         });
         return;
       }
       throw new DepGuardError(
-        `workspace pattern "${raw}": uses glob syntax this tool does not expand (only "*" and "**" ` +
+        `workspace pattern ${quoted('workspace-pattern', raw)}: uses glob syntax this tool does not expand (only "*" and "**" ` +
           'are), so the workspace packages it names could not be discovered; refusing to report a ' +
           'clean pass over manifests that were not read. Rewrite it with "*" and "**", or list the ' +
           'directories explicitly',
@@ -1609,7 +1610,7 @@ async function discoverWorkspaceDirs(
       diagnostics.push({
         code: PATTERN_UNREAD_ON_COMPARISON_SIDE,
         message:
-          `workspace pattern "${raw}": could not be expanded on ${role.label}, so it named no ` +
+          `workspace pattern ${quoted('workspace-pattern', raw)}: could not be expanded on ${role.label}, so it named no ` +
           "workspace packages there; the scanned side's packages are judged against what remains",
       });
     }
@@ -1899,7 +1900,7 @@ function inactiveNpmLockfileReason(
   const declared = manifests.find((manifest) => manifest.path === manifestPathIn(dir))?.packageManager;
   if (declared !== undefined) {
     const manager = declared.split('@')[0]?.trim() ?? '';
-    return manager === 'npm' ? null : `${manifestPathIn(dir)} declares "packageManager": "${declared}"`;
+    return manager === 'npm' ? null : `${manifestPathIn(dir)} declares "packageManager": ${quoted('package-manager', declared)}`;
   }
   const others = presentHere.filter((name) => !NPM_LOCKFILE_NAMES.has(name));
   return others.length === 0
@@ -1983,13 +1984,14 @@ export function confirmWorkspaceLocalNames(
         const target = path.posix.normalize(dir === '' ? link.resolved : `${dir}/${link.resolved}`);
         const targetDir = target === '.' ? '' : target.replace(/\/+$/, '');
         if (path.posix.isAbsolute(target) || target === '..' || target.startsWith('../')) {
-          return `it links to "${link.resolved}", outside the repository`;
+          return `it links to ${quoted('lockfile-key', link.resolved)}, outside the repository`;
         }
         // "read", not "found": the scan may have left a package.json there
         // unread (one outside a subdirectory scan), and a note that says a
         // file in the tree is not there is false.
         if (!manifests.some((manifest) => manifest.path === manifestPathIn(targetDir) && manifest.name === link.name)) {
-          return `this scan read no package.json named "${link.name}" at ${targetDir === '' ? 'the root' : targetDir}`;
+          const where = targetDir === '' ? 'the root' : shown('lockfile-key', targetDir);
+          return `this scan read no package.json named ${quoted('npm-name', link.name)} at ${where}`;
         }
         const relDir = dir === '' ? targetDir : targetDir.startsWith(`${dir}/`) ? targetDir.slice(dir.length + 1) : null;
         if (relDir !== null && workspacePatternsCover(patterns, relDir, 'excludes')) {
@@ -2025,7 +2027,7 @@ export function confirmWorkspaceLocalNames(
       code: WORKSPACE_LINK_UNCONFIRMED,
       message:
         `${lockfilePath}: records "link": true for ` +
-        `${still.map(([name, reason]) => `"${name}" (${reason})`).join(', ')}, so ` +
+        `${still.map(([name, reason]) => `${quoted('npm-name', name)} (${reason})`).join(', ')}, so ` +
         `${still.length === 1 ? 'that name is' : 'those names are'} not treated as a workspace package: a ` +
         'registry dependency or registry lock entry of that name is name-checked like any other',
     });

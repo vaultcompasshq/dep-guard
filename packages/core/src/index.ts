@@ -60,10 +60,13 @@ export type { ResolvedConfig } from './config.js';
 // scripts/tests/core-package-files.test.mjs's exports-map assertions
 // together with any change to package.json's own "exports" field.
 export { isBlocking } from './gate.js';
-// The one definition of the characters a report strips and a deny reason
-// may not carry, for the CLI's text renderer. Widening "exports" this way
-// is backward compatible; see the note at the top of this file.
+// The one definition of the characters a report strips, for the CLI's text
+// renderer. Widening "exports" this way is backward compatible; see the note
+// at the top of this file.
 export { sanitizeText } from './text.js';
+// How the text report prints a finding's package name: the rule its message
+// prints the name under.
+export { shownPackageName } from './quoting.js';
 // What the CLI's text report says about blocking findings under test and
 // fixture paths. The counts are run.testPathFindings and run.blockingMatches;
 // the exclusions are not a field of ScanResult, so the JSON does not carry

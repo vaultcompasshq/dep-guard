@@ -109,6 +109,7 @@ import { pypiNamesNotChecked, summarizeEcosystems, type EcosystemsSummary } from
 import { fetchPypiProject } from './online/pypi-client.js';
 import { checkPypiExistence, type PypiExistenceStats } from './online/pypi-existence.js';
 import { applyUvSources, judgedPythonControls, PythonIndexRule } from './python-sources.js';
+import { npmNameKind, type QuotedKind } from './quoting.js';
 import { loadPythonControls } from './python-trust.js';
 import {
   countTestPathFindings,
@@ -1139,6 +1140,7 @@ async function settleOnlineUnchecked(args: {
   }
   const names = countableUnchecked(entries, args.ctx);
   const online = { ...args.online, unchecked: { count: names.length, names } };
+  const npmKind = (name: string): QuotedKind => npmNameKind(args.ctx.delta, name);
   // A name only the head says is local is never downgraded by "note": a
   // head-only claim must not turn a real online check off
   // (online/local-names.ts, localNameReason).
@@ -1146,13 +1148,13 @@ async function settleOnlineUnchecked(args: {
   if (unconfirmed) {
     return {
       online,
-      couldNotRun: { code: ONLINE_LOCAL_NAME_UNCONFIRMED, message: unconfirmedLocalMessage(names) },
+      couldNotRun: { code: ONLINE_LOCAL_NAME_UNCONFIRMED, message: unconfirmedLocalMessage(names, npmKind) },
     };
   }
   const fails = args.isPullRequestRun && names.length > 0 && (args.config.onlineUnchecked ?? 'fail') !== 'note';
   return {
     online,
-    couldNotRun: fails ? { code: ONLINE_NAMES_UNCHECKED, message: uncheckedMessage(names) } : null,
+    couldNotRun: fails ? { code: ONLINE_NAMES_UNCHECKED, message: uncheckedMessage(names, npmKind) } : null,
   };
 }
 

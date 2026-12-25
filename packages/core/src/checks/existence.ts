@@ -2,6 +2,7 @@ import type { Finding } from '../types.js';
 import { allowClears, isInternalName } from './allow.js';
 import { aliasedByClause, newRegistryNames } from './candidates.js';
 import type { Check } from './types.js';
+import { npmScopeKind, quotedNpmName, shown } from '../quoting.js';
 import { privatePinnedScope } from '../online/registry-scope.js';
 
 const PRIVATE_SCOPE_SKIPPED = 'unknown-package-private-scope-skipped';
@@ -42,11 +43,12 @@ export const existenceCheck: Check = (ctx) => {
     // request cannot add a pin and use it in the same change.
     const privateScope = privatePinnedScope(ctx, registryName);
     if (privateScope !== null) {
-      if (!ctx.diagnostics.some((d) => d.code === PRIVATE_SCOPE_SKIPPED && d.message.startsWith(`${privateScope}:`))) {
+      const scope = shown(npmScopeKind(ctx.delta, registryName), privateScope);
+      if (!ctx.diagnostics.some((d) => d.code === PRIVATE_SCOPE_SKIPPED && d.message.startsWith(`${scope}:`))) {
         ctx.diagnostics.push({
           code: PRIVATE_SCOPE_SKIPPED,
           message:
-            `${privateScope}: pinned to a non-public registry in the project .npmrc (on a --trust-base ` +
+            `${scope}: pinned to a non-public registry in the project .npmrc (on a --trust-base ` +
             'run, the .npmrc of the trust base), so names in this scope were not checked against the ' +
             'public package corpus',
         });
@@ -69,7 +71,7 @@ export const existenceCheck: Check = (ctx) => {
       severity: 'high',
       packageName: registryName,
       message:
-        `"${registryName}"${via} is not in the known-package corpus built ${ctx.corpus.builtAt}. ` +
+        `${quotedNpmName(ctx.delta, registryName)}${via} is not in the known-package corpus built ${ctx.corpus.builtAt}. ` +
         (change.bundled === true
           ? "Its lockfile entry is marked inBundle, so it ships inside its parent package's tarball rather " +
             'than being fetched by name: it may be a private or unpublished package the parent bundles. ' +

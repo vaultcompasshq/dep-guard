@@ -2,6 +2,7 @@ import { isNpmPackageNameShape } from '../config.js';
 import { acceptedTransitiveAliasTarget, type DepChange, type LockEntryChange } from '../delta.js';
 import type { LockEntry } from '../lockfiles/types.js';
 import { npmNameFragment, type DepType, type Protocol } from '../manifest.js';
+import { specifierFragment } from '../quoting.js';
 import { registryTarballPackageName, resolutionKindOf, resolutionOf } from '../resolution.js';
 import { PYTHON_EXCLUSION_CLASSES, type PythonExclusionClass } from '../python-types.js';
 import type { CheckContext } from './types.js';
@@ -134,24 +135,15 @@ export function aliasedByClause(change: DepChange): string {
     : ' (aliased by a dependency whose name is not shaped like an npm package name)';
 }
 
-// The specifier as the alias-empty note prints it: "npm:" and then the rest
-// through npmNameFragment, the same capped run of npm name characters the
-// key gets, so text the change wrote after "npm:" (a sentence, newlines, a
-// markdown heading, tens of thousands of characters) never prints whole.
-function aliasSpecifierFragment(specifier: string): string {
-  const rest = specifier.startsWith('npm:') ? specifier.slice(4) : specifier;
-  const prefix = specifier.startsWith('npm:') ? 'npm:' : '';
-  return rest === '' ? prefix : `${prefix}${npmNameFragment(rest)}`;
-}
-
 function noteEmptyAlias(ctx: CheckContext, change: DepChange): void {
   const diagnostic = {
     code: 'manifest-alias-empty',
     message:
-      // The key, as the manifest reader prints one (manifest.ts,
-      // npmNameFragment): its leading run of npm name characters, capped.
+      // Both as fragments whatever their shape, as the manifest reader
+      // prints a key (manifest.ts, npmNameFragment): this note is about a
+      // name that is missing, and what follows "npm:" is not one.
       `${change.manifestPath}: dependency "${npmNameFragment(change.name)}" has specifier ` +
-      `"${aliasSpecifierFragment(change.specifier)}" with no package name after "npm:", so name checks were skipped`,
+      `"${specifierFragment(change.specifier)}" with no package name after "npm:", so name checks were skipped`,
   };
   // Both name checks walk the same delta, and a malformed alias is one
   // fact about the manifest rather than one fact per check.

@@ -702,10 +702,9 @@ describe('bidi and zero-width characters are sanitized', () => {
 
     expect(run.stdout).not.toContain(rlo);
     expect(run.stdout).not.toContain(pdf);
-    // The literal characters survive -- only the directional override
-    // controls are stripped -- so the name still reads left-to-right in
-    // the order it was actually written.
-    expect(run.stdout).toContain('evil-gpj.ekcap');
+    // No npm name holds an override, so the name prints as the characters
+    // before it (issue 209), in the order they were written.
+    expect(run.stdout).toContain('  evil-...  [');
   }, CLI_TIMEOUT_MS);
 });
 
@@ -1727,6 +1726,19 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
 
     expect(run.exitCode).toBe(2);
     expect(shownConfig(run.stderr)).toBe('{ "ignorePaths": ["./ odd\\n\\"\\u200bdir/package.json"] }');
+    await write('.dep-guard.json', shownConfig(run.stderr));
+    expect((await audit()).exitCode).toBe(0);
+  }, CLI_TIMEOUT_MS);
+
+  test('a path with a Unicode line separator: the JSON shown escapes it, and still clears it', async () => {
+    await write('package.json', manifestJson({}));
+    await write('odd\u2028a\u2029b\u061cc\ufeffdir/package.json', NOT_JSON);
+
+    const run = await audit();
+
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).not.toMatch(/[\u2028\u2029\u061c\ufeff]/);
+    expect(shownConfig(run.stderr)).toBe('{ "ignorePaths": ["odd\\u2028a\\u2029b\\u061cc\\ufeffdir/package.json"] }');
     await write('.dep-guard.json', shownConfig(run.stderr));
     expect((await audit()).exitCode).toBe(0);
   }, CLI_TIMEOUT_MS);

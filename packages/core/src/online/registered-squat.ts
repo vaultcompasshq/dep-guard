@@ -19,6 +19,7 @@
 import type { CheckContext } from '../checks/types.js';
 import { newRegistryNames } from '../checks/candidates.js';
 import { isInternalName } from '../checks/allow.js';
+import { boundedNpmErrorText, quotedNpmName } from '../quoting.js';
 import type { DownloadCountsResult } from './registry-client.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
@@ -102,7 +103,7 @@ export async function findRegisteredSquats(
       diagnostics.push({
         code: 'registered-squat-private-origin-skipped',
         message:
-          `registered-squat: "${registryName}" is declared private by the project's .npmrc ` +
+          `registered-squat: ${quotedNpmName(ctx.delta, registryName)} is declared private by the project's .npmrc ` +
           '(its scope is pinned to another registry, or the default registry is private), so it ' +
           'was not sent to the registry for a registered-squat check',
       });
@@ -144,7 +145,7 @@ export async function findRegisteredSquats(
       code: 'online-check-unreachable',
       message:
         `registered-squat: could not reach the npm downloads API ` +
-        `(${(err as Error).message}); ${candidates.length} dependency(ies) were not checked`,
+        `(${boundedNpmErrorText(ctx.delta, (err as Error).message, candidates.map((c) => c.registryName))}); ${candidates.length} dependency(ies) were not checked`,
     });
     return [];
   }
@@ -212,7 +213,9 @@ export async function findRegisteredSquats(
       notChecked(registryName, 'unreachable', err);
       diagnostics.push({
         code: 'online-check-unreachable',
-        message: `registered-squat: could not reach the npm registry for "${registryName}" (${(err as Error).message})`,
+        message:
+          `registered-squat: could not reach the npm registry for ${quotedNpmName(ctx.delta, registryName)} ` +
+          `(${boundedNpmErrorText(ctx.delta, (err as Error).message, [registryName])})`,
       });
       continue;
     }
@@ -230,7 +233,7 @@ export async function findRegisteredSquats(
       severity: 'medium',
       packageName: registryName,
       message:
-        `"${registryName}" was published to npm ${Math.floor(days)} day(s) ago and has ` +
+        `${quotedNpmName(ctx.delta, registryName)} was published to npm ${Math.floor(days)} day(s) ago and has ` +
         `${downloads} download(s) in the last week. A hallucinated or attacker-registered ` +
         'name can pass every offline check once a corpus refresh has absorbed it; confirm ' +
         'this is the package you meant to install.',

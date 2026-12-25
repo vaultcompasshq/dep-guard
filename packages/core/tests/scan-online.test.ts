@@ -1489,6 +1489,24 @@ describe('scan(): run.online summary', () => {
     });
   });
 
+  // The names line reads each name as the findings do (scan.ts,
+  // settleOnlineUnchecked): a pnpm key that stands in for a name is one.
+  test('a pnpm key left unchecked is listed whole in the could-not-run line', async () => {
+    const key = '@files.example/dl/ui-1.0.0+build.5.tgz';
+    const dir = initRepo();
+    commitManifest(dir, {});
+    writeFileSync(
+      path.join(dir, 'pnpm-lock.yaml'),
+      `lockfileVersion: '6.0'\npackages:\n  '${key}':\n    resolution: {tarball: 'https://${key.slice(1)}'}\n    version: 1.0.0+build.5\n`
+    );
+    commitManifest(dir, { ui: `https://${key.slice(1)}` });
+    fetchPackumentMock.mockRejectedValue(new Error('socket hang up'));
+    fetchWeeklyDownloadsMock.mockResolvedValue({ counts: new Map(), noRecord: new Set() });
+    const result = await scan({ repoRoot: dir, mode: { kind: 'base', ref: 'HEAD~1' }, corpusDir: FIXTURE_CORPUS, online: true });
+    expect(result.run.couldNotRun?.code).toBe('online-names-unchecked');
+    expect(result.run.couldNotRun?.message).toContain(`${key}: `);
+  });
+
   test('76 an online could-not-run holds the run and the deny gap is still said, as a diagnostic', async () => {
     const dir = initRepo();
     writeFileSync(path.join(dir, '.dep-guard.json'), JSON.stringify({ deny: [{ name: 'event-stream', reason: 'refused here' }] }));

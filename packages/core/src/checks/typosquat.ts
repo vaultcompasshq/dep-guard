@@ -1,6 +1,7 @@
 import type { Corpus } from '../corpus.js';
 import { isNpmPackageNameShape } from '../config.js';
 import { bandedDistance } from '../levenshtein.js';
+import { quotedNpmName } from '../quoting.js';
 import type { Finding, Severity } from '../types.js';
 import { allowClears } from './allow.js';
 import { aliasedByClause, newRegistryNames } from './candidates.js';
@@ -98,12 +99,28 @@ export const MIN_TOP_NAME_SLIP_TARGET_LENGTH = 5;
 
 // The two sentences a low resemblance message carries, npm and Python alike
 // (issue 217): two names look alike, and offline nothing here says whether
-// either is in use. Only the low message has them. online/asymmetry.ts takes
-// the second out of a finding it writes a download count into, and the first
-// as well out of one it raises to high.
-export const RESEMBLANCE_ONLY_SENTENCE = 'This is a resemblance only. ';
-export const NO_USAGE_DATA_SENTENCE = 'dep-guard has no usage data for this name offline. ';
+// either is in use. Only the low message has them.
+const RESEMBLANCE_ONLY_SENTENCE = 'This is a resemblance only. ';
+const NO_USAGE_DATA_SENTENCE = 'dep-guard has no usage data for this name offline. ';
 export const RESEMBLANCE_ONLY_NOTE = RESEMBLANCE_ONLY_SENTENCE + NO_USAGE_DATA_SENTENCE;
+
+// How an npm resemblance message ends, for what is known of the name:
+//   'unpriced'      low, with no download count (the offline message);
+//   'priced-low'    left at low beside a download count, so the sentence
+//                   about having no usage data is not said;
+//   'not-only'      medium or higher: more than a resemblance.
+// typosquatCheck writes the ending and online/asymmetry.ts changes it, both
+// from here.
+export type ResemblanceState = 'unpriced' | 'priced-low' | 'not-only';
+const RESEMBLANCE_SENTENCES: Readonly<Record<ResemblanceState, string>> = {
+  unpriced: RESEMBLANCE_ONLY_NOTE,
+  'priced-low': RESEMBLANCE_ONLY_SENTENCE,
+  'not-only': '',
+};
+
+export function resemblanceEnding(state: ResemblanceState): string {
+  return `${RESEMBLANCE_SENTENCES[state]}Confirm the name is the package you meant to install.`;
+}
 
 export type TopNameSlip = 'transposition' | 'duplication';
 
@@ -787,11 +804,10 @@ export const typosquatCheck: Check = (ctx) => {
       severity,
       packageName: registryName,
       message:
-        `"${registryName}"${via} ${describe(match.rule)} "${match.target}"${rankNote}. ` +
+        `${quotedNpmName(ctx.delta, registryName)}${via} ${describe(match.rule)} "${match.target}"${rankNote}. ` +
         raised +
         arrived +
-        (severity === 'low' ? RESEMBLANCE_ONLY_NOTE : '') +
-        'Confirm the name is the package you meant to install.',
+        resemblanceEnding(severity === 'low' ? 'unpriced' : 'not-only'),
       manifestPath: change.manifestPath,
       details,
     });

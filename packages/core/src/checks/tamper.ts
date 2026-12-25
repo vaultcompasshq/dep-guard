@@ -13,6 +13,7 @@ import {
   resolutionOf,
   resolutionKindOf,
 } from '../resolution.js';
+import { quoted, quotedNpmName, shown } from '../quoting.js';
 import { agreementAcrossCandidates } from './agreement.js';
 import { NON_REGISTRY_SOURCE_RULE } from '../source-rules.js';
 import { comparisonSignal, type ComparisonTamperSignal } from '../tamper-signals.js';
@@ -328,12 +329,12 @@ function sourceSwapReport(
   readFrom: 'manifest' | 'lockfile',
   protocol: 'git' | 'url',
   named: string,
-  packageName: string,
+  quotedName: string,
   pinned: boolean,
   hasComparisonBase: boolean,
   trustBaseGiven: boolean
 ): { severity: Finding['severity']; message: string } {
-  const opening = `"${packageName}" resolves via ${named} instead of the registry`;
+  const opening = `${quotedName} resolves via ${named} instead of the registry`;
   if (pinned && !hasComparisonBase) {
     return {
       severity: 'low',
@@ -651,6 +652,13 @@ function priorSide(subject: ComparisonSubject): string {
     : 'before';
 }
 
+// A comparison signal in a message: its name, and the origin folded into it
+// (comparisonSignal) the way every message prints one.
+function shownSignal(signal: string): string {
+  const colon = signal.indexOf(':');
+  return colon === -1 ? signal : `${signal.slice(0, colon)}:${shown('origin', signal.slice(colon + 1))}`;
+}
+
 // Every before entry a changed lock entry might be the successor of. One
 // when the delta could decide the pairing; several when it could not.
 //
@@ -759,6 +767,7 @@ function sameOriginRegistryPathMove(before: LockEntry, after: LockEntry): boolea
 
 function resolutionFinding(
   subject: ComparisonSubject,
+  quotedName: string,
   signal: Extract<ComparisonTamperSignal, 'host-changed' | 'scheme-downgrade' | 'local-source-changed'>,
   beforeRes: Resolution,
   afterRes: Resolution
@@ -769,8 +778,8 @@ function resolutionFinding(
     severity: 'critical',
     packageName: subject.packageName,
     message: ambiguous
-      ? `"${subject.packageName}" now resolves from origin "${afterRes.origin}", which is not where ${priorSide(subject)} resolved from.`
-      : `"${subject.packageName}" now resolves from origin "${afterRes.origin}" instead of "${beforeRes.origin}".`,
+      ? `${quotedName} now resolves from origin ${quoted('origin', afterRes.origin)}, which is not where ${priorSide(subject)} resolved from.`
+      : `${quotedName} now resolves from origin ${quoted('origin', afterRes.origin)} instead of ${quoted('origin', beforeRes.origin)}.`,
     manifestPath: subject.manifestPath,
     details: {
       // The destination is part of the signal, so a baseline entry accepts
@@ -896,7 +905,7 @@ export const tamperCheck: Check = (ctx) => {
     note({
       code: UNREADABLE_RESOLUTION_CODE,
       message:
-        `"${packageName}" has a lockfile entry${inLockfile} whose resolved location could not be read ` +
+        `${quotedNpmName(delta, packageName)} has a lockfile entry${inLockfile} whose resolved location could not be read ` +
         'as a URL, so the host-changed, scheme-downgrade and local-source-changed comparisons could ' +
         'not be evaluated for it',
     });
@@ -917,9 +926,9 @@ export const tamperCheck: Check = (ctx) => {
     note({
       code: AMBIGUOUS_LOCK_ENTRY_CODE,
       message:
-        `"${packageName}": each of the ${candidateCount} earlier entries recorded under this name` +
+        `${quotedNpmName(delta, packageName)}: each of the ${candidateCount} earlier entries recorded under this name` +
         `${inLockfile} could be the counterpart of a changed entry, and they do not agree about it -- ` +
-        `the ${signals.join(', ')} signal held against some of them and not the others, so it was ` +
+        `the ${signals.map(shownSignal).join(', ')} signal held against some of them and not the others, so it was ` +
         'not reported',
     });
   };
@@ -937,6 +946,7 @@ export const tamperCheck: Check = (ctx) => {
       subject.pnpmEntries === true
         ? impliedRegistryEntry(subject.after, subject.packageName, ctx.npmrcRegistryPins, ctx.npmrcDefaultRegistry)
         : subject.after;
+    const quotedName = quotedNpmName(delta, subject.packageName);
     const raised: Omit<Finding, 'fingerprint'>[] = [];
     const raise = (finding: Omit<Finding, 'fingerprint'>): void => {
       raised.push(finding);
@@ -952,8 +962,8 @@ export const tamperCheck: Check = (ctx) => {
         packageName: subject.packageName,
         message:
           subject.candidateCount > 1
-            ? `"${subject.packageName}" had an integrity hash recorded on ${priorSide(subject)} and has none now.`
-            : `"${subject.packageName}" had an integrity hash recorded before and has none now.`,
+            ? `${quotedName} had an integrity hash recorded on ${priorSide(subject)} and has none now.`
+            : `${quotedName} had an integrity hash recorded before and has none now.`,
         manifestPath: subject.manifestPath,
         details: { signal: comparisonSignal('integrity-removed'), kind: subject.kind },
       });
@@ -989,7 +999,7 @@ export const tamperCheck: Check = (ctx) => {
           ruleId: 'lockfile-tamper',
           severity: 'critical',
           packageName: subject.packageName,
-          message: `"${subject.packageName}" still resolves to the same version from origin "${originLabel(after)}" as ${priorSide(subject)}, but from a different tarball with a different integrity hash.`,
+          message: `${quotedName} still resolves to the same version from origin ${quoted('origin', originLabel(after))} as ${priorSide(subject)}, but from a different tarball with a different integrity hash.`,
           manifestPath: subject.manifestPath,
           details: {
             // The value-bearing subject is the origin the bytes come from,
@@ -1031,7 +1041,7 @@ export const tamperCheck: Check = (ctx) => {
             ruleId: 'lockfile-tamper',
             severity: 'critical',
             packageName: subject.packageName,
-            message: `"${subject.packageName}" resolves to the same version from the same URL as ${priorSide(subject)}, but its integrity hash was rewritten.`,
+            message: `${quotedName} resolves to the same version from the same URL as ${priorSide(subject)}, but its integrity hash was rewritten.`,
             manifestPath: subject.manifestPath,
             details: { signal: comparisonSignal('integrity-changed'), kind: subject.kind },
           });
@@ -1040,7 +1050,7 @@ export const tamperCheck: Check = (ctx) => {
             ruleId: 'lockfile-tamper',
             severity: 'critical',
             packageName: subject.packageName,
-            message: `"${subject.packageName}" resolves to the same version from the same URL as ${priorSide(subject)}, but its integrity hash was re-recorded under a weaker algorithm.`,
+            message: `${quotedName} resolves to the same version from the same URL as ${priorSide(subject)}, but its integrity hash was re-recorded under a weaker algorithm.`,
             manifestPath: subject.manifestPath,
             details: { signal: comparisonSignal('integrity-downgraded'), kind: subject.kind },
           });
@@ -1073,8 +1083,8 @@ export const tamperCheck: Check = (ctx) => {
         severity: 'critical',
         packageName: subject.packageName,
         message: downgraded
-          ? `"${subject.packageName}" resolves to the same version as ${priorSide(subject)}, but its integrity hash was re-recorded under a weaker algorithm and only one side records where the tarball comes from.`
-          : `"${subject.packageName}" resolves to the same version as ${priorSide(subject)}, but its integrity hash was rewritten and only one side records where the tarball comes from.`,
+          ? `${quotedName} resolves to the same version as ${priorSide(subject)}, but its integrity hash was re-recorded under a weaker algorithm and only one side records where the tarball comes from.`
+          : `${quotedName} resolves to the same version as ${priorSide(subject)}, but its integrity hash was rewritten and only one side records where the tarball comes from.`,
         manifestPath: subject.manifestPath,
         details: {
           signal: comparisonSignal(downgraded ? 'integrity-downgraded' : 'integrity-changed'),
@@ -1132,7 +1142,7 @@ export const tamperCheck: Check = (ctx) => {
         // integrity hash to verify the move", the exact inverse of the
         // condition, which would have told a reader the opposite of why the
         // finding exists.
-        message: `"${subject.packageName}" still resolves to the same version from origin "${originLabel(after)}" as ${priorSide(subject)}, but from a different tarball path on the same host, and there was no integrity hash ${subject.candidateCount > 1 ? 'on any of those earlier entries' : 'recorded before'} to verify the move.`,
+        message: `${quotedName} still resolves to the same version from origin ${quoted('origin', originLabel(after))} as ${priorSide(subject)}, but from a different tarball path on the same host, and there was no integrity hash ${subject.candidateCount > 1 ? 'on any of those earlier entries' : 'recorded before'} to verify the move.`,
         manifestPath: subject.manifestPath,
         details: {
           // The value-bearing subject is the origin, exactly as
@@ -1205,7 +1215,7 @@ export const tamperCheck: Check = (ctx) => {
           ruleId: 'lockfile-tamper',
           severity: somethingToGoOn ? 'critical' : 'high',
           packageName: subject.packageName,
-          message: `"${subject.packageName}" now resolves from a location this scan could not read as a URL, and nothing on either side vouches for the bytes it names.`,
+          message: `${quotedName} now resolves from a location this scan could not read as a URL, and nothing on either side vouches for the bytes it names.`,
           manifestPath: subject.manifestPath,
           // No value-bearing subject is folded into the signal, and the
           // unreadable value stays out of the details as well: an
@@ -1220,7 +1230,7 @@ export const tamperCheck: Check = (ctx) => {
     // scheme change -- a host change is the more specific, more serious
     // fact regardless of which schemes are involved on either side.
     if (beforeRes.host !== afterRes.host) {
-      raise(resolutionFinding(subject, 'host-changed', beforeRes, afterRes));
+      raise(resolutionFinding(subject, quotedName, 'host-changed', beforeRes, afterRes));
       return raised;
     }
     if (beforeRes.protocol !== afterRes.protocol) {
@@ -1234,7 +1244,7 @@ export const tamperCheck: Check = (ctx) => {
       // different guarantees than the one that was already trusted.
       const benignUpgrade = beforeRes.protocol === 'http:' && afterRes.protocol === 'https:';
       if (!benignUpgrade) {
-        raise(resolutionFinding(subject, 'scheme-downgrade', beforeRes, afterRes));
+        raise(resolutionFinding(subject, quotedName, 'scheme-downgrade', beforeRes, afterRes));
       }
       return raised;
     }
@@ -1255,7 +1265,7 @@ export const tamperCheck: Check = (ctx) => {
         after.integrity !== undefined &&
         before.integrity === after.integrity;
       if (!bytesVouchedFor) {
-        raise(resolutionFinding(subject, 'local-source-changed', beforeRes, afterRes));
+        raise(resolutionFinding(subject, quotedName, 'local-source-changed', beforeRes, afterRes));
       }
     }
     return raised;
@@ -1329,7 +1339,7 @@ export const tamperCheck: Check = (ctx) => {
           severity: 'high',
           packageName: base.packageName,
           message:
-            `"${base.packageName}" changed in a way that is a critical lockfile-tamper finding ` +
+            `${quotedNpmName(delta, base.packageName)} changed in a way that is a critical lockfile-tamper finding ` +
             `against some of the ${candidates.length} earlier entries recorded under this name and ` +
             'not against the others, and this scan cannot tell which of them it succeeds. Treat the ' +
             'entry as suspect and remove the duplicate entries so it can be judged.',
@@ -1361,7 +1371,7 @@ export const tamperCheck: Check = (ctx) => {
       // text at all, so the fallback omits the parenthetical rather than
       // falling back to the raw text.
       const host = hostOf(change.specifier);
-      const named = host === null ? `a ${change.protocol} source` : `a ${change.protocol} source ("${host}")`;
+      const named = host === null ? `a ${change.protocol} source` : `a ${change.protocol} source (${quoted('origin', host)})`;
       // A git source pinned to a full commit object id is a different fact
       // from one on a branch or a tag, and reporting both at one
       // unconditional critical hard-blocked the first commit of every
@@ -1376,7 +1386,7 @@ export const tamperCheck: Check = (ctx) => {
         'manifest',
         change.protocol,
         named,
-        change.registryName,
+        change.python === true ? quoted('python-source', change.registryName) : quotedNpmName(delta, change.registryName),
         pinned,
         delta.hasComparisonBase,
         ctx.trustBaseGiven === true
@@ -1500,7 +1510,8 @@ export const tamperCheck: Check = (ctx) => {
           severity: 'medium',
           packageName: entryChange.packageName,
           message:
-            `"${entryChange.packageName}" resolves to a URL on the registry host "${resolution.host}" whose ` +
+            `${quotedNpmName(delta, entryChange.packageName)} resolves to a URL on the registry host ` +
+            `${quoted('origin', resolution.host)} whose ` +
             'path does not have the shape of a registry tarball, so this scan cannot tell which package it ' +
             'installs. If the registry serves tarballs below a path, name that path in the project .npmrc.',
           manifestPath: entryChange.manifestPath,
@@ -1527,7 +1538,7 @@ export const tamperCheck: Check = (ctx) => {
         // (comparedOnlyWithUnknown): say the comparison stood down.
         noteUnknownEarlier(
           entryChange,
-          `its tarball names "${aliasTarget}", which an alias edge asks for, and was judged as an added alias`
+          `its tarball names ${quoted('npm-name', aliasTarget)}, which an alias edge asks for, and was judged as an added alias`
         );
       }
       expected.add(aliasTarget);
@@ -1539,8 +1550,8 @@ export const tamperCheck: Check = (ctx) => {
           severity: 'critical',
           packageName: entryChange.packageName,
           message:
-            `"${entryChange.packageName}" resolves to the tarball of a different package, "${identity.name}", ` +
-            `on the registry host "${resolution.host}". An install would put that package's code under ` +
+            `${quotedNpmName(delta, entryChange.packageName)} resolves to the tarball of a different package, ` +
+            `${quoted('npm-name', identity.name)}, on the registry host ${quoted('origin', resolution.host)}. An install would put that package's code under ` +
             `this name.`,
           manifestPath: entryChange.manifestPath,
           details: {
@@ -1568,8 +1579,9 @@ export const tamperCheck: Check = (ctx) => {
           severity: 'high',
           packageName: entryChange.packageName,
           message:
-            `"${entryChange.packageName}" is recorded at version ${entryVersion} but resolves to the tarball ` +
-            `of version ${identity.version} on the registry host "${resolution.host}".`,
+            `${quotedNpmName(delta, entryChange.packageName)} is recorded at version ${shown('version', entryVersion)} ` +
+            `but resolves to the tarball of version ${shown('version', identity.version)} on the registry host ` +
+            `${quoted('origin', resolution.host)}.`,
           manifestPath: entryChange.manifestPath,
           details: {
             signal: 'tarball-version-mismatch',
@@ -1617,8 +1629,8 @@ export const tamperCheck: Check = (ctx) => {
       severity: 'medium',
       packageName: entryChange.packageName,
       message:
-        `"${entryChange.packageName}" records "name": "${field}" and no resolved location, so an install ` +
-        `fetches "${field}" and puts it under this name, and nothing in the lockfile or a manifest asks ` +
+        `${quotedNpmName(delta, entryChange.packageName)} records "name": ${quoted('npm-name', field)} and no ` +
+        `resolved location, so an install fetches ${quoted('npm-name', field)} and puts it under this name, and nothing in the lockfile or a manifest asks ` +
         'for that alias.',
       manifestPath: entryChange.manifestPath,
       details: {
@@ -1681,14 +1693,14 @@ export const tamperCheck: Check = (ctx) => {
           (sourceReported.get(declaredKey)?.has(source.identity) ?? false);
         if (source !== null && !alreadyReported) {
           const pinned = source.pinned;
-          const named = source.host === null ? `a ${source.protocol} source` : `a ${source.protocol} source ("${source.host}")`;
+          const named = source.host === null ? `a ${source.protocol} source` : `a ${source.protocol} source (${quoted('origin', source.host)})`;
           const shape =
             source.protocol === 'git'
               ? sourceSwapReport(
                   'lockfile',
                   'git',
                   named,
-                  entryChange.packageName,
+                  quotedNpmName(delta, entryChange.packageName),
                   pinned,
                   delta.hasComparisonBase,
                   ctx.trustBaseGiven === true
@@ -1699,7 +1711,7 @@ export const tamperCheck: Check = (ctx) => {
                   // looks exactly like this; anything else is not.
                   severity: (source.shaped ? 'high' : 'critical') as Finding['severity'],
                   message:
-                    `"${entryChange.packageName}" resolves from ${named}, a host that is not a registry ` +
+                    `${quotedNpmName(delta, entryChange.packageName)} resolves from ${named}, a host that is not a registry ` +
                     'this project names, and nothing on this scan vouches for the bytes it serves. If ' +
                     'it is a private registry you use, declare its host in the project .npmrc (a ' +
                     '"registry=" line for the default registry, or an "@scope:registry=" line for a ' +
@@ -1759,7 +1771,7 @@ export const tamperCheck: Check = (ctx) => {
         severity: 'critical',
         packageName: name,
         message:
-          `"${entryPath}" in ${lockfilePath} carries its own "scripts" key. npm never writes that key and ` +
+          `${quoted('lockfile-key', entryPath)} in ${lockfilePath} carries its own "scripts" key. npm never writes that key and ` +
           'runs lifecycle scripts from it at install, so the commands come from whoever edited this ' +
           'lockfile, not from the package, and the entry\'s integrity hash does not cover them.',
         manifestPath: lockfilePath,
@@ -1786,7 +1798,7 @@ export const tamperCheck: Check = (ctx) => {
         severity: 'critical',
         packageName: name,
         message:
-          `"${entryPath}" in ${lockfilePath} carries a "hasInstallScript" value that is not a boolean. npm ` +
+          `${quoted('lockfile-key', entryPath)} in ${lockfilePath} carries a "hasInstallScript" value that is not a boolean. npm ` +
           'only ever writes true there or leaves the field out, and reads the field by truthiness, so ' +
           'whoever edited this lockfile decided whether this entry is treated as running an install ' +
           'script. Regenerate the lockfile with npm.',
@@ -1807,7 +1819,7 @@ export const tamperCheck: Check = (ctx) => {
         severity: 'critical',
         packageName: name,
         message:
-          `"${entryPath}" in ${lockfilePath} states where it installs from in a form dep-guard cannot judge ` +
+          `${quoted('lockfile-key', entryPath)} in ${lockfilePath} states where it installs from in a form dep-guard cannot judge ` +
           `(${fields.map((field) => UNREAD_LOCATION_WORDS[field]).join('; ')}), so its source was not checked. ` +
           'Regenerate the lockfile with npm.',
         manifestPath: lockfilePath,
@@ -1828,7 +1840,7 @@ export const tamperCheck: Check = (ctx) => {
         severity: 'high',
         packageName: lockfilePath,
         message:
-          `${lockfilePath} has a "packages" map beside lockfileVersion ${lockfileVersion}. npm writes that ` +
+          `${lockfilePath} has a "packages" map beside lockfileVersion ${shown('lockfile-version', lockfileVersion)}. npm writes that ` +
           'map only at version 2 or above, and below that it reads every package\'s own scripts at install, ' +
           'so any package here may run one whatever its hasInstallScript flag says. Regenerate the ' +
           'lockfile with npm.',

@@ -3,7 +3,7 @@
 // verbatim -- but cli.ts's stderr notes in JSON mode reuse
 // renderDiagnosticLine, so this module owns sanitization for both output
 // paths where free-text repository content reaches a terminal.
-import { isBlocking, sanitizeText, testPathReport } from '@vaultcompass/dep-guard-core';
+import { isBlocking, sanitizeText, shownPackageName, testPathReport } from '@vaultcompass/dep-guard-core';
 import type { Diagnostic, Finding, ScanResult, Severity, TestPathReport } from '@vaultcompass/dep-guard-core';
 
 // Worst first, so a human scanning the report top-to-bottom sees the
@@ -20,16 +20,15 @@ const SEVERITY_DISPLAY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low']
 // splitting into two; every remaining C0/C1 control character (including
 // the ESC that starts an ANSI sequence) is then stripped outright.
 //
-// The strip set also covers the Unicode bidi-control and zero-width
-// characters (U+200B-200F, U+202A-202E, U+2066-2069): a package name
+// The strip set also covers the Unicode line separators, bidi controls and
+// zero-width characters (U+061C, U+200B-200F, U+2028-202E, U+2066-2069,
+// U+FEFF): a package name
 // carrying a right-to-left override can make its own tail render
 // reversed in a terminal, the exact trojan-source trick this security
 // tool must not let its own report become a vector for.
 //
-// The set and the function live in core (text.ts), where config
-// validation refuses a deny reason carrying any of these characters, so
-// the renderer and the validator read one definition. Re-exported here for
-// the callers that already import it from this module.
+// The set and the function live in core (text.ts). Re-exported here for the
+// callers that already import it from this module.
 export { sanitizeText };
 
 function locationOf(finding: Finding): string {
@@ -39,8 +38,11 @@ function locationOf(finding: Finding): string {
     : finding.manifestPath;
 }
 
+// The name column prints the name under the rule the messages use
+// (core, quoting.ts): as written when it is well shaped, else as a capped
+// fragment. Display only: groupRepeated keys on the raw name.
 function renderFindingLine(finding: Finding, where: string): string {
-  return `  ${sanitizeText(finding.packageName)}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${where})`;
+  return `  ${sanitizeText(shownPackageName(finding))}  [${finding.severity}]  ${finding.ruleId}  ${sanitizeText(finding.message)} (${where})`;
 }
 
 // How many locations a group lists before it counts the rest. A group that

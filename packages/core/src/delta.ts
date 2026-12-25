@@ -3,6 +3,7 @@ import { installedNameFromKey } from './lockfiles/npm.js';
 import type { LockEntry, LockfileFormat, ParsedLockfile, UnreadLocationField } from './lockfiles/types.js';
 import type { DepType, ManifestDep, Protocol } from './manifest.js';
 import { computePythonDelta, type PythonDeltaFacts } from './python-delta.js';
+import { quoted, shown, shownEntryPlace } from './quoting.js';
 import { originOf } from './resolution.js';
 import { isReadLockfile, type LockfileInventoryEntry, type RepoState } from './state.js';
 import { comparisonTamperSignalList } from './tamper-signals.js';
@@ -238,11 +239,12 @@ export function unknownEarlierEntryNote(
   lockfilePath: string | undefined,
   outcome: string
 ): Diagnostic {
-  const at = after.lockPath ?? name;
+  const isKey = after.pnpmRawKey === name;
+  const at = shownEntryPlace(after.lockPath ?? (isKey ? name : undefined), name);
   return {
     code: UNKNOWN_EARLIER_ENTRY_CODE,
     message:
-      `"${name}" (${at}${lockfilePath === undefined ? '' : ` in ${lockfilePath}`}): the comparison side recorded this entry ` +
+      `${quoted(isKey ? 'raw-key' : 'npm-name', name)} (${at}${lockfilePath === undefined ? '' : ` in ${lockfilePath}`}): the comparison side recorded this entry ` +
       'with no resolved URL, no integrity hash and no install-script flag, so it is no account of what was ' +
       `installed there; ${outcome}`,
   };
@@ -526,8 +528,9 @@ function selectEntry(
       diagnostic: {
         code: AMBIGUOUS_LOCK_ENTRY,
         message:
-          `${dep.name}: specifier "${dep.specifier}" matches ${plausibleCount} of ${entries.length} ` +
-          `${side} entries in ${lockfile.path}; using version ${fallback.version ?? 'unknown'}`,
+          `${shown('npm-name', dep.name)}: specifier ${quoted('specifier', dep.specifier)} matches ` +
+          `${plausibleCount} of ${entries.length} ${side} entries in ${lockfile.path}; using version ` +
+          (fallback.version === undefined ? 'unknown' : shown('version', fallback.version)),
       },
     },
   };

@@ -27,6 +27,7 @@
 
 import { bandedDistance } from '../levenshtein.js';
 import { pypiDisplayName } from '../python-names.js';
+import { quoted } from '../quoting.js';
 import type { Finding } from '../types.js';
 import { pypiAllowClears } from './allow.js';
 import { newNames } from './candidates.js';
@@ -212,7 +213,7 @@ export const pythonTyposquatCheck: Check = (ctx) => {
       severity: 'low',
       packageName: candidate.name,
       message:
-        `${written} ${describe(match.rule)} "${match.target}", another Python name this repository declares. ` +
+        `${written} ${describe(match.rule)} ${quoted('python-name', match.target)}, another Python name this repository declares. ` +
         RESEMBLANCE_ONLY_NOTE +
         'Confirm the name is the project you meant to install.',
       manifestPath: candidate.anchorPath,
