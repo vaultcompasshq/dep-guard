@@ -21,15 +21,98 @@ Working notes stay in gitignored paths: `TODO.local.md`, `.local/`, and
 anything else already listed in `.gitignore`. If a note needs a new local
 home, add the pattern to `.gitignore` before writing the file, not after.
 
-`scripts/check-public-hygiene.mjs` runs as part of `pnpm lint` and enforces
-the token, path, and dash rules above automatically. Before opening a PR,
-also read your own diff once for anything the guard cannot see (below).
+### What the guard checks
+
+`pnpm lint` runs `scripts/check-public-hygiene.mjs` over every tracked file.
+Before opening a PR, also read your own diff once for anything the guard
+cannot see (below). The guard fails on four things:
+
+- a token whose SHA-256 matches an entry in the blocklist. The blocklist
+  holds hashes only. The plaintext it stands for is never written down in
+  this repository, which is the point: a plaintext blocklist leaks exactly
+  the names it exists to hide.
+- an absolute home-directory path that runs through a `projects` directory,
+  which is a local machine layout and has no business in a public tree.
+- any other absolute path rooted somewhere per-machine: a home directory on
+  either platform (`/Users`, `/home`), or a temporary directory
+  (`/var/folders`, `/private`), such as a captured fixture carrying the path
+  it was made in. Every one of the four roots takes the same rule: two or
+  more segments under the root is a finding, one is not, so naming a root in
+  prose is fine. The path is found only when a start of line, whitespace, an
+  equals sign, a quote, an opening `[` or `(`, or a colon comes before the
+  leading slash, or when it follows the `file://` of a file URL with an empty
+  host, as in a Node stack trace. So an ordinary URL path is not a finding,
+  because its slash follows a host name or a port, but a home-style path
+  after `=`, `:`, `(` or `[` inside a URL is flagged; reword it. A Markdown
+  link to a site path that begins with one of the four roots counts too;
+  write the whole URL instead. Not found: a path whose first directory or
+  user name under the root contains `:`, `)` or `]`.
+- an em dash or an en dash.
+
+A name written as two or three words is found from one entry, its words
+joined with nothing: an entry for `madeup` finds "Made Up", `made-up`,
+`made_up`, `madeUp` and `theMadeUpClient`. Not found: a name split across
+two lines, a name of four or more words, one whose words are joined by an
+escape (`Made%20Up`), one with other letters or digits fused to either side
+where no change of case parts them, uppercase included (`MadeUp2`,
+`madeups`, `xmadeup`, `XMadeUp`, `MADEUPX`; a capital after a lowercase
+letter or a digit does part them, so `xMadeUp` is found), a name with inner
+capitals buried in a longer camel-case identifier when the split breaks it
+into more words than a run joins (an entry for `madeupco` misses
+`theMaDeUpCoClient`), a one-word name that starts with a digit, and anything
+in a file that is not UTF-8 or ASCII text. Two ordinary words that happen to
+join into a blocked name are a finding too; reword or rename them.
+
+A tracked symbolic link is read as its target path. A tracked file that
+cannot be read (deleted in the working tree but still in the index, for
+example) is an error, exit 2: a commit would still publish it.
+
+Two files are allowlisted from the path checks (an internal workspace path, a
+machine-specific absolute path), this one and the guard script itself, because
+both have to show example paths. The allowlist never covers the blocked-token
+scan or the dash rule: those run on every tracked file, this one included, and
+a file's name is scanned too, since a file path is visible on a public tree
+whether or not its contents are scanned.
+
+### Commit messages and pull request text
+
+A commit message and a pull request description are as public as a file, and
+neither is a tracked file. Two more modes hold them to the same rules:
+
+```
+pnpm lint:commits                                        # commits on this branch that your origin/main does not have
+node scripts/check-public-hygiene.mjs --commits <range>  # any git range; a single ref means all its history
+node scripts/check-public-hygiene.mjs --text <file>      # any text file
+```
+
+`--commits` reads each commit's message and the name and address of its
+author and committer. In a finding, line 1 is the author, line 2 the
+committer, and the message starts at line 3. `pnpm lint:commits` is not part
+of `pnpm lint`, and CI runs neither mode. Before you push, run `git fetch`
+and then `pnpm lint:commits`, and reword a flagged commit before it is
+pushed, because a pushed commit stays readable after it is replaced. Branch
+names, tag messages and the message GitHub writes for a squash merge are not
+read by any mode.
+
+Write a pull request's title to one file and its description to another, run
+`--text` on both before you open the pull request, and pass the description
+with `gh pr create --body-file <file>`. A description is checked before it
+is posted because an edited description keeps its earlier revisions. Do not
+name a repository, an organisation or a product that is not public in
+either, whether or not the blocklist knows it: the blocklist is a net, not
+the rule.
+
+Each command exits 0 when clean and 1 on a finding. It exits 2 when its
+arguments, the range or the file cannot be read, and when a range names no
+commits, so `pnpm lint:commits` exits 2 on a branch that adds nothing to
+`origin/main`.
 
 ### Adding a blocklist entry without writing the plaintext
 
 The guard's blocklist stores SHA-256 hashes of lowercased tokens, never the
-plaintext, so a name can be blocked without the repository ever containing
-it. To add one:
+plaintext, so a name can be blocked without the repository containing it.
+For a name of two or three words, hash the words joined with nothing. To add
+one:
 
 ```
 node -e "const c=require('crypto');const t=process.argv[1];console.log(c.createHash('sha256').update(t.toLowerCase()).digest('hex'))" '<token>'
@@ -38,7 +121,17 @@ node -e "const c=require('crypto');const t=process.argv[1];console.log(c.createH
 Paste the resulting hash into `BANNED_HASHES` in
 `scripts/check-public-hygiene.mjs`, on its own line, alongside a comment
 saying only that it is a hash and why -- never the token that produced it,
-not even in the commit message.
+not even in the commit message. Add it to every repository in the family in
+the same change: a blocklist that differs per repository protects the
+intersection and advertises the difference, which is the same as not
+protecting it at all.
+
+The blocklist is not a secret. Each entry is a plain SHA-256 of a short
+name, with nothing added to it, so anyone can hash a list of likely names
+and see which ones match. What the hashes do is keep the names themselves
+out of the text, so that reading or searching the repository does not show
+them. Do not count on a hash to hide a name from someone who is guessing,
+and do not write down anywhere public what an entry stands for.
 
 ### What the guard cannot check
 
@@ -67,9 +160,10 @@ pnpm test
 pnpm lint
 ```
 
-`pnpm lint` runs the public-repo hygiene guard above; it fails on the first
-blocked token, internal path, or non-ASCII dash it finds, naming the file
-and line. It also runs `scripts/check-doc-citations.mjs`, which fails when a
+`pnpm lint` runs the public-repo hygiene guard above; it fails when it finds
+a blocked token, a machine path, or a non-ASCII dash, and names the file and
+line of each (the first path in a file, and one blocked-token finding a
+line). It also runs `scripts/check-doc-citations.mjs`, which fails when a
 doc that cites code by symbol (docs/pull-request-mode.md) cites a line
 number instead. It does not check that a cited symbol exists.
 
