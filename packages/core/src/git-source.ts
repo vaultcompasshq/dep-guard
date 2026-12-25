@@ -1867,6 +1867,9 @@ function isParsedLockfilePath(relPath: string): boolean {
 }
 
 const WORKSPACE_LINK_UNCONFIRMED = 'workspace-link-unconfirmed';
+// How many names one workspace-link-unconfirmed note writes out before it
+// counts the rest. The lockfile's author decides how many there are.
+const MAX_LISTED_LINKS = 10;
 const NPM_SHRINKWRAP = 'npm-shrinkwrap.json';
 const NPM_LOCKFILE_NAMES: ReadonlySet<string> = new Set([NPM_SHRINKWRAP, 'package-lock.json']);
 
@@ -1934,8 +1937,9 @@ function inactiveNpmLockfileReason(
 // the base and is judged by its own field.
 //
 // A link entry with no "resolved" confirms nothing: npm always writes one.
-// Every claim that fails is named in one diagnostic per lockfile, with its
-// reason, so a reader can see why a sibling is being name-checked.
+// The claims that fail share one diagnostic per lockfile: the first
+// MAX_LISTED_LINKS by name are named, each with its reason, so a reader can see
+// why a sibling is being name-checked, and the rest are counted.
 //
 // A confirmed name is keyed by its lockfile's directory, because that
 // lockfile is what installs the manifests it covers and nothing else: a
@@ -2023,11 +2027,13 @@ export function confirmWorkspaceLocalNames(
     if (still.length === 0) {
       continue;
     }
+    const listed = still.slice(0, MAX_LISTED_LINKS).map(([name, reason]) => `${quoted('npm-name', name)} (${reason})`);
+    const more = still.length - listed.length;
     diagnostics.push({
       code: WORKSPACE_LINK_UNCONFIRMED,
       message:
         `${lockfilePath}: records "link": true for ` +
-        `${still.map(([name, reason]) => `${quoted('npm-name', name)} (${reason})`).join(', ')}, so ` +
+        `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}, so ` +
         `${still.length === 1 ? 'that name is' : 'those names are'} not treated as a workspace package: a ` +
         'registry dependency or registry lock entry of that name is name-checked like any other',
     });

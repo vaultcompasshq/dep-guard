@@ -512,6 +512,18 @@ describe('parseNpmLockfile defensive handling of unusual package entries', () =>
     expect(result.diagnostics.length).toBeGreaterThanOrEqual(1);
   });
 
+  test('recordOf holds the whole of every entry under the name, and is null for one too deep to write out', () => {
+    const recordOf = (deep: string): string | null | undefined =>
+      parseNpmLockfile(
+        PATH,
+        `{"lockfileVersion": 3, "packages": {"node_modules/fine": {"version": "1.0.0", "unlisted": ${deep}}}}`
+      ).recordOf?.('fine');
+    expect(recordOf('1')).toBe(recordOf('1'));
+    expect(recordOf('1')).not.toBe(recordOf('2'));
+    const depth = 200_000;
+    expect(recordOf('['.repeat(depth) + ']'.repeat(depth))).toBeNull();
+  });
+
   test('a packages entry whose value is not an object (e.g. a string) is skipped with a diagnostic', () => {
     const content = JSON.stringify({
       lockfileVersion: 3,

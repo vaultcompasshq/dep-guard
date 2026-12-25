@@ -405,13 +405,53 @@ in `computeDelta`, on a pure SELECTION guess -- a dependency's specifier
 matches more than one lock entry under its name and the code cannot tell
 which one it resolves to -- with no comparison involved at all. That guess
 is not reported unconditionally: computeDelta drops it when the specifier
-held and the selected before/after entries do not differ (delta.ts:1594-1605),
-unless `ambiguity.material === true` -- a merely version-level ambiguity
+held and the selected before/after entries do not differ, unless
+`ambiguity.material === true` -- a merely version-level ambiguity
 under a package nobody touched is noise, but one that could have decided
 whether a tampered entry or a clean one was compared has to survive the
 skip (the whole point of `pickCounterpart` below is a second, separate
 guess about which BEFORE entry to compare against, and the two are not the
-same event). The second producer, `checks/tamper.ts`'s `certainFindings`,
+same event).
+
+Two rules bound the selector's note (issue 141). It is one note per package
+per report (`ambiguityNotes`, delta.ts): both sides, and every manifest and
+section that declares the name, share it, with at most ten distinct clauses
+written out. And a material guess is dropped for a dependency line both sides
+read from the same things (`nothingChanged`, delta.ts), because a stable
+lockfile would otherwise repeat the note on every scan. It is decided line by
+line, and "the same things" is exactly these:
+
+- the specifier, the lockfile path and the lockfile format;
+- the parsed candidates, whole (`wholeEntry`), the ones that were not chosen
+  included, and the entry used. The comparison is made from the entry's own
+  fields, not from a list of them, so a new field on `LockEntry` counts
+  without an edit there;
+- what the lockfile records about the name beside them
+  (`ParsedLockfile.recordOf`), under the dependency's own name and the key
+  the candidates were found under. For npm that is every packages entry
+  installed under the name, link entries included, whole and as written with
+  its key (so its `scripts`, its flag and location fields in whatever form,
+  and its own dependency maps), and the alias targets asked for under the
+  name. For pnpm it is the version recorded for the name in every project and
+  section;
+- the dependency stayed out of `changes`. When it is in `changes` for any
+  reason, a manifest that became a project among them, a check reads the
+  entry the guess picked, so the note stands.
+
+Any doubt keeps the note. A record that cannot be compared equals nothing: a
+pnpm version that is neither text nor a number, an npm entry nested too deep
+to write out, or more pnpm records than `projectRecords` reads for one file
+(a YAML alias lets a small file stand for a great many). What is not compared:
+a field of a pnpm package entry the parser does not read, a pnpm key that
+parses to the same entry as another (one version under two peer sets), the
+rest of the lockfile (its version field, entries under other names), and
+`.npmrc`, where a change counts only through a URL dep-guard works out from it
+for a candidate.
+A full scan has no other side, so it always says its guess. `nothingChanged`
+may only ever withhold this note. No finding, severity or exit code reads it,
+and nothing may start to.
+
+The second producer, `checks/tamper.ts`'s `certainFindings`,
 follows the suppression rather than the guess: it is raised only when a
 comparison actually dropped something, and not otherwise -- which is what
 makes IT mean something on its own terms. Firing that one on every guess
@@ -3861,8 +3901,10 @@ on the same side (`confirmWorkspaceLocalNames` in `git-source.ts`):
   directory.
 
 `ParsedLockfile.workspaceLocalNames` is the file's claim and no check reads
-it. Every claim that fails is named in `workspace-link-unconfirmed`, which
-like every diagnostic never changes the exit code. Tests (all in
+it. The claims that fail share one `workspace-link-unconfirmed` note per
+lockfile, which names the first ten by name and counts the rest, and which
+like every diagnostic never changes the exit code. The cap is on the note
+only: a name it does not write out is name-checked all the same. Tests (all in
 `audit-2026-10-12.test.ts`): `a decoy package-lock.json link entry in a
 pnpm repository does not hide a typosquat`, `a decoy link entry backed by a
 planted package.json of that name still does not exempt it under pnpm`, `a

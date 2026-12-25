@@ -14,9 +14,9 @@ lockfile covers. That `workspaces` field is read from the trust base
 wherever the base has it, so a pull request cannot widen it to cover a
 package it plants. A decoy lockfile, a link to nothing, or a link to a
 directory outside the workspaces exempts nothing
-(`workspace-link-unconfirmed` names each claim that failed and why). The
-same holds for which manifests the head installs: that cannot widen what
-the base's `ignorePaths` drops, so a pull request that wires an ignored
+(`workspace-link-unconfirmed` names the claims that failed and why, up to
+ten per lockfile, and counts the rest). The same holds for which manifests
+the head installs: that cannot widen what the base's `ignorePaths` drops, so a pull request that wires an ignored
 directory into the install keeps its findings there (see
 [Configuration](configuration.md)).
 
