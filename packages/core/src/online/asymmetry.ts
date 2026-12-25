@@ -32,7 +32,8 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
-import { NO_USAGE_DATA_SENTENCE, RESEMBLANCE_ONLY_SENTENCE } from '../checks/typosquat.js';
+import { resemblanceEnding } from '../checks/typosquat.js';
+import { boundedNpmErrorText, quotedNpmName } from '../quoting.js';
 import { npmLinkConfirmed, npmLocalReason, withholdLocalName } from './local-names.js';
 import { isNonPublicName } from './registry-scope.js';
 import type { DownloadCountsResult } from './registry-client.js';
@@ -139,7 +140,7 @@ export async function applyTyposquatAsymmetry(
       diagnostics.push({
         code: 'typosquat-asymmetry-private-origin-skipped',
         message:
-          `typosquat popularity asymmetry: "${finding.packageName}" is declared private by the ` +
+          `typosquat popularity asymmetry: ${quotedNpmName(ctx.delta, finding.packageName)} is declared private by the ` +
           "project's .npmrc (its scope is pinned to another registry, or the default registry is " +
           'private), so it was not sent to the downloads API',
       });
@@ -171,7 +172,7 @@ export async function applyTyposquatAsymmetry(
       code: 'online-check-unreachable',
       message:
         `typosquat popularity asymmetry: could not reach the npm downloads API ` +
-        `(${(err as Error).message}); ${candidates.length} finding(s) kept their offline severity`,
+        `(${boundedNpmErrorText(ctx.delta, (err as Error).message, candidates.map((f) => f.packageName))}); ${candidates.length} finding(s) kept their offline severity`,
     });
     return;
   }
@@ -223,17 +224,23 @@ export async function applyTyposquatAsymmetry(
         : downloads >= ASYMMETRY_DOWNLOAD_FLOOR
           ? ` The registry reports ${downloads} weekly downloads for this name, at or above the ${ASYMMETRY_DOWNLOAD_FLOOR}/week floor, so it was not escalated.`
           : ` The registry reports ${downloads} weekly downloads for this name, below the ${ASYMMETRY_DOWNLOAD_FLOOR}/week floor, so it is reported at high.`;
-    if (!finding.message.includes(note)) {
-      finding.message += note;
+    const raised = downloads < ASYMMETRY_DOWNLOAD_FLOOR;
+    if (!finding.message.endsWith(note)) {
+      finding.message = pricedMessage(finding.message, raised) + note;
     }
-    // The low message's sentence about having no usage data offline: not
-    // said beside the registry's answer (issue 217).
-    finding.message = finding.message.replace(NO_USAGE_DATA_SENTENCE, '');
-    if (downloads >= ASYMMETRY_DOWNLOAD_FLOOR) {
-      continue;
+    if (raised) {
+      finding.severity = 'high';
     }
-    finding.severity = 'high';
-    // A raised finding is no longer a resemblance only; one left at low is.
-    finding.message = finding.message.replace(RESEMBLANCE_ONLY_SENTENCE, '');
   }
+}
+
+// The offline message with the ending it has beside a download count: the
+// sentence about having no usage data is not said there, and a raised
+// finding is no longer a resemblance only (issue 217). Only the ending is
+// replaced, so the same words inside a name the message quotes stay.
+function pricedMessage(message: string, raised: boolean): string {
+  const unpriced = resemblanceEnding('unpriced');
+  return message.endsWith(unpriced)
+    ? message.slice(0, -unpriced.length) + resemblanceEnding(raised ? 'not-only' : 'priced-low')
+    : message;
 }

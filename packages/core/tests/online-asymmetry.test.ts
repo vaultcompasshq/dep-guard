@@ -233,6 +233,37 @@ describe('applyTyposquatAsymmetry', () => {
     ]);
   });
 
+  // The message's own sentences are the ones that change, never the same
+  // words standing in a name it quotes (issue 222 follow-up).
+  const SENTENCES = 'This is a resemblance only. dep-guard has no usage data for this name offline. ';
+  test.each([
+    ['the name', `x ${SENTENCES}y`, 'is-bigint'],
+    ['the name it resembles', 'ip-bigint', `x ${SENTENCES}y`],
+  ])('%s holding the two sentences prints whole, raised or left at low', async (_what, name, target) => {
+    const head = `"${name}" is a near-miss of "${target}" (rank 503). `;
+    const closing = 'Confirm the name is the package you meant to install.';
+    const priced = async (downloads: number): Promise<string> => {
+      const findings = [typosquatFinding({ packageName: name, message: `${head}${SENTENCES}${closing}` })];
+      await applyTyposquatAsymmetry(findings, makeContext(), fakeDeps({ [name]: downloads }), []);
+      return `${findings[0].severity}: ${findings[0].message}`;
+    };
+    expect(await priced(3)).toBe(
+      `high: ${head}${closing} The registry reports 3 weekly downloads for this name, below the 2000/week floor, ` +
+        'so it is reported at high.'
+    );
+    expect(await priced(228_000)).toBe(
+      `low: ${head}This is a resemblance only. ${closing} The registry reports 228000 weekly downloads for this name, ` +
+        'at or above the 2000/week floor, so it was not escalated.'
+    );
+  });
+
+  test('a medium finding, which has neither sentence, keeps them where a name holds them', async () => {
+    const message = `"x ${SENTENCES}y" is a near-miss of "is-bigint". Confirm the name is the package you meant to install.`;
+    const findings = [typosquatFinding({ packageName: 'x', severity: 'medium', message })];
+    await applyTyposquatAsymmetry(findings, makeContext(), fakeDeps({ x: 3 }), []);
+    expect(findings[0].message.startsWith(`${message} The registry reports 3 `)).toBe(true);
+  });
+
   test('a finding the registry gave no answer for keeps both sentences: no count was written', async () => {
     const findings = [low('ip-bigint')];
     const before = findings[0].message;

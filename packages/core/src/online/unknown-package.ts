@@ -84,6 +84,7 @@
 
 import type { CheckContext } from '../checks/types.js';
 import { isInternalName } from '../checks/allow.js';
+import { boundedNpmErrorText, quotedNpmName } from '../quoting.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
@@ -169,13 +170,14 @@ function recordResolution(
   finding.details = details;
 }
 
-function registryPresentMessage(name: string, corpusBuiltAt: unknown): string {
+// `quotedName` is the name as the message prints it (quoting.ts).
+function registryPresentMessage(quotedName: string, corpusBuiltAt: unknown): string {
   const corpusNote =
     typeof corpusBuiltAt === 'string' && corpusBuiltAt.length > 0
       ? ` built ${corpusBuiltAt}`
       : '';
   return (
-    `"${name}" is not in the known-package corpus${corpusNote}, but the npm registry ` +
+    `${quotedName} is not in the known-package corpus${corpusNote}, but the npm registry ` +
     'confirms the name exists and has a published version, so the corpus simply predates ' +
     'this package. Reported at low severity rather than dropped: existing on npm is not ' +
     'the same as being the package you meant, and the typosquat and registered-squat rules ' +
@@ -183,13 +185,13 @@ function registryPresentMessage(name: string, corpusBuiltAt: unknown): string {
   );
 }
 
-function registryAbsentMessage(name: string, corpusBuiltAt: unknown): string {
+function registryAbsentMessage(quotedName: string, corpusBuiltAt: unknown): string {
   const corpusNote =
     typeof corpusBuiltAt === 'string' && corpusBuiltAt.length > 0
       ? ` It is also absent from the known-package corpus built ${corpusBuiltAt}.`
       : '';
   return (
-    `"${name}" does not exist on the npm registry: the registry was queried directly ` +
+    `${quotedName} does not exist on the npm registry: the registry was queried directly ` +
     `for this name and answered 404.${corpusNote} A name that is on no registry cannot ` +
     'be installed, so this is a hallucinated or mistyped dependency rather than a ' +
     'package that is merely newer than the corpus.'
@@ -236,7 +238,7 @@ export async function resolveUnknownPackages(
       diagnostics.push({
         code: 'unknown-package-private-origin-skipped',
         message:
-          `${CHECK_LABEL}: "${finding.packageName}" is declared private by the project's .npmrc ` +
+          `${CHECK_LABEL}: ${quotedNpmName(ctx.delta, finding.packageName)} is declared private by the project's .npmrc ` +
           '(its scope is pinned to another registry, or the default registry is private), so it ' +
           'was not sent to the registry for resolution',
       });
@@ -312,7 +314,8 @@ export async function resolveUnknownPackages(
       diagnostics.push({
         code: 'online-check-unreachable',
         message:
-          `${CHECK_LABEL}: could not reach the npm registry for "${name}" (${reason}); ` +
+          `${CHECK_LABEL}: could not reach the npm registry for ${quotedNpmName(ctx.delta, name)} ` +
+          `(${boundedNpmErrorText(ctx.delta, reason, [name])}); ` +
           `${group.length} finding(s) kept their offline severity`,
       });
       continue;
@@ -350,7 +353,7 @@ export async function resolveUnknownPackages(
       // this subsystem never takes a finding away.
       for (const finding of group) {
         finding.severity = 'low';
-        finding.message = registryPresentMessage(name, finding.details?.corpusBuiltAt);
+        finding.message = registryPresentMessage(quotedNpmName(ctx.delta, name), finding.details?.corpusBuiltAt);
         recordResolution(finding, 'registry-present');
       }
       continue;
@@ -358,7 +361,7 @@ export async function resolveUnknownPackages(
 
     for (const finding of group) {
       finding.severity = 'critical';
-      finding.message = registryAbsentMessage(name, finding.details?.corpusBuiltAt);
+      finding.message = registryAbsentMessage(quotedNpmName(ctx.delta, name), finding.details?.corpusBuiltAt);
       recordResolution(finding, 'registry-absent');
     }
   }

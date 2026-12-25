@@ -27,6 +27,7 @@ import { lockfileForManifest, versionRangeOf } from '../delta.js';
 import type { LockEntry, ParsedLockfile, PnpmSkippedEntry } from '../lockfiles/types.js';
 import type { ManifestDep, ParsedManifest } from '../manifest.js';
 import { normalizePypiName } from '../python-names.js';
+import { quoted, shown, shownEntryPlace, type QuotedKind } from '../quoting.js';
 import {
   registryTarballIdentity,
   resolutionKindOf,
@@ -309,7 +310,13 @@ interface Item {
   lockfilePath?: string;
   // For anchoring a lockfile entry on the manifest that declares it.
   entryKey?: string;
+  // Where the item is, for details.locations, as the file has it. The
+  // message prints `shownLocation`, which quoting.ts bounds.
   location: string;
+  shownLocation: string;
+  // The key an entry is named by when it stands in for a name
+  // (LockEntry.pnpmRawKey), which prints as a lockfile key does.
+  rawKey?: string;
   added: boolean;
   source: { kind: string; host?: string };
 }
@@ -368,6 +375,19 @@ function sourceOf(facts: TarballFacts | null): { kind: string; host?: string } {
   return facts.host === undefined ? { kind: facts.kind } : { kind: facts.kind, host: facts.host };
 }
 
+// Where a lockfile entry sits, as written and as shown, and its version.
+function lockfileLocation(
+  path: string,
+  place: { written: string; shown: string } | null,
+  version: string | null | undefined
+): Pick<Item, 'location' | 'shownLocation'> {
+  const known = version !== undefined && version !== null;
+  return {
+    location: `${path}${place === null ? '' : ` at ${place.written}`}${known ? `, version ${version}` : ''}`,
+    shownLocation: `${path}${place === null ? '' : ` at ${place.shown}`}${known ? `, version ${shown('version', version)}` : ''}`,
+  };
+}
+
 function lockfileItems(
   lockfile: ParsedLockfile,
   registryHosts: ReadonlySet<string>,
@@ -400,7 +420,12 @@ function lockfileItems(
         origin: 'lockfile',
         lockfilePath: lockfile.path,
         entryKey: name,
-        location: `${lockfile.path} at ${entry.lockPath ?? entry.pnpmRawKey ?? name}${entry.version === undefined ? '' : `, version ${entry.version}`}`,
+        ...lockfileLocation(
+          lockfile.path,
+          { written: entry.lockPath ?? entry.pnpmRawKey ?? name, shown: shownEntryPlace(entry.lockPath ?? entry.pnpmRawKey, name) },
+          entry.version
+        ),
+        ...(entry.pnpmRawKey === undefined ? {} : { rawKey: entry.pnpmRawKey }),
         added: added.has(entry),
         source: sourceOf(facts),
       });
@@ -417,6 +442,7 @@ function lockfileItems(
       lockfilePath: lockfile.path,
       entryKey: link.name,
       location: `${lockfile.path} at node_modules/${link.name} (a link entry)`,
+      shownLocation: `${lockfile.path} at ${shown('lockfile-key', `node_modules/${link.name}`)} (a link entry)`,
       added: false,
       source: { kind: 'link' },
     });
@@ -449,6 +475,7 @@ function skippedItem(lockfile: ParsedLockfile, skipped: PnpmSkippedEntry): Item 
     lockfilePath: lockfile.path,
     entryKey: skipped.name ?? skipped.key,
     location: `${lockfile.path} at ${skipped.key} (an entry the parser skipped)`,
+    shownLocation: `${lockfile.path} at ${shown('lockfile-key', skipped.key)} (an entry the parser skipped)`,
     added: false,
     source: { kind: 'unreadable' },
   };
@@ -501,6 +528,7 @@ function manifestItems(
       origin: 'manifest' as const,
       manifestPath: manifest.path,
       location: `declared in ${manifest.path}`,
+      shownLocation: `declared in ${manifest.path}`,
       added: added(dep),
       source: dep.protocol === 'url' ? sourceOf(facts) : { kind: 'manifest' },
     };
@@ -548,6 +576,7 @@ function pythonManifestItems(manifest: ParsedManifest, added: (dep: ManifestDep)
       origin: 'manifest' as const,
       manifestPath: manifest.path,
       location: `declared in ${manifest.path}`,
+      shownLocation: `declared in ${manifest.path}`,
       added: added(dep),
       source: { kind: 'manifest' },
     };
@@ -605,10 +634,17 @@ function endSentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 }
 
-function messageOf(matcher: Matcher, name: string, locations: readonly string[], versionUnread: boolean, noVersionGiven: boolean): string {
+// The matched name as a message quotes it.
+function quotedHitName(hit: Hit): string {
+  const kind: QuotedKind =
+    hit.item.ecosystem === 'pypi' ? 'python-name' : hit.item.rawKey === hit.name ? 'raw-key' : 'npm-name';
+  return quoted(kind, hit.name);
+}
+
+function messageOf(matcher: Matcher, quotedName: string, locations: readonly string[], versionUnread: boolean, noVersionGiven: boolean): string {
   const { entry } = matcher;
   const versions = entry.versions === undefined ? '' : `, versions ${entry.versions.join(', ')}`;
-  let message = `"${name}" is on this repository's deny list (entry "${entry.name}"${versions}): ${endSentence(entry.reason)}`;
+  let message = `${quotedName} is on this repository's deny list (entry "${entry.name}"${versions}): ${endSentence(entry.reason)}`;
   if (locations.length > 0) {
     message += ` Found ${locations[0]}.`;
   }
@@ -667,7 +703,13 @@ function findingsOf(hits: readonly Hit[], hasComparisonBase: boolean, noVersionG
       ruleId: DENY_RULE,
       severity: 'critical',
       packageName: first.name,
-      message: messageOf(matcher, first.name, locations, versionUnread, noVersionGiven),
+      message: messageOf(
+        matcher,
+        quotedHitName(first),
+        group.map((hit) => hit.item.shownLocation),
+        versionUnread,
+        noVersionGiven
+      ),
       manifestPath: anchor,
       ...(lockfilePath === undefined ? {} : { lockfilePath }),
       details: {
@@ -690,7 +732,13 @@ function findingsOf(hits: readonly Hit[], hasComparisonBase: boolean, noVersionG
   return findings;
 }
 
-function allowDiagnostics(findings: readonly Omit<Finding, 'fingerprint'>[], allow: readonly string[]): Diagnostic[] {
+function allowDiagnostics(
+  findings: readonly Omit<Finding, 'fingerprint'>[],
+  hits: readonly Hit[],
+  allow: readonly string[]
+): Diagnostic[] {
+  // How each matched name is quoted, so the note and the finding agree.
+  const quotedNames = new Map(hits.map((hit) => [hit.name, quotedHitName(hit)]));
   const names = new Set<string>();
   for (const finding of findings) {
     const pypi = String(finding.details?.denyEntry ?? '').startsWith(DENY_PYPI_PREFIX);
@@ -703,7 +751,7 @@ function allowDiagnostics(findings: readonly Omit<Finding, 'fingerprint'>[], all
   }
   return [...names].sort().map((name) => ({
     code: DENY_OVERRIDES_ALLOW,
-    message: `"${name}" is on both the deny list and the allow list; allow never clears a denied-package finding, so the ban stands`,
+    message: `${quotedNames.get(name) ?? quoted('npm-name', name)} is on both the deny list and the allow list; allow never clears a denied-package finding, so the ban stands`,
   }));
 }
 
@@ -827,7 +875,7 @@ export function denyFindings(ctx: CheckContext, options: DenyRunOptions = {}): O
         origin: 'lockfile',
         lockfilePath: lockfile.path,
         entryKey: entry.name,
-        location: `${lockfile.path}${entry.version === null ? '' : `, version ${entry.version}`}`,
+        ...lockfileLocation(lockfile.path, null, entry.version),
         added: pythonAdded.has(normalizePypiName(entry.name)),
         source: { kind: 'lockfile' },
       });
@@ -846,7 +894,7 @@ export function denyFindings(ctx: CheckContext, options: DenyRunOptions = {}): O
     }
   }
   const findings = findingsOf(hits, ctx.delta.hasComparisonBase, false);
-  ctx.diagnostics.push(...allowDiagnostics(findings, ctx.config.allow));
+  ctx.diagnostics.push(...allowDiagnostics(findings, hits, ctx.config.allow));
   const unread = unreadEntriesDiagnostic(judged);
   if (unread !== null) {
     ctx.diagnostics.push(unread);
@@ -874,12 +922,13 @@ export function denyCheckSingle(name: string, ctx: CheckContext, options: DenyRu
     origin: 'manifest',
     manifestPath: 'package.json',
     location: 'asked about by name',
+    shownLocation: 'asked about by name',
     added: false,
     source: { kind: 'none' },
   };
   const hits = matchers.map((matcher) => hitOf(matcher, item, false)).filter((hit): hit is Hit => hit !== null);
   const findings = findingsOf(hits, false, true);
-  ctx.diagnostics.push(...allowDiagnostics(findings, ctx.config.allow));
+  ctx.diagnostics.push(...allowDiagnostics(findings, hits, ctx.config.allow));
   return findings;
 }
 

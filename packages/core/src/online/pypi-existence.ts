@@ -32,6 +32,7 @@ import type { PypiCandidate } from '../checks/candidates.js';
 import type { CheckContext } from '../checks/types.js';
 import { pypiDisplayName } from '../python-names.js';
 import type { IndexSkip, PythonIndexRule } from '../python-sources.js';
+import { boundedErrorText, quoted, shown } from '../quoting.js';
 import type { Diagnostic, Finding } from '../types.js';
 import type { OnlineDeadline } from './deadline.js';
 import { ONLINE_DEADLINE_CODE, deadlineDiagnosticMessage } from './deadline.js';
@@ -76,16 +77,17 @@ export function pypiLookupOrder(candidates: readonly PypiCandidate[]): PypiCandi
 }
 
 function nameList(names: readonly string[]): string {
-  if (names.length <= MAX_LISTED_NAMES) {
-    return names.join(', ');
-  }
-  return `${names.slice(0, MAX_LISTED_NAMES).join(', ')} and ${names.length - MAX_LISTED_NAMES} more`;
+  const listed = names
+    .slice(0, MAX_LISTED_NAMES)
+    .map((name) => shown('python-name', name))
+    .join(', ');
+  return names.length <= MAX_LISTED_NAMES ? listed : `${listed} and ${names.length - MAX_LISTED_NAMES} more`;
 }
 
 function absentMessage(candidate: PypiCandidate): string {
   return (
     `${pypiDisplayName(candidate.written, candidate.name)} does not exist on PyPI: the PyPI JSON API was ` +
-    `queried for the project "${candidate.name}" and answered 404. A name that is on no index this ` +
+    `queried for the project ${quoted('python-name', candidate.name)} and answered 404. A name that is on no index this ` +
     'repository declares cannot be installed from it, so this is a hallucinated or mistyped dependency, ' +
     'or a project PyPI has removed.'
   );
@@ -237,11 +239,12 @@ export async function checkPypiExistence(
   // count, the first names and the first reason.
   if (unreachable.length > 0) {
     const first = unreachable[0];
+    const reason = first === undefined ? 'unknown' : boundedErrorText('python-name', first.reason, [first.name]);
     diagnostics.push({
       code: 'online-check-unreachable',
       message:
         `${PYPI_CHECK_LABEL}: could not get an answer from PyPI for ${unreachable.length} name(s) ` +
-        `(${nameList(unreachable.map((entry) => entry.name))}); the first failure was: ${first?.reason ?? 'unknown'}. ` +
+        `(${nameList(unreachable.map((entry) => entry.name))}); the first failure was: ${reason}. ` +
         'Those names were not checked for existence',
     });
   }
@@ -260,7 +263,7 @@ export async function checkPypiExistence(
       code: PYPI_PRIVATE_INDEX_SKIPPED,
       message:
         `${skip.declaredIn}: ${count} Python name(s) not checked for existence on PyPI, because ${skip.declaredIn} ` +
-        `declares the package index ${skip.origin} (${skip.option}). This is a coverage gap, not a safety ` +
+        `declares the package index ${shown('index-origin', skip.origin)} (${skip.option}). This is a coverage gap, not a safety ` +
         `property${exposure}`,
     });
   }

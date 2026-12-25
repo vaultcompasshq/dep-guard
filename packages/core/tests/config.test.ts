@@ -536,6 +536,14 @@ describe('loadConfig deny', () => {
     }
   });
 
+  // The text report removes these four when it prints a reason; a config that
+  // carries one stays valid, and the reason is kept as written.
+  test('a reason with U+2028, U+2029, U+061C or an inner U+FEFF is accepted as written', () => {
+    for (const reason of ['a\u2028b', 'a\u2029b', 'a\u061cb', 'a\ufeffb']) {
+      expect(loadConfig(denyConfig([{ name: 'event-stream', reason }])).deny?.[0].reason).toBe(reason);
+    }
+  });
+
   test('an unknown entry field is refused, including expires', () => {
     expect(refusal([{ name: 'event-stream', reason: 'r', expires: '2027-01-01' }])).toMatch(/"expires"/);
     expect(refusal([{ name: 'event-stream', reason: 'r', version: '1.0.0' }])).toMatch(/"version"/);

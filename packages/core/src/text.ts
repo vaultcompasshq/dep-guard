@@ -6,15 +6,16 @@ export function withoutByteOrderMark(content: string): string {
 }
 
 // Every C0 and C1 control character (the ESC that starts an ANSI sequence
-// included), the Unicode bidi controls (U+202A-202E, U+2066-2069) and the
-// zero-width characters (U+200B-200F). A package name or a config value
+// included), the Unicode line and paragraph separators (U+2028, U+2029),
+// the bidi controls (U+061C, U+202A-202E, U+2066-2069) and the zero-width
+// characters (U+200B-200F, U+FEFF). A package name or a config value
 // carrying a right-to-left override can make its own tail render reversed
 // in a terminal, the trojan-source trick a security tool's own report must
-// not become a vector for. One definition, read by the text renderer (which
-// strips these) and by config validation (which refuses a deny reason that
-// carries any of them), so the two cannot disagree about the set.
+// not become a vector for. This is the set the text report removes, and the
+// one a printed path may not carry (quoting.ts). Config validation reads
+// REFUSED_CHARS below, which differs from it on purpose.
 export const CONTROL_CHARS = new RegExp(
-  '[\\u0000-\\u001F\\u007F-\\u009F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069]',
+  '[\\u0000-\\u001F\\u007F-\\u009F\\u061C\\u200B-\\u200F\\u2028-\\u202E\\u2066-\\u2069\\uFEFF]',
   'g'
 );
 
@@ -25,9 +26,19 @@ export function sanitizeText(input: string): string {
   return input.replace(/\r\n|\r|\n/g, ' ').replace(CONTROL_CHARS, '');
 }
 
-// Whether a string carries any character in CONTROL_CHARS. A fresh pattern
-// each call, since the shared one is global and test() on a global pattern
-// keeps state between calls.
+// CONTROL_CHARS without U+061C, U+2028, U+2029 and U+FEFF: what makes a deny
+// reason invalid (config.ts). The two sets differ on purpose. Changing this
+// one changes which configs load, and so an exit code; changing the one
+// above changes only how text prints.
+const REFUSED_CHARS = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/;
+
 export function hasControlCharacter(input: string): boolean {
+  return REFUSED_CHARS.test(input);
+}
+
+// Whether sanitizeText would change a string. A fresh pattern each call,
+// since the shared one is global and test() on a global pattern keeps state
+// between calls.
+export function hasStrippedCharacter(input: string): boolean {
   return new RegExp(CONTROL_CHARS.source).test(input);
 }

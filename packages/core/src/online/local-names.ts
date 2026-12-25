@@ -66,6 +66,7 @@ import type { ParsedManifest } from '../manifest.js';
 import type { PythonLockfile } from '../python-types.js';
 import { isPypiOrigin } from '../python-index.js';
 import { judgedPythonControls, PythonIndexRule } from '../python-sources.js';
+import { quoted, quotedNpmName, shown } from '../quoting.js';
 import type { Diagnostic } from '../types.js';
 import type { OnlineStep, UncheckedReason, UncheckedSink } from './unchecked.js';
 
@@ -247,7 +248,7 @@ export function pypiLocalReason(ctx: CheckContext, candidate: PypiCandidate): st
     return known;
   }
   if (candidate.recordedOrigin !== null && !isPypiOrigin(candidate.recordedOrigin)) {
-    return `recorded from ${candidate.recordedOrigin} by ${candidate.lockfilePath ?? candidate.anchorPath}`;
+    return `recorded from ${shown('index-origin', candidate.recordedOrigin)} by ${candidate.lockfilePath ?? candidate.anchorPath}`;
   }
   const rule = judgedIndexOf(ctx);
   if (rule === null) {
@@ -255,7 +256,7 @@ export function pypiLocalReason(ctx: CheckContext, candidate: PypiCandidate): st
   }
   const skip = candidate.source === 'manifest' ? rule.skipFor(candidate.anchorPath, candidate.name) : null;
   if (skip !== null) {
-    return `${skip.declaredIn} declares the package index ${skip.origin} (${skip.option})`;
+    return `${skip.declaredIn} declares the package index ${shown('index-origin', skip.origin)} (${skip.option})`;
   }
   return null;
 }
@@ -389,8 +390,9 @@ export function withholdLocalName(
     reason === 'local-name-unconfirmed'
       ? '; nothing the run trusts confirms it local for this check, so the run cannot pass'
       : '';
+  const quotedName = ecosystem === 'pypi' ? quoted('python-name', name) : quotedNpmName(ctx.delta, name);
   const message =
-    `${step}: "${name}" is defined in this repository (${why}), so it was not sent to ${TARGET[ecosystem]}; ` +
+    `${step}: ${quotedName} is defined in this repository (${why}), so it was not sent to ${TARGET[ecosystem]}; ` +
     `it was not checked online${trust}`;
   if (diagnostics.some((entry) => entry.code === ONLINE_LOCAL_NAME_NOT_SENT && entry.message === message)) {
     return;

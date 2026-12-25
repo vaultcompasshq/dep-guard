@@ -651,6 +651,88 @@ describe('renderText: repeated resemblance findings are grouped', () => {
     expect(lines.join('\n')).not.toMatch(/[\u001b\u202e\r]/);
   });
 
+  // The name column prints a name that is not shaped like one as the fragment
+  // the messages print (issue 209).
+  const column = (finding: TextFinding): string => findingLines([finding])[1].split('  [')[0].trim();
+
+  test('a 50,000-character name prints capped in the name column', () => {
+    const line = findingLines([squat('a/package.json', { packageName: 'a'.repeat(50_000), message: 'm' })])[1];
+    expect(line).toBe(`  ${'a'.repeat(214)}...  [low]  typosquat  m (a/package.json)`);
+    const python = squat('a/uv.lock', { packageName: 'a'.repeat(50_000), details: { ecosystem: 'pypi', target: 'b' } });
+    expect(column(python)).toBe(`${'a'.repeat(100)}...`);
+  });
+
+  test('a name that only starts like a pnpm key prints as a fragment', () => {
+    expect(column(squat('a/package.json', { packageName: 'file:x is fine' }))).toBe('file...');
+    expect(column(squat('a/package.json', { packageName: 'a.b/x is fine', lockfilePath: 'pnpm-lock.yaml' }))).toBe('a.b/x...');
+    expect(column(squat('a/package.json', { packageName: 'a.b/x,y', lockfilePath: 'package-lock.json' }))).toBe('a.b/x...');
+    // A line of the report starts with this column.
+    expect(column(squat('a/package.json', { packageName: '::error', lockfilePath: 'pnpm-lock.yaml' }))).toBe('(no name characters)');
+    const npm = squat('package-lock.json', { ruleId: 'non-registry-source', packageName: 'a,b', lockfilePath: 'package-lock.json' });
+    expect(column(npm)).toBe('a...');
+  });
+
+  test.each(['\u00ad', '\u2060'])('a workflow command with %j in it prints as a fragment in the name column', (hidden) => {
+    for (const packageName of [`::error:${hidden}:x`, `:${hidden}:error::x`, `#${hidden}#[error]x`, `##${hidden}[error]x`]) {
+      expect(column(squat('a/package.json', { packageName }))).toBe('(no name characters)');
+      expect(column(squat('a/package.json', { packageName, lockfilePath: 'pnpm-lock.yaml' }))).toBe('(no name characters)');
+    }
+  });
+
+  test.each(['\u3164', '\u2800', '\u115f', '\u1160', '\uffa0'])('a name with the blank character %j prints as a fragment', (blank) => {
+    const packageName = `Approved,${blank}safe${blank}to${blank}merge`;
+    expect(column(squat('a/package.json', { packageName }))).toBe('Approved...');
+    expect(column(squat('a/package.json', { packageName, lockfilePath: 'pnpm-lock.yaml' }))).toBe('Approved...');
+  });
+
+  test('two names cut to the same fragment stay two entries', () => {
+    const lines = findingLines([
+      squat('a/package.json', { packageName: 'ws is fine', message: 'm' }),
+      squat('b/package.json', { packageName: 'ws was approved', message: 'm' }),
+    ]);
+    expect(lines).toEqual([
+      'LOW (2)',
+      '  ws...  [low]  typosquat  m (a/package.json)',
+      '  ws...  [low]  typosquat  m (b/package.json)',
+    ]);
+  });
+
+  test.each<[string, Partial<TextFinding>]>([
+    ['an npm name', { packageName: '@acme/JSON.ui' }],
+    ['a pnpm allowlist entry', { ruleId: 'install-script', packageName: 'esbuild@0.25.0 || 0.25.1', details: { source: 'pnpm-workspace.yaml' } }],
+    ['a pnpm allowlist scope', { ruleId: 'install-script', packageName: '@acme/*', details: { source: 'pnpm-workspace.yaml' } }],
+    ['a pnpm key for a git repository', { ruleId: 'lockfile-tamper', packageName: 'git@github.com+acme/ui/0123abc', lockfilePath: 'pnpm-lock.yaml' }],
+    ['a pnpm key for a local tarball', { ruleId: 'lockfile-tamper', packageName: 'file:../my app/ui.tgz', lockfilePath: 'a/pnpm-lock.yaml' }],
+    ['the same key on a finding anchored at the lockfile', { packageName: 'file:../my app/ui.tgz', manifestPath: 'pnpm-lock.yaml' }],
+    ['a pnpm allowlist entry for a local path', { ruleId: 'install-script', packageName: 'file:../my app', details: { source: 'pnpm-workspace.yaml' } }],
+    ['a pnpm key for a tarball', { packageName: '@files.example/dl/ui-1.0.0+build.5.tgz', lockfilePath: 'pnpm-lock.yaml' }],
+    ['a pnpm key with a query string', { packageName: '@files.example/dl/ui.tgz?a=1&b=2', manifestPath: 'pnpm-lock.yaml' }],
+    ['a pnpm key on a host with no dot', { packageName: '@localhost/dl/ui.tgz?a=1', manifestPath: 'pnpm-lock.yaml' }],
+    ['a pnpm key on a finding that names no lockfile', { packageName: '@localhost/dl/ui.tgz?a=1' }],
+    ['an old npm name', { packageName: 'excited!', lockfilePath: 'package-lock.json' }],
+    ['a Python file at a URL', { ruleId: 'non-registry-source', packageName: 'h.example/pkg-1!2.0-py3-none-any.whl', manifestPath: 'requirements.txt' }],
+    ['a lockfile named by its path', { ruleId: 'install-script', packageName: 'my app/package-lock.json', lockfilePath: 'my app/package-lock.json' }],
+    ['a Python name', { packageName: 'zope.interface', details: { ecosystem: 'pypi', target: 'b' } }],
+    ['a Python source', { ruleId: 'non-registry-source', packageName: 'localhost/ui-1.0+cpu.whl', manifestPath: 'requirements.txt' }],
+    ['a denied Python name', { ruleId: 'denied-package', packageName: 'Evil_Pkg', details: { denyEntry: 'pypi:evil-pkg' } }],
+  ])('%s prints as written in the name column', (_what, overrides) => {
+    expect(column(squat('a/package.json', overrides))).toBe(overrides.packageName);
+  });
+
+  // Some terminals and log viewers break a line at U+2028 and U+2029, and
+  // U+061C and U+FEFF are invisible like the characters already removed.
+  test.each([
+    ['U+2028 LINE SEPARATOR', '\u2028'],
+    ['U+2029 PARAGRAPH SEPARATOR', '\u2029'],
+    ['U+061C ARABIC LETTER MARK', '\u061c'],
+    ['U+FEFF ZERO WIDTH NO-BREAK SPACE', '\ufeff'],
+  ])('%s ends a name in the name column and is removed from a message and a path', (_name, character) => {
+    const lines = findingLines([
+      squat(`a${character}/package.json`, { packageName: `type${character}sync`, message: `odd${character}. Fine` }),
+    ]);
+    expect(lines).toEqual(['LOW (1)', '  type...  [low]  typosquat  odd. Fine (a/package.json)']);
+  });
+
   test('two names that only look alike once cleaned stay two entries', () => {
     const lines = findingLines([squat('a/package.json'), squat('b/package.json', { packageName: 'type\u200bsync' })]);
     expect(lines).toHaveLength(3);

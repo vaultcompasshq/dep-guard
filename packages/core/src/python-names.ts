@@ -11,6 +11,8 @@
 // a file the change under review wrote, and typosquat.ts already treats
 // every such name as attacker-controlled input.
 
+import { quoted } from './quoting.js';
+
 function isAsciiAlphanumeric(code: number): boolean {
   return (
     (code >= 0x30 && code <= 0x39) || // 0-9
@@ -68,10 +70,12 @@ export function normalizePypiName(name: string): string {
 
 /**
  * The name as a reader should see it: as written, with the PyPI project it
- * resolves to added once when the two differ.
+ * resolves to added once when the two differ. Both go through the rule every
+ * message quotes a name by (quoting.ts).
  */
 export function pypiDisplayName(written: string, normalised: string): string {
-  return written === normalised ? `"${written}"` : `"${written}" (PyPI project "${normalised}")`;
+  const name = quoted('python-name', written);
+  return written === normalised ? name : `${name} (PyPI project ${quoted('python-name', normalised)})`;
 }
 
 const MAX_FRAGMENT_LENGTH = 100;

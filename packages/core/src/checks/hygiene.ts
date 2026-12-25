@@ -1,6 +1,7 @@
-import type { DepChange } from '../delta.js';
+import type { DepChange, DependencyDelta } from '../delta.js';
 import { versionRangeOf } from '../delta.js';
 import type { DepType } from '../manifest.js';
+import { quoted, quotedNpmName, shown } from '../quoting.js';
 import type { Finding, Severity } from '../types.js';
 import { allowClears } from './allow.js';
 import type { Check } from './types.js';
@@ -204,8 +205,8 @@ function resolutionClause(change: DepChange): string | null {
   }
   const file = change.lockfilePath ?? 'the lockfile';
   if (before.version !== after.version) {
-    const from = before.version ?? 'no recorded version';
-    const to = after.version ?? 'no recorded version';
+    const from = before.version === undefined ? 'no recorded version' : shown('version', before.version);
+    const to = after.version === undefined ? 'no recorded version' : shown('version', after.version);
     return `${file} resolved it from ${from} to ${to}`;
   }
   const integrity = integrityFact(before.integrity, after.integrity);
@@ -233,9 +234,9 @@ function resolutionClause(change: DepChange): string | null {
   return sentence;
 }
 
-function hygieneMessage(change: DepChange): string {
-  const shown = change.specifier === '' ? '(empty)' : change.specifier;
-  const base = `"${change.registryName}" is specified as "${shown}", which pins no version at all.`;
+function hygieneMessage(change: DepChange, delta: DependencyDelta): string {
+  const specifier = change.specifier === '' ? '"(empty)"' : quoted('specifier', change.specifier);
+  const base = `${quotedNpmName(delta, change.registryName)} is specified as ${specifier}, which pins no version at all.`;
   if (change.specifierHeld !== true || change.kind !== 'changed') {
     return base;
   }
@@ -301,7 +302,7 @@ export const hygieneCheck: Check = (ctx) => {
       const keptDeclaredSeverity = SEVERITY_BY_DEP_TYPE[keptDepType] as Severity;
       if (SEVERITY_RANK[declaredSeverity] > SEVERITY_RANK[keptDeclaredSeverity]) {
         kept.severity = severity;
-        kept.message = hygieneMessage(change);
+        kept.message = hygieneMessage(change, delta);
         const details = kept.details as Record<string, unknown>;
         details.depType = change.depType;
         details.specifier = change.specifier;
@@ -315,7 +316,7 @@ export const hygieneCheck: Check = (ctx) => {
       ruleId: 'version-hygiene',
       severity,
       packageName: change.registryName,
-      message: hygieneMessage(change),
+      message: hygieneMessage(change, delta),
       manifestPath: change.manifestPath,
       // depType is here because the severity is decided by it, and without
       // it a reader cannot tell why one wildcard reported low and another

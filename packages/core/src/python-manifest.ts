@@ -2,6 +2,7 @@ import { parse as parseToml } from 'smol-toml';
 import type { DepType, ManifestDep, ParsedManifest } from './manifest.js';
 import { normalizeIndexOrigin } from './python-index.js';
 import { invalidNameFragment, isValidPythonName, normalizePypiName } from './python-names.js';
+import { quoted } from './quoting.js';
 import { parseRequirementsOptions } from './python-options.js';
 import { classifyRequirement, isPipUrl, urlDependencyName, urlProtocol } from './python-requirement.js';
 import {
@@ -553,7 +554,7 @@ function poetryDeps(
       }
       const record = asRecord(item);
       if (record === null) {
-        throw new DepGuardError(`${filePath}: [tool.poetry] dependency "${name}" could not be read`, 'manifest-parse');
+        throw new DepGuardError(`${filePath}: [tool.poetry] dependency ${quoted('python-name', name)} could not be read`, 'manifest-parse');
       }
       if (typeof record.git === 'string') {
         const ref = [record.rev, record.tag, record.branch].find((entry) => typeof entry === 'string' && entry !== '');

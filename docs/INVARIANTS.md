@@ -6209,6 +6209,36 @@ narrow class to medium, which the default `failOn` blocks (`isBlocking` in
   The `manifest-alias-empty` note prints the key, and the specifier after
   `npm:`, the way the manifest reader's own notes do (`npmNameFragment` in
   `manifest.ts`), and is still raised.
+- **The other values a message quotes (issue 209).** `quoting.ts` decides how
+  a finding message or a diagnostic prints a package name, a scope, a
+  lockfile key, a specifier, a version, a URL origin, a package index, a
+  `packageManager` value or a workspace pattern taken from a manifest or a
+  lockfile. `isWellShaped` holds one rule and one length cap per kind
+  (`QuotedKind`). A package name is held to the npm or Python name shape.
+  Every other value prints as written when it is one line, within its cap,
+  with none of the characters `sanitizeText` removes and no workflow command
+  marker; in the kinds that are not paths, the `](` of a markdown link is
+  refused as well. No grammar is held against it, because package managers
+  accept more forms than one here would, so a version, a specifier or a path
+  can still read as a phrase. A pnpm key that stands in for a name follows
+  this looser rule, with no blank character in it unless it is a local path
+  (`file:../my app/ui.tgz`). What does not print as written prints as the
+  fragment `npmNameFragment` or `invalidNameFragment` gives, followed by "(not
+  shaped like an npm package name)" or the same words for its kind. A registry
+  error's text names the URL it asked, so `boundedErrorText` does the same to
+  the name inside it. A new message that prints such a value goes through this
+  file and gets a row in `quoting-sites.ts`. The text report's name column
+  prints a finding's name by `shownPackageName`. It is not told what kind of
+  name it prints, and when it cannot tell it falls back to the rule for a
+  pnpm key with no blank character. Repeated entries are still grouped by the
+  raw name. In JSON and SARIF, `packageName` and `details` are the raw
+  values: they are fingerprint inputs, or data for a consumer. Repository
+  paths (`manifestPath`, `lockfilePath`) are outside this rule and print as
+  before. Tests: `bounded quoting: every site that prints a manifest or
+  lockfile value`, `bounded quoting: the fingerprint of a finding on a hostile
+  value` and `quoting: what counts as well shaped` in
+  `bounded-quoting.test.ts`, and `two names cut to the same fragment stay two
+  entries` in `output-text.test.ts`.
 - **Online.** `isOfflineResemblanceSeverity` in `online/asymmetry.ts` is the
   one statement of which typosquat severities the asymmetry step may raise
   to high (low and medium), read by its three filters and by the budget gate
@@ -6465,9 +6495,11 @@ The text report prints such a repeat as one entry. Nothing else does.
   a resemblance only. dep-guard has no usage data for this name offline."
   It is in the finding's message, so all three formats carry it. No medium
   or critical message has it. When `applyTyposquatAsymmetry` writes the
-  registry's answer into a finding it takes out the second sentence
-  (`NO_USAGE_DATA_SENTENCE`), which would contradict it, and out of one it
-  raises to high the first as well (`RESEMBLANCE_ONLY_SENTENCE`). A finding
+  registry's answer into a finding it takes out the second sentence, which
+  would contradict it, and out of one it raises to high the first as well.
+  Both write the end of the message from `resemblanceEnding`
+  (`checks/typosquat.ts`), and the step replaces only that ending, so the
+  same words inside a quoted name are never the ones it takes out. A finding
   the registry gave no answer for keeps both. The message does not enter
   the fingerprint.
 
@@ -6482,5 +6514,6 @@ every fingerprint stay per manifest` in `cli.test.ts`, whose fingerprints were
 recorded before the change; `a medium slip does not call itself a resemblance
 only` in `typosquat-top-name-slip.test.ts`; `a finding left at low keeps "a
 resemblance only" and drops "no usage data"; one raised to high drops both`
-in `online-asymmetry.test.ts`; `flask declared and flaks added` in
+and `holding the two sentences prints whole, raised or left at low` in
+`online-asymmetry.test.ts`; `flask declared and flaks added` in
 `scan-pypi.test.ts`.
