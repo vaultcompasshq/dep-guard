@@ -139,6 +139,44 @@ describe('the path of a --trust-base run', () => {
   }, TIMEOUT);
 });
 
+describe('names that are not valid UTF-8', () => {
+  /** Stages raw names, given with octal escapes, without a file on disk. */
+  const stage = (dir: string, entries: Array<[Buffer, string]>): void => {
+    for (const [name, body] of entries) {
+      const id = git(dir, ['hash-object', '-w', '--stdin'], body);
+      git(dir, ['update-index', '-z', '--index-info'], Buffer.concat([Buffer.from('100644 ' + id + '\t'), name, Buffer.from('\0')]));
+    }
+  };
+  const raw = (before: string, byte: number, after: string): Buffer =>
+    Buffer.concat([Buffer.from(before), Buffer.from([byte]), Buffer.from(after)]);
+
+  test('two manifests that would read as one name are exit 2, in every mode', async () => {
+    const { dir, base } = initRepo({ 'package.json': CLEAN });
+    stage(dir, [[raw('a', 0xf1, '/package.json'), RISKY], [raw('a', 0xf2, '/package.json'), CLEAN]]);
+    const says = '"a\\xf1/package.json"';
+    expectStopped(await run(dir, ['scan', '.', '--staged', ...OUT]), says);
+    git(dir, ['commit', '-q', '-m', 'names']);
+    expectStopped(await run(dir, ['scan', '.', ...OUT]), says);
+    expectStopped(await run(dir, ['scan', '.', '--base', base, ...OUT]), says);
+    expectStopped(await run(dir, ['scan', '.', ...trusted(base)]), says);
+    // On the base side as well.
+    const named = git(dir, ['rev-parse', 'HEAD']);
+    git(dir, ['rm', '-q', '-r', '--cached', '.']);
+    writeAt(dir, 'package.json', CLEAN);
+    writeAt(dir, 'more.txt', 'x\n');
+    commitAll(dir, 'names gone');
+    expectStopped(await run(dir, ['scan', '.', ...trusted(named)]), says);
+  }, TIMEOUT);
+
+  test('a name of a file dep-guard never reads changes nothing', async () => {
+    const { dir, base } = initRepo({ 'package.json': CLEAN });
+    stage(dir, [[raw('logo', 0xf1, '.png'), 'x'], [raw('logo', 0xf2, '.png'), 'y']]);
+    expect((await run(dir, ['scan', '.', '--staged', ...OUT])).code).toBe(0);
+    git(dir, ['commit', '-q', '-m', 'names']);
+    expect((await run(dir, ['scan', '.', ...trusted(base)])).code).toBe(0);
+  }, TIMEOUT);
+});
+
 describe('a shallow clone', () => {
   test('gives the same answer for a base it has, and exit 2 for one it does not', async () => {
     const { dir, base } = initRepo({ 'package.json': CLEAN });

@@ -3,7 +3,7 @@ import { lstat, readFile, readdir, readlink, realpath, stat } from 'node:fs/prom
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { namedCommit, resolveHead, type NamedCommit } from './base-ref.js';
-import { GIT_PINS, MAX_GIT_OUTPUT_BYTES, failureText, gitEnv, runGit } from './git-env.js';
+import { GIT_PINS, MAX_GIT_OUTPUT_BYTES, failureText, gitEnv, nameNotUtf8, runGit, runGitListing } from './git-env.js';
 import { MissingPackagesMapError, parseNpmLockfile } from './lockfiles/npm.js';
 import { parseOnlyBuilt, parsePnpmLockfile, resolvePnpmRelativeTarballs } from './lockfiles/pnpm.js';
 import type { ParsedLockfile } from './lockfiles/types.js';
@@ -496,7 +496,11 @@ async function loadGitListing(
   args: string[],
   shape: 'tree' | 'index'
 ): Promise<GitListingResult> {
-  const stdout = await gitOrThrow(root, args);
+  const run = await runGitListing(root, args);
+  if (!run.ok) {
+    throw new DepGuardError(`git ${args.join(' ')}: ${truncate(run.failure)}`, 'git-error');
+  }
+  const stdout = run.stdout;
   const files: GitListing = new Map();
   const objectIds = new Map<string, string>();
   const symlinks = new Set<string>();
@@ -899,11 +903,20 @@ async function createWorkingTreeSource(
 // repository the same answer is a directory walk that does not enter
 // node_modules or .git and does not follow symlinks.
 async function listWorkingTreeFiles(root: string): Promise<string[]> {
-  const listed = await runGit(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (listed.ok) {
     return listed.stdout.split('\0').filter((entry) => entry !== '');
   }
   return walkFiles(root);
+}
+
+async function isOnDisk(file: string): Promise<boolean> {
+  try {
+    await lstat(file);
+    return true;
+  } catch (err) {
+    return !isMissingPathError(err);
+  }
 }
 
 // `unreadable`, when given, collects every directory the walk could not
@@ -923,6 +936,11 @@ async function walkFiles(root: string, dir = '', unreadable?: string[], symlinks
       continue;
     }
     const relPath = dir === '' ? entry.name : `${dir}/${entry.name}`;
+    // The replacement character stands for bytes that are not UTF-8, unless a
+    // file really has it in its name.
+    if (entry.name.includes('\u{FFFD}') && !(await isOnDisk(path.join(root, relPath)))) {
+      throw nameNotUtf8(relPath);
+    }
     if (entry.isSymbolicLink()) {
       symlinks?.push(relPath);
       continue;
@@ -955,7 +973,7 @@ async function workingTreeLockfileInventory(
   root: string
 ): Promise<Array<{ path: string; blobId: string | null }>> {
   const candidates = new Set<string>(LOCKFILE_FILE_NAMES);
-  const tracked = await runGit(root, ['ls-files', '-z', '--cached']);
+  const tracked = await runGitListing(root, ['ls-files', '-z', '--cached']);
   if (tracked.ok) {
     for (const entry of tracked.stdout.split('\0')) {
       if (entry !== '' && isLockfileName(entry)) {
@@ -4637,7 +4655,7 @@ export async function listLocalNameManifests(root: string): Promise<LocalNameLis
   // (listWorkingTreeFiles): tracked files, plus untracked files git does
   // not ignore, so a setup.py nobody has added yet is read just as an
   // untracked pyproject.toml under the scan prefix already was.
-  const listed = await runGit(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   let relPaths: string[];
   if (listed.ok) {
     relPaths = listed.stdout.split('\0');

@@ -48,10 +48,15 @@ export function gitEnv(): NodeJS.ProcessEnv {
 // `status` is git's exit code, or null when git did not run or was killed.
 export type GitRun = { ok: true; stdout: string } | { ok: false; status: number | null; failure: string };
 
-export function failureText(err: unknown): string {
+function stderrOf(err: unknown): string {
   const stderr = typeof err === 'object' && err !== null ? (err as { stderr?: unknown }).stderr : undefined;
-  if (typeof stderr === 'string' && stderr.trim() !== '') {
-    return stderr.trim();
+  return typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : '';
+}
+
+export function failureText(err: unknown): string {
+  const stderr = stderrOf(err).trim();
+  if (stderr !== '') {
+    return stderr;
   }
   return err instanceof Error ? err.message : String(err);
 }
@@ -133,12 +138,12 @@ function refuseCommittedRepository(dir: string): void {
 // A failed call as a GitRun, except git's own refusal of such a directory:
 // that is never "not a repository", which a full scan is allowed to be. The
 // setting's name is in the message whatever the language.
-function failedRun(cwd: string, err: unknown): GitRun {
+function failedRun(cwd: string, err: unknown): Extract<GitRun, { ok: false }> {
   // stderr only: the error's own message repeats the command line, pins and all.
-  const { code, status, stderr } = err as { code?: unknown; status?: unknown; stderr?: unknown };
-  if (typeof stderr === 'string' && stderr.includes('safe.bareRepository')) {
+  if (stderrOf(err).includes('safe.bareRepository')) {
     throw committedRepository(cwd);
   }
+  const { code, status } = err as { code?: unknown; status?: unknown };
   return { ok: false, status: typeof code === 'number' ? code : typeof status === 'number' ? status : null, failure: failureText(err) };
 }
 
@@ -162,12 +167,20 @@ export function runGitSync(cwd: string, args: readonly string[]): GitRun {
 
 // git is always started with an argument array, never through a shell.
 export async function runGit(cwd: string, args: readonly string[]): Promise<GitRun> {
+  const run = await runGitBytes(cwd, args);
+  return run.ok ? { ok: true, stdout: run.stdout.toString('utf8') } : run;
+}
+
+async function runGitBytes(
+  cwd: string,
+  args: readonly string[]
+): Promise<{ ok: true; stdout: Buffer } | Extract<GitRun, { ok: false }>> {
   refuseCommittedRepository(cwd);
   try {
     const { stdout } = await execFileAsync('git', [...GIT_PINS, ...args], {
       cwd,
       env: gitEnv(),
-      encoding: 'utf8',
+      encoding: 'buffer',
       maxBuffer: MAX_GIT_OUTPUT_BYTES,
       windowsHide: true,
     });
@@ -175,4 +188,46 @@ export async function runGit(cwd: string, args: readonly string[]): Promise<GitR
   } catch (err) {
     return failedRun(cwd, err);
   }
+}
+
+// File names dep-guard may open: every manifest, lockfile and settings file it
+// knows, and what a requirements file can include.
+const READABLE_NAME = /(?:\.(?:json|ya?ml|toml|txt|in|cfg|py|lock|lockb|mod)|Pipfile|\.npmrc)$/i;
+
+// Bytes that are not UTF-8 become a replacement character in a string, so two
+// names can become one and a file on disk cannot be found by its name.
+function isUtf8(bytes: Buffer): boolean {
+  return Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes);
+}
+
+export function nameNotUtf8(shown: string): DepGuardError {
+  return new DepGuardError(
+    `"${shown}" is a file name that is not valid UTF-8, so dep-guard cannot tell it from another name. ` +
+      'Rename the file. Nothing was checked.',
+    'git-error'
+  );
+}
+
+/**
+ * runGit for a -z listing of file names. A file dep-guard may read whose name
+ * is not valid UTF-8 throws, with the bytes escaped. Any other such name is
+ * left as it decodes: nothing is read by it.
+ */
+export async function runGitListing(cwd: string, args: readonly string[]): Promise<GitRun> {
+  const run = await runGitBytes(cwd, args);
+  if (!run.ok) {
+    return run;
+  }
+  if (!isUtf8(run.stdout)) {
+    // latin1 keeps one character for each byte.
+    for (const entry of run.stdout.toString('latin1').split('\0')) {
+      const name = entry.slice(entry.indexOf('\t') + 1);
+      if (READABLE_NAME.test(name) && !isUtf8(Buffer.from(name, 'latin1'))) {
+        throw nameNotUtf8(
+          name.replace(/[^\x20-\x7e]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+        );
+      }
+    }
+  }
+  return { ok: true, stdout: run.stdout.toString('utf8') };
 }

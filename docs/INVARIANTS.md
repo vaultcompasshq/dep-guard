@@ -5993,6 +5993,18 @@ merge bases or a shallow clone cannot make a change look smaller: a commit
 that is not in the clone does not resolve, which is exit 2. Pinned by
 `packages/cli/tests/scan-path-and-names.test.ts`.
 
+## A file name that is not UTF-8 is never read as another one
+
+Names are strings here, and bytes that are not UTF-8 all decode to one
+replacement character, so two manifests could become one entry.
+`runGitListing` in `packages/core/src/git-env.ts` checks the bytes of every
+listing dep-guard reads files by, and refuses a name of a kind it may open (by
+extension) that is not valid UTF-8: `git-error`, exit 2, with the bytes
+escaped. A name of any other kind is left alone, since nothing is read by it.
+The directory walk outside a repository refuses any such name it meets.
+Pinned by `packages/cli/tests/scan-path-and-names.test.ts`; the walk has no
+test, because not every disk can hold such a name.
+
 ## A pnpm entry pnpm can fetch is an entry, whatever its key or tarball spelling (2026-11-08)
 
 pnpm installs a packages entry from its resolution, and every spelling of
