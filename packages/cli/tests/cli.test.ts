@@ -1123,10 +1123,12 @@ describe('the init command, through the real binary', () => {
     // since the injected git call was not itself a write to the temp
     // directory. Reverted after confirming red.
     const gitCalls = await readGitStubCalls(stub.logPath);
+    // Each behind the pins every git call carries (git-env.ts).
+    const pins = ['core.useReplaceRefs=false', 'core.commitGraph=false', 'safe.bareRepository=explicit'].flatMap((pin) => ['-c', pin]);
     const allowedReadOnlyCalls = [
-      ['rev-parse', '--show-toplevel'],
-      ['rev-parse', '--git-dir'],
-      ['config', '--get', 'core.hooksPath'],
+      [...pins, 'rev-parse', '--show-toplevel'],
+      [...pins, 'rev-parse', '--git-dir'],
+      [...pins, 'config', '--get', 'core.hooksPath'],
     ];
     const isAllowed = (call: string[]) =>
       allowedReadOnlyCalls.some(
