@@ -196,6 +196,18 @@ Limits:
 - `merge_group` and `pull_request_review` events set no base branch, so those
   runs have no trust base unless you pass one.
 
+## The path a pull-request run is given
+
+With `--trust-base`, `scan` and `check` are exit 2 when the path they run in
+or are given has a symlink inside the repository in it, or is in a submodule
+checkout: the pull request could then decide which directory or repository is
+read. Pass the real directory, or run in a clone of the submodule's own
+repository. A symlink outside the repository, such as a linked home, is fine.
+
+The base and the head are compared tip against tip, never from a merge base,
+so a shallow clone that has both commits gives the same answer as a full one.
+A base it does not have is exit 2.
+
 ## What runs without a `--base`
 
 **Without a `--base`, every dependency reads as newly added**, because the

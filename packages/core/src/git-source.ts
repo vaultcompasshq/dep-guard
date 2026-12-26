@@ -4107,7 +4107,59 @@ async function resolveAuditRoot(repoRoot: string): Promise<string> {
 // base do, since neither mode can do anything meaningful outside one. Nor
 // can a run that names a trust base, whatever its mode.
 export async function resolveScanRoot(repoRoot: string, mode: ScanMode, trustBase?: string): Promise<string> {
-  return mode.kind === 'audit' && trustBase === undefined ? resolveAuditRoot(repoRoot) : resolveRepoRoot(repoRoot);
+  if (trustBase === undefined) {
+    return mode.kind === 'audit' ? resolveAuditRoot(repoRoot) : resolveRepoRoot(repoRoot);
+  }
+  await refuseMovedPath(repoRoot);
+  return resolveRepoRoot(repoRoot);
+}
+
+// The path as it was typed. process.cwd() has every symlink resolved; a shell
+// keeps the way it came in PWD.
+async function pathAsGiven(named: string): Promise<string> {
+  const cwd = process.cwd();
+  const shell = process.env.PWD;
+  const inside = path.relative(cwd, path.resolve(named));
+  if (!shell || !path.isAbsolute(shell) || inside.startsWith('..') || path.isAbsolute(inside)) {
+    return path.resolve(named);
+  }
+  return (await resolveOrKeep(shell)) === (await resolveOrKeep(cwd)) ? path.join(shell, inside) : path.resolve(named);
+}
+
+/**
+ * Refuses a --trust-base run whose path the change can point somewhere else.
+ *
+ * A symlink inside the repository, or a submodule, is content of the head: it
+ * decides which directory, or which repository and so which base, is read. A
+ * symlink outside any repository (a temp directory, a linked home) is not.
+ */
+async function refuseMovedPath(named: string): Promise<void> {
+  const refuse = (why: string, fix: string): DepGuardError =>
+    new DepGuardError(
+      `refusing to judge ${named} with --trust-base: ${why}, so the change being judged can decide what is read. ` +
+        `${fix} Nothing was checked.`,
+      'git-error'
+    );
+  const given = await pathAsGiven(named);
+  const { root: top } = path.parse(given);
+  let at = top;
+  for (const part of given.slice(top.length).split(path.sep).filter((segment) => segment !== '')) {
+    const parent = at;
+    at = path.join(at, part);
+    if (!(await lstat(at)).isSymbolicLink()) {
+      continue;
+    }
+    const holder = await resolveOrKeep(parent);
+    const toplevel = await runGit(holder, ['rev-parse', '--show-toplevel']);
+    if (toplevel.ok && toplevel.stdout.trim() !== '') {
+      const link = path.relative(toplevel.stdout.trim(), path.join(holder, part)).split(path.sep).join('/');
+      throw refuse(`${link} is a symlink in the repository`, 'Pass the directory it points to.');
+    }
+  }
+  const outer = (await gitOrThrow(named, ['rev-parse', '--show-superproject-working-tree'])).trim();
+  if (outer !== '') {
+    throw refuse(`it is a submodule checkout of ${outer}`, 'Run it in a clone of the submodule\'s own repository.');
+  }
 }
 
 // The directory `scan <path>` named, relative to the git root and using

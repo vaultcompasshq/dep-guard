@@ -5978,6 +5978,21 @@ submodules have a `.git` file and are read as before. Pinned by
 `packages/cli/tests/committed-repository.test.ts`; its older-git test runs
 with the first layer taken out.
 
+## A pull request does not choose where a --trust-base run reads
+
+`resolveScanRoot` in `packages/core/src/git-source.ts` refuses a `--trust-base`
+run (`git-error`, exit 2) when a component of the given path is a symlink
+inside a repository, or when the path is in a submodule checkout. Both are
+content of the head and decide which directory, or which repository's base, is
+read. The path is taken as typed: the shell's `PWD` stands for a working
+directory entered through a link. A symlink outside any repository is not
+refused, and neither is any run without a trust base.
+
+dep-guard compares two tips and never asks git for a merge base, so several
+merge bases or a shallow clone cannot make a change look smaller: a commit
+that is not in the clone does not resolve, which is exit 2. Pinned by
+`packages/cli/tests/scan-path-and-names.test.ts`.
+
 ## A pnpm entry pnpm can fetch is an entry, whatever its key or tarball spelling (2026-11-08)
 
 pnpm installs a packages entry from its resolution, and every spelling of

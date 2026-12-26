@@ -212,8 +212,8 @@ describe('a repository made of files in the checkout is never used', () => {
 });
 
 describe('real checkouts still work from a subdirectory', () => {
-  const judged = async (cwd: string, base: string, env?: NodeJS.ProcessEnv): Promise<void> => {
-    for (const flags of [[], ['--base', base], ['--base', base, '--trust-base', base]]) {
+  const judged = async (cwd: string, base: string, env?: NodeJS.ProcessEnv, trust = true): Promise<void> => {
+    for (const flags of [[], ['--base', base], ...(trust ? [['--base', base, '--trust-base', base]] : [])]) {
       const result = await run(cwd, ['scan', '.', ...flags, ...OUT], env);
       expect({ flags, code: result.code, stderr: result.stderr }).toMatchObject({ flags, code: 1 });
       expect(JSON.parse(result.stdout).findings).toHaveLength(1);
@@ -239,7 +239,8 @@ describe('real checkouts still work from a subdirectory', () => {
     const f = checkout();
     const outer = checkout();
     git(outer.dir, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', f.dir, 'vendor/app']);
-    await judged(path.join(outer.dir, 'vendor', 'app', 'sub'), f.base);
+    // --trust-base is refused there: scan-path-and-names.test.ts.
+    await judged(path.join(outer.dir, 'vendor', 'app', 'sub'), f.base, process.env, false);
   }, TIMEOUT);
 
   test('a directory with some of those names is not a repository', async () => {
