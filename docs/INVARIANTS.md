@@ -3495,13 +3495,21 @@ there is exit 2.
 - **The files compared are the ones the code reads from the trust base**:
   `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
   baseline and `.npmrc`, all at the repository root) and `loadPythonControls`
-  in `python-trust.ts` (the index lines of every Python manifest). A Python
-  manifest is compared whole, so a new dependency in one counts as a change.
-  A requirements file reached only through `-r` can have any name, so a changed
-  line with an index option counts in every file, read as text whatever the
-  attributes in the checkout say.
+  in `python-trust.ts` (every Python manifest).
+- **The first four are compared whole; a Python manifest by its rules only**:
+  the settings that say where packages come from, in order, as
+  `python_rules` in the run step prints them. Those are the index options of a
+  requirements file, the index settings and workspace of uv, the source tables
+  of Poetry, PDM and Pipenv, and the index or source one dependency is tied to.
+  A dependency's version is not among them. A file added or deleted counts only
+  when it has such a setting.
+- **A requirements file reached only through `-r` can have any name**, so a
+  changed line with an index option is looked for in every file, read as text
+  whatever the attributes in the checkout say, and that file is compared the
+  same way.
 - **Not compared, because they are content and not rules**: what a
-  `package.json`, `setup.cfg` or `setup.py` at the base declares.
+  `package.json`, `setup.cfg` or `setup.py` at the base declares, and the names,
+  versions and direct urls of a Python manifest's dependencies.
 - **An explicit `trust-base` input is passed as it is.** `--base` is still the
   base commit then, and the comparison still runs: the `--base` side's deny
   list is read too.
@@ -3509,15 +3517,26 @@ there is exit 2.
   `refuseCommittedRepository`** before its own git calls, which carry the same
   pins as dep-guard's.
 
-Known limits: an index option that continues on the next line, where only the
-continued part changed, in a file no Python name matches; and a base branch
-that moves after the checkout, which the next run sees.
+**NOT claimed**: the filter is a line scanner and no TOML or pip parser. It can
+miss:
+
+- an index option that continues on the next line, where only the continued
+  part changed, in a file no Python name matches;
+- a TOML key or table name written with an escape sequence;
+- an option with quotes around the option itself in a requirements file;
+- a file in an encoding other than UTF-8 or ASCII;
+- a base branch that moves after the checkout, which the next run sees.
+
+It can also stop a run for a change that means nothing: other quotes around the
+same value, another order of settings that do not depend on it, or a line that
+looks like an index option in a file that is no requirements file.
 
 Pinned by the block `the base commit of a pull request` in
 `scripts/tests/action-run-script.test.mjs`. Its test `compares every control
 file the code reads from the trust base` takes the names from the source and
 runs the step once for each, so it fails when the code reads a file the Action
-does not compare.
+does not compare. Its test `the declarations below are the ones the code reads`
+holds the list of settings to `python-manifest.ts` in the same way.
 
 ## The scanner is itself a control input, and comes from outside the tree
 

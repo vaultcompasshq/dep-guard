@@ -32,6 +32,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parsePythonManifest } from '../../packages/core/dist/python-manifest.js';
 import { loadAction } from '../lib/action-steps.mjs';
 import { readActionVersionDefault } from '../lib/release-kind.mjs';
 
@@ -718,6 +719,106 @@ function pythonNames() {
   );
 }
 
+// Where python-manifest.ts records a declaration of where packages come from,
+// by function: how often, and the keys that function reads off a table.
+function declarationSites() {
+  const text = readFileSync(path.join(CORE_SRC, 'python-manifest.ts'), 'utf8');
+  const sites = {};
+  for (const part of text.split(/^(?=(?:export )?function )/m)) {
+    const name = /^(?:export )?function (\w+)/.exec(part)?.[1];
+    const count = [...part.matchAll(/\baddWide\(info\.index\b|\binfo\.index\.\w+\.push\(|\binfo\.uvWorkspace = /g)].length;
+    const passed = [...part.matchAll(/\binfo\.index\b(?!\.(?:wide|named|perName)\.push\()/g)].length;
+    const wide = [...part.matchAll(/\baddWide\(info\.index\b/g)].length;
+    if (count > 0 || passed !== wide) {
+      const keys = [...part.matchAll(/\b(?:uv|table|source|workspace|record(?=\.(?:index|source)\b))(?:\.(\w+)|\['([\w-]+)'\])/g)].map((match) => match[1] ?? match[2]);
+      const options = [...part.matchAll(/case '(--[\w-]+)':\n\s+(?:addWide|info\.index)/g)].map((match) => match[1]);
+      sites[name] = [count, ...new Set([...options, ...keys])].join(' ');
+    }
+  }
+  return sites;
+}
+
+const DECLARATION_SITES = {
+  parsePipfile: '2 url name toml',
+  parsePyproject: '3 dev dev-dependencies sources workspace members exclude url name',
+  pipfileSection: '1 index',
+  poetryDeps: '1 source',
+  readOptionLine: '4 --index-url --extra-index-url --find-links --no-index',
+  readPoetrySources: '2 name url priority default',
+  readUvIndexTables: '2 url name explicit index default',
+  readUvSettings: '4 index-url extra-index-url find-links no-index index',
+  readUvSources: '1 sources kind value',
+};
+
+// One change of each of those declarations: the file, and its text before and
+// after. A new one in the code has to be added here and to the Action.
+const UV = '[tool.uv]\n';
+const uvIndex = (rest) => `[[tool.uv.index]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
+const poetrySource = (rest) => `[[tool.poetry.source]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
+const pdmSource = (name, url) => `[[tool.pdm.source]]\nname = "${name}"\nurl = "${url}"\n`;
+const pipSource = (name, url) => `[[source]]\nname = "${name}"\nurl = "${url}"\nverify_ssl = true\n`;
+const A = 'https://a.example.com';
+const B = 'https://b.example.com';
+const DECLARATIONS = [
+  ['requirements.txt', `--index-url ${A}\nflask==1\n`, `--index-url ${B}\nflask==1\n`],
+  ['requirements.txt', `-i ${A} --extra-index-url ${A}\n`, `-i ${A} --extra-index-url ${B}\n`],
+  ['requirements.txt', `--extra-index-url ${A}\n--extra-index-url ${B}\n`, `--extra-index-url ${B}\n--extra-index-url ${A}\n`],
+  ['requirements.txt', 'flask==1\n', '--find-links ./wheels\nflask==1\n'],
+  ['requirements.txt', '--no-index\nflask==1\n', 'flask==1\n'],
+  ['requirements.txt', `--index-url \\\n  ${A}\n`, `--index-url \\\n  ${B}\n`],
+  ['pyproject.toml', UV, `${UV}index-url = "${A}"\n`],
+  ['pyproject.toml', `${UV}extra-index-url = [\n  "${A}", # one\n  "${B}",\n]\n`, `${UV}extra-index-url = [\n  "${B}",\n  "${A}",\n]\n`],
+  ['pyproject.toml', `${UV}find-links = ["a"]\n`, UV],
+  ['pyproject.toml', `${UV}no-index = false\n`, `${UV}no-index = true\n`],
+  ['pyproject.toml', `[tool]\nuv = { index-url = "${A}" }\n`, `[tool]\nuv = { index-url = "${B}" }\n`],
+  ['pyproject.toml', UV, `${UV}index = [{ name = "a", url = "${A}" }]\n`],
+  ['pyproject.toml', uvIndex(''), uvIndex('explicit = true\n')],
+  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
+  ['pyproject.toml', uvIndex(''), uvIndex('').replace('"a"', '"b"')],
+  ['pyproject.toml', uvIndex(''), uvIndex('').replace(A, B)],
+  ['pyproject.toml', '[tool.uv.sources]\ntorch = { index = "a" }\n', '[tool.uv.sources]\ntorch = { index = "b" }\n'],
+  ['pyproject.toml', '[tool.uv.sources]\n', '[tool.uv.sources]\ntorch = [\n  { index = "a", marker = "x" },\n]\n'],
+  ['pyproject.toml', '[tool.uv.sources.torch]\nindex = "a"\n', "[tool.uv.sources.torch]\nindex = 'b'\n"],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a"]\nexclude = ["b"]\n'],
+  ['pyproject.toml', poetrySource(''), poetrySource('').replace(A, B)],
+  ['pyproject.toml', poetrySource(''), poetrySource('').replace('"a"', '"b"')],
+  ['pyproject.toml', poetrySource(''), poetrySource('priority = "explicit"\n')],
+  ['pyproject.toml', poetrySource(''), poetrySource('default = true\n')],
+  ['pyproject.toml', '[tool.poetry.dependencies]\nfoo = { version = "1" }\n', '[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\n'],
+  ['pyproject.toml', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "a"\n', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "b"\n'],
+  ['pyproject.toml', pdmSource('a', A), pdmSource('b', A)],
+  ['pyproject.toml', pdmSource('a', A), pdmSource('a', B)],
+  ['pyproject.toml', pdmSource('a', A) + pdmSource('b', B), pdmSource('b', B) + pdmSource('a', A)],
+  ['uv.toml', `index-url = "${A}"\n`, `index-url = "${B}"\n`],
+  ['uv.toml', '', `[[index]]\nurl = "${A}"\n`],
+  ['Pipfile', pipSource('a', A), pipSource('a', B)],
+  ['Pipfile', pipSource('a', A), pipSource('b', A)],
+  ['Pipfile', pipSource('a', A), pipSource('a', A) + pipSource('b', B)],
+  ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('b', B) + pipSource('a', A)],
+  ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('a', A)],
+  ['Pipfile', '[packages]\nfoo = {version = "==1", index = "a"}\n', '[packages]\nfoo = {version = "==1", index = "b"}\n'],
+  ['Pipfile', '[dev-packages.foo]\nindex = "a"\n', '[dev-packages.foo]\nversion = "*"\n'],
+];
+
+// Changes that say nothing about where packages come from.
+const ORDINARY = [
+  ['requirements.txt', `--index-url ${A} # ours\nflask==1\n`, `--index-url  ${A}\n# a note about --no-index\nflask==2 \\\n  --hash=sha256:00\ndjango==5\n`],
+  ['added/requirements.txt', null, 'flask==1\n'],
+  ['added/pyproject.toml', null, '[project]\nname = "x"\ndependencies = ["flask"]\n'],
+  [
+    'pyproject.toml',
+    `[project]\nname = "x"\nversion = "1"\ndependencies = [\n  "flask==1", # [x]\n]\n[project.urls]\nsource = "${A}"\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\nbar = "1"\nsource = "1"\n[tool.coverage.run]\nsource = ["x"]\n`,
+    `[project]\nname = "y"\nversion = "2"\ndependencies = [\n  "flask==2",\n  "django @ ${B}/d.whl",\n]\n[project.urls]\nsource = "${B}"\n[tool.uv.sources]\ntorch = {index="a"} # ours\n\n${uvIndex('')}[tool.poetry.dependencies]\nfoo = { version = "2", source = "a" }\nbar = "2"\nsource = "2"\n[tool.coverage.run]\nsource = ["y"]\n`,
+  ],
+  [
+    'Pipfile',
+    `${pipSource('a', A)}[packages]\nflask = "==1"\nindex = "==1"\nfoo = {version = "==1", index = "a"}\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==2"\nindex = "==2"\nfoo = {version = "==2", index = "a"}\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
+  ],
+  ['uv.toml', 'compile-bytecode = true\n', 'compile-bytecode = false\n'],
+];
+
 const REQUIREMENTS_NAMES = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt', 'svc/requirements/base.txt', 'requirements.in'];
 
 // Real checkouts: what the step passes on a pull request, and when it stops.
@@ -869,14 +970,71 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     );
     const python = pythonNames();
     expect(python).toEqual(expect.arrayContaining(['pyproject.toml', 'Pipfile', 'uv.toml']));
+    const added = {
+      'pyproject.toml': '[[tool.uv.index]]\nurl = "https://pypi.example.com/simple"\n',
+      Pipfile: '[[source]]\nname = "a"\nurl = "https://pypi.example.com/simple"\n',
+      'uv.toml': 'no-index = true\n',
+    };
+    expect(python.filter((name) => added[name] === undefined)).toEqual([]);
     for (const file of [...reads.files, ...python, ...python.map((name) => `svc/${name}`), ...REQUIREMENTS_NAMES]) {
       const p = pull();
-      moveBase(p, { [file]: 'newer\n' });
+      const text = reads.files.includes(file) ? 'newer\n' : (added[path.basename(file)] ?? '--no-index\n');
+      moveBase(p, { [file]: text });
       const r = run(p);
       expect([file, r.status, r.ran]).toEqual([file, 2, false]);
       expectStopped(r, 'Update this branch from main and push');
       expect(r.stdout).toContain(file);
     }
+  });
+
+  // The base commit has `before`, the base branch `after`; null is no file.
+  const change = ([file, before, after]) => {
+    const p = pull({}, before === null ? {} : { [file]: before });
+    if (after === null) {
+      git(p.ws, 'checkout', '-q', '--detach', p.base);
+      git(p.ws, 'rm', '-q', file);
+      git(p.ws, 'commit', '-qm', 'removed');
+      git(p.ws, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    } else {
+      moveBase(p, { [file]: after });
+    }
+    return { p, r: run(p) };
+  };
+
+  test('the declarations below are the ones the code reads', () => {
+    expect(declarationSites()).toEqual(DECLARATION_SITES);
+    // Each sample is a change the code itself sees.
+    const read = (file, text) => {
+      const { index, uvWorkspace } = parsePythonManifest(file, text).python;
+      return JSON.stringify([index, uvWorkspace]);
+    };
+    for (const [file, before, after] of DECLARATIONS) {
+      expect([file, after, read(file, before) === read(file, after)]).toEqual([file, after, false]);
+    }
+    for (const [file, before, after] of ORDINARY.filter((entry) => entry[1] !== null)) {
+      expect([file, read(file, after)]).toEqual([file, read(file, before)]);
+    }
+  });
+
+  test.each(DECLARATIONS)('stops when where packages come from has changed: %s %j to %j', (...entry) => {
+    const { r } = change(entry);
+    expectStopped(r, 'Update this branch from main and push');
+    expect(r.stdout).toContain(entry[0]);
+  });
+
+  test.each(ORDINARY)('passes an ordinary change of %s', (...entry) => {
+    const { p, r } = change(entry);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+    // The same file removed counts only when it had such a setting.
+    if (entry[1] === null) {
+      expect(change([entry[0], entry[2], null]).r.status).toBe(0);
+    }
+  });
+
+  test('stops when a manifest with such a setting is removed', () => {
+    expectStopped(change(['Pipfile', pipSource('a', A), null]).r, 'Pipfile');
   });
 
   test('sees a control file removed, or changed under another case', () => {
@@ -894,7 +1052,7 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
 
   test('sees an index line changed in a file of any name, whatever the attributes say', () => {
     // A requirements file another one includes with -r can have any name.
-    for (const line of ['--index-url https://pypi.example.com/simple', '-i https://pypi.example.com/simple', '--extra-index-url=https://pypi.example.com', '--find-links ./wheels', '-f ./wheels', '--no-index', '--pre --no-index', '--pypi-url https://pypi.example.com']) {
+    for (const line of ['--index-url https://pypi.example.com/simple', '-i https://pypi.example.com/simple', '--extra-index-url=https://pypi.example.com', '--find-links ./wheels', '-f ./wheels', '--no-index', '--pre --no-index', '--pypi-url https://pypi.example.com', '--trusted-host pypi.example.com']) {
       const p = pull({}, { 'deps/base.list': 'flask\n' });
       // Attributes come from the checkout, which the pull request wrote.
       writeFileSync(path.join(p.ws, '.gitattributes'), '* -diff\n');
@@ -906,7 +1064,9 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
       expectStopped(r, 'deps/base.list');
     }
     const q = pull({}, { 'deps/base.list': 'flask\n' });
-    moveBase(q, { 'deps/base.list': 'flask\ndjango\n' });
+    // A line that looks like one in prose or a script is read the same way
+    // on both sides, so only a change of the setting counts.
+    moveBase(q, { 'deps/base.list': 'flask\ndjango\n', 'run.sh': 'curl \\\n  -f https://example.com\n', 'list.md': '- use git clean -f\n' });
     expect(run(q).args).toContain(both(q.base));
   });
 

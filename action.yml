@@ -83,10 +83,10 @@ inputs:
       id: the commit GitHub merged the pull request onto, or the base
       commit the event names when that merge is not what is checked out.
       On any other event it passes nothing and behaviour is unchanged. The
-      run exits 2, and asks for the branch to be updated, when a file
-      dep-guard takes its rules from has changed on the base branch since
-      that commit. Set it to a full ref name
-      or a full commit id to point pull-request mode at a different base;
+      run exits 2, and asks for the branch to be updated, when a rule
+      dep-guard reads from its base (the config, the baseline, `.npmrc`, or
+      where a Python manifest says packages come from) has changed on the
+      base branch since that commit. Set it to a full ref name or a full commit id to point pull-request mode at a different base;
       docs/pull-request-mode.md lists the names that are accepted.
 
       There is deliberately NO value that turns pull-request mode off, and
@@ -933,18 +933,21 @@ runs:
           fi
 
           # The base branch may have moved since. Its rules may not have: a
-          # control file that differs there stops the run until the pull
-          # request is updated. The list is what dep-guard reads from the
-          # trust base: the four files at the root, and the Python manifests,
-          # whose index lines are rules
-          # (packages/core/src/trust-base.ts, python-trust.ts).
-          # scripts/tests/action-run-script.test.mjs takes the list from that
-          # code and fails when a file is missing here.
+          # rule that differs there stops the run until the pull request is
+          # updated. The files are what dep-guard reads from the trust base
+          # (packages/core/src/trust-base.ts, python-trust.ts): the four at
+          # the root, compared whole, and the Python manifests, where only
+          # the settings that say where packages come from are compared
+          # (python_rules), so a new version of a dependency is no change.
+          # scripts/tests/action-run-script.test.mjs takes both lists from
+          # that code and fails when one is missing here.
           CONTROL_FILES=(
             ':(top,icase).dep-guard.json'
             ':(top,icase).dep-guard.local.json'
             ':(top,icase).dep-guard.baseline.json'
             ':(top,icase).npmrc'
+          )
+          PYTHON_FILES=(
             ':(top,glob,icase)**/pyproject.toml'
             ':(top,glob,icase)**/Pipfile'
             ':(top,glob,icase)**/uv.toml'
@@ -953,15 +956,130 @@ runs:
             ':(top,glob,icase)**/*requirements.txt'
             ':(top,glob,icase)**/requirements/*.txt'
           )
-          # A requirements file that another one includes can have any name,
-          # so an index option on a changed line counts in every file: the
-          # options of packages/core/src/python-options.ts and the shortest
-          # forms pip takes for them.
-          INDEX_LINE='^[[:space:]]*(-.*[[:space:]])?-(i|f|-i|-py|-ex|-f|-no-i)'
+          # A line with a pip index option: the options of
+          # packages/core/src/python-options.ts and the shortest forms pip
+          # takes for them. A requirements file that another one includes can
+          # have any name, so a changed line like this is looked for in every
+          # file, and those files are then compared as the others are.
+          INDEX_LINE=$'^[ \t]*(-[^ \t].*[ \t])?-(i|f|-i|-py|-ex|-f|-no-i|-t)'
+
+          # The settings of one Python manifest that say where packages come
+          # from, in order, one to a line. $1 is its name, stdin its text.
+          # Comments, spacing and everything else is left out, a dependency's
+          # version too.
+          python_rules() {
+            local name="${1##*/}"
+            case "${name,,}" in
+              pyproject.toml) toml_rules '' ;;
+              uv.toml) toml_rules 'tool.uv.' ;;
+              pipfile) toml_rules 'pipfile.' ;;
+              *)
+                # Lines that end in a backslash are one line, as pip reads them.
+                LC_ALL=C awk -v option="${INDEX_LINE}" '
+                  { sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, "") }
+                  /\\$/ { held = held substr($0, 1, length($0) - 1) " "; next }
+                  { line = held $0; held = ""; show(line) }
+                  END { show(held) }
+                  function show(line) {
+                    sub(/(^|[ \t])#.*$/, "", line)
+                    gsub(/[ \t]+/, " ", line)
+                    sub(/^ /, "", line)
+                    sub(/ $/, "", line)
+                    if (line ~ option) print line
+                  }'
+                ;;
+            esac
+          }
+
+          # A TOML file as statements, each under the full path of its table.
+          # $1 goes before the path, so uv.toml reads as [tool.uv] does.
+          toml_rules() {
+            LC_ALL=C awk -v prefix="$1" -v sq="'" '
+              BEGIN {
+                sources = "^(tool[.]uv[.]index|tool[.]poetry[.]source|tool[.]pdm[.]source|pipfile[.]source)([.]|$)"
+                settings = "^tool[.]uv[.](index-url|extra-index-url|find-links|no-index|workspace)([.]|$)"
+                tables = "^tool([.](uv|poetry|pdm))?$"
+                packages = "^(tool[.]uv[.]sources|tool[.]poetry[.](dependencies|dev-dependencies|group)|pipfile)([.]|$)"
+                mapping = "^(tool[.]uv[.]sources[.].+[.]index|tool[.]poetry[.](group[.][^.]+[.])?(dev-)?dependencies[.].+[.]source|pipfile[.][^.]+[.].+[.]index)$"
+                pair = "[{,][\"" sq "]?(index|source)[\"" sq "]?=(\"[^\"]*\"|" sq "[^" sq "]*" sq ")"
+              }
+              {
+                sub(/\r$/, "")
+                if (NR == 1) sub(/^\357\273\277/, "")
+                n = length($0)
+                i = 1
+                while (i <= n) {
+                  c = substr($0, i, 1)
+                  if (quote != "") {
+                    if (c == "\\" && substr(quote, 1, 1) == "\"") { text = text substr($0, i, 2); i += 2 }
+                    else if (substr($0, i, length(quote)) == quote) { text = text quote; i += length(quote); quote = "" }
+                    else { text = text c; i++ }
+                    continue
+                  }
+                  if (c == "\"" || c == sq) {
+                    quote = (substr($0, i, 3) == c c c) ? c c c : c
+                    text = text quote
+                    i += length(quote)
+                    continue
+                  }
+                  if (c == "#") break
+                  if (c != " " && c != "\t") {
+                    if (c == "[" || c == "{") depth++
+                    if (c == "]" || c == "}") depth--
+                    text = text c
+                  }
+                  i++
+                }
+                if (length(quote) == 1) quote = ""
+                if (quote != "") text = text "\n"
+                else if (depth <= 0) statement()
+              }
+              END { statement() }
+              function statement(    s, i, n, c, q, key, value) {
+                s = text
+                text = ""
+                depth = 0
+                if (s == "") return
+                if (substr(s, 1, 1) == "[") {
+                  gsub("[][\"" sq "]", "", s)
+                  table = s "."
+                  if ((prefix s) ~ sources) print "[" prefix s "]"
+                  return
+                }
+                n = length(s)
+                for (i = 1; i <= n; i++) {
+                  c = substr(s, i, 1)
+                  if (q != "") { if (c == q) q = ""; continue }
+                  if (c == "\"" || c == sq) { q = c; continue }
+                  if (c == "=") break
+                }
+                key = substr(s, 1, i - 1)
+                value = substr(s, i + 1)
+                gsub("[\"" sq "]", "", key)
+                key = prefix table key
+                gsub(/,\]/, "]", value)
+                if (key ~ sources || key ~ settings || key ~ tables || key ~ mapping) { print key "=" value; return }
+                if (key ~ packages)
+                  while (match(value, pair)) {
+                    print key ":" substr(value, RSTART + 1, RLENGTH - 1)
+                    value = substr(value, RSTART + RLENGTH)
+                  }
+              }'
+          }
+
+          # python_rules of one side of a change. $1 is the mode, $2 the blob,
+          # $3 the name. A file that is not there, or is a link, has none.
+          rules_at() {
+            case "$1" in
+              100*) base_git cat-file blob "$2" | python_rules "$3" ;;
+              160000) echo 'a gitlink' ;;
+            esac
+          }
           BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
           if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
             could_not_run 'git could not list the refs of the checkout.'
           fi
+          NL=$'\n'
           TIP_SEEN=0
           while read -r TIP_ID TIP_NAME; do
             if [[ "${TIP_NAME}" != "${BASE_REF_NAME}" ]]; then
@@ -974,12 +1092,28 @@ runs:
             if ! CHANGED="$(base_git diff-tree -r --no-renames --name-only "${BASE_COMMIT}" "${TIP_ID}" -- "${CONTROL_FILES[@]}")"; then
               could_not_run 'git could not compare the base commit with the base branch.'
             fi
-            if [[ -z "${CHANGED}" ]] && ! CHANGED="$(base_git diff-tree -r --no-renames --name-only --text --no-textconv --no-ext-diff -G"${INDEX_LINE}" "${BASE_COMMIT}" "${TIP_ID}" --)"; then
+            if ! BY_NAME="$(base_git -c core.quotePath=false diff-tree -r --no-renames --raw --no-abbrev "${BASE_COMMIT}" "${TIP_ID}" -- "${PYTHON_FILES[@]}")" ||
+              ! BY_LINE="$(base_git -c core.quotePath=false diff-tree -r --no-renames --raw --no-abbrev --text --no-textconv --no-ext-diff -G"${INDEX_LINE}" "${BASE_COMMIT}" "${TIP_ID}" --)"; then
               could_not_run 'git could not compare the base commit with the base branch.'
             fi
+            while IFS=$'\t' read -r CHANGE NAME; do
+              if [[ -z "${CHANGE}" ]]; then
+                continue
+              fi
+              read -r OLD_MODE NEW_MODE OLD_ID NEW_ID _ <<< "${CHANGE#:}"
+              # git puts a name with a control character in it in quotes.
+              NAME="${NAME%\"}"
+              if ! OLD_RULES="$(rules_at "${OLD_MODE}" "${OLD_ID}" "${NAME}")" ||
+                ! NEW_RULES="$(rules_at "${NEW_MODE}" "${NEW_ID}" "${NAME}")"; then
+                could_not_run 'git could not read a Python manifest of the base branch.'
+              fi
+              if [[ "${OLD_RULES}" != "${NEW_RULES}" && "${NL}${CHANGED}${NL}" != *"${NL}${NAME}${NL}"* ]]; then
+                CHANGED="${CHANGED}${CHANGED:+$NL}${NAME}"
+              fi
+            done <<< "${BY_NAME}${NL}${BY_LINE}"
             if [[ -n "${CHANGED}" ]]; then
               CHANGED="${CHANGED//$'\n'/, }"
-              could_not_run "files dep-guard takes its rules from have changed on ${GITHUB_BASE_REF} since this pull request was last merged with it (${CHANGED:0:500}). Update this branch from ${GITHUB_BASE_REF} and push."
+              could_not_run "rules dep-guard reads from its base have changed on ${GITHUB_BASE_REF} since this pull request was last merged with it (${CHANGED:0:500}). Update this branch from ${GITHUB_BASE_REF} and push."
             fi
           done <<< "${BASE_REFS}"
           if (( TIP_SEEN == 0 )); then

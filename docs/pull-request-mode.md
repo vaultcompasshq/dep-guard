@@ -335,24 +335,27 @@ merged the pull request onto. In every other case (a checkout of the head
 commit, `pull_request_target`) it is the base commit the event names. The log
 shows the branch name beside the commit, and the reports show the commit id.
 
-The base branch can move after that. If a file dep-guard takes its rules from
+The base branch can move after that. If a rule dep-guard reads from its base
 differs between that commit and the base branch in the checkout, the step
 exits 2 and says which file, and to update the branch. **An open pull request
 therefore goes red when the rules on its base branch change, until it is
-updated.** The files are:
+updated.** The rules are:
 
 - `.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json` and
-  `.npmrc` at the root of the repository;
-- the Python manifests, whose index lines are rules: `pyproject.toml`,
-  `Pipfile`, `uv.toml` and requirements files (`requirements.in`, a `.txt`
-  whose name starts with `requirements` or ends in `requirements.txt`, or any
-  `.txt` in a `requirements` directory), anywhere in the repository. Any change
-  to one of them counts, a new dependency too;
-- any other file where a changed line has a pip index option (`--index-url`,
-  `--extra-index-url`, `--find-links`, `--no-index` or a short form), since a
-  requirements file that another one includes can have any name.
+  `.npmrc` at the root of the repository: any change;
+- in a requirements file, the lines with `--index-url`, `--extra-index-url`,
+  `--find-links`, `--no-index` or `--trusted-host`, in a long or short form. A
+  requirements file that another one includes can have any name, so a changed
+  line like this is looked for in every file;
+- in `pyproject.toml` and `uv.toml`, the index settings of uv
+  (`index-url`, `extra-index-url`, `find-links`, `no-index`, `index`), the
+  `members` and `exclude` of a uv workspace, the source tables of Poetry and
+  PDM, and the index or source a dependency is tied to;
+- in a `Pipfile`, the `[[source]]` tables and the `index` of a package.
 
-Other changes on the base branch do not affect an open pull request.
+Their order counts. Everything else in a Python manifest does not: a new
+version or a new dependency on the base branch does not affect an open pull
+request, and neither do other changes there.
 
 There is deliberately **no value that turns pull-request mode off**, and
 `trust-base: off` is refused with an error rather than quietly ignored. An
