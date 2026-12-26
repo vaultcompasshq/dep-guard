@@ -61,7 +61,7 @@ function commit(dir: string, message = 'update'): void {
 }
 
 function tag(dir: string, name: string): void {
-  execFileSync('git', ['tag', name], { cwd: dir });
+  execFileSync('git', ['branch', name], { cwd: dir });
 }
 
 function lookedUp(): string[] {

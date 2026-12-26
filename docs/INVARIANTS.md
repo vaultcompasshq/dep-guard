@@ -1853,7 +1853,7 @@ a gap, and a gap with no code is a bug even when the code that has the gap
 is correct.
 
 Current diagnostic codes: `audit-anchor-differs`,
-`audit-no-tamper-comparison`, `check-single-name-only`,
+`audit-no-tamper-comparison`, `base-same-as-head`, `check-single-name-only`,
 `classification-input-unread`, `delta-ambiguous-lock-entry`,
 `delta-new-lock-entries`, `delta-unknown-earlier-entry`,
 `deny-entries-unread`, `deny-entry-kept-from-comparison-side`,
@@ -2058,7 +2058,8 @@ The codes, and what each one means:
   A path nobody looked at must not report a clean result.
 - `read-error` -- a path exists but cannot be read.
 - `git-error` -- git could not resolve what a delta mode needs, including a
-  base ref that is not a usable ref.
+  `--base` the naming rule refuses, or could not list or read a side it was
+  asked for (see "A base is named by one rule and resolved once" below).
 - `name-invalid` -- `checkSingle` was asked about an empty name, which has
   no meaningful answer and must not be answered "safe".
 - `severity-invalid` -- a finding or threshold carried a severity outside
@@ -3351,7 +3352,7 @@ Three consequences hold and are each pinned by a test:
   rather than trusting the head because it is the only copy there is.
 - Both sides of the base-versus-head comparison are read through git, never
   one through git and one off disk. `readFileSync` follows a symlink and
-  `git show` does not, so a mixed pair compares a link's target text
+  git does not, so a mixed pair compares a link's target text
   against the linked file's contents and reports a symlinked control input
   as unchanged. That is the first half of a two-step whose second half
   never shows the control path in its diff at all.
@@ -3425,7 +3426,7 @@ union of both sides rather than either one.
 **The composite Action's `base` input (action.yml, around line 101, wired
 to `DG_BASE` and appended as `--base` in the run step's ARGS block, around
 line 856).** A `pull_request` run always passes `--base
-origin/$GITHUB_BASE_REF`: this is the default and, unlike `trust-base`, it
+refs/remotes/origin/$GITHUB_BASE_REF`: this is the default and, unlike `trust-base`, it
 cannot be redirected there, since the validate step refuses an explicit
 `base` on that event (issue #62). A push, schedule, or workflow_dispatch
 run passes no `--base` unless the `base` input is set, and scans in audit
@@ -3438,6 +3439,47 @@ Action never passed `--base` on any event, so every CI run, `pull_request`
 included, scanned in audit mode; that gap was pre-existing in 0.5.0 and
 not introduced by pull-request mode, and is recorded here because the
 trust-boundary work is what made it legible.
+
+## A base is named by one rule and resolved once
+
+`--trust-base` and `--base` (`trustBase` and `mode.ref` for a caller of
+`scan`, `trustBase` for `checkSingle`) go through `resolveRunBases` and
+`resolveTrustBase` in `packages/core/src/base-ref.ts` before anything else is
+read. After that only the commit id reaches git: `NamedCommit` carries the id
+for reads and the name for messages, reports, JSON and SARIF. One name given
+to both flags is one lookup. HEAD is resolved once in the same place, for a
+staged run too (`resolveHead`).
+
+- **A closed list is accepted**: `HEAD`; a full commit id of the repository's
+  own length; a full ref name that `git for-each-ref` lists under exactly that
+  name; a short name that matches one branch or remote branch and no tag. Each
+  may carry parent steps or `^{commit}`, applied to the object id found and
+  never to the name. The rest is refused, and the message names what to pass.
+  `docs/pull-request-mode.md` lists the refused forms.
+- **Reserved names are refused before any ref is listed** (`@`, `*_HEAD`,
+  `heads/`, `tags/`, `remotes/`, the name of a remote), so a branch that
+  carries one is not what it means.
+- **A failed git call is exit 2**, never "no such ref" and never "no commit
+  yet".
+- **HEAD.** `--trust-base` that is HEAD or has HEAD's tree is refused
+  (`trust-base-is-head`, `trust-base-same-tree`), and so is `--base` beside
+  `--trust-base` (`base-is-head`, `base-same-tree`). `--base` alone may be
+  HEAD; the report carries `base-same-as-head` and the CLI prints it on stderr
+  in every format.
+- **Reads go by object id.** A side is listed once and its files, the text of a
+  symlink included, are read with `git cat-file` by the ids the listing gives
+  (`readBlob` and `readLink` in `git-source.ts`, `readControlFileAtRef` in
+  `trust-base.ts`). A listed file that cannot be read is `git-error`.
+- **No advice uses a character the Action's inputs refuse**, so no message
+  suggests a `~`, `^` or `@` form.
+
+Known limits: a disk that ignores case, where only a full commit id is safe;
+two remotes where one name begins with the other; `HEAD~1` on a pull request,
+which the pull request chose.
+
+Pinned by `packages/cli/tests/base-name.test.ts`, which drives the built
+command line, runs every row for both flags and asserts which commit was used,
+and by `packages/core/tests/trust-base.test.ts`.
 
 ## The scanner is itself a control input, and comes from outside the tree
 
@@ -4230,7 +4272,7 @@ the base's entry erased its findings, exit 0, "no control input changed".
   built by `classifySide` in `git-source.ts` over the whole listing whatever
   the scan prefix, on every side the run loads, including the trust base of
   a `--staged --trust-base` run (`loadRefProjects`, a classification-only
-  load that never throws). The rules are classifySide's 1 to 5 plus
+  load that throws only when a git call fails). The rules are classifySide's 1 to 5 plus
   requirements-include: a requirements file another requirements file
   includes with `-r` or `-c`, followed over the whole listing with the
   loader's rules (relative to the including file, at most eight levels,
@@ -5060,7 +5102,7 @@ A private monorepo's package names are confidential.
   defines (a file it adds, or a name it changes) is
   `local-name-unconfirmed` and exits 2 under `"onlineUnchecked": "note"`,
   exactly as for a pyproject.toml project name. A ref that cannot be
-  listed confirms nothing and raises `local-name-listing-unread`.
+  listed, or a listed file git cannot read, stops the run (`git-error`).
 - **Per name, not per anchor.** One local anchor withholds a Python name
   for every anchor it has, since the request would carry the same name.
 - **Cost, accepted.** A public package that shares a local name (a fixture
@@ -5129,12 +5171,11 @@ an untracked pyproject.toml: its name is withheld`, `P15 a tracked file
 deleted from the working tree defines nothing there and is not reported`,
 `P16 a symlinked setup.cfg is reported as not a regular file inside a
 repository and outside one`. The two readers are pinned case by case in
-`python-setup-files.test.ts`. An unlistable reference ref is pinned in
+`python-setup-files.test.ts`. An unlistable reference side is pinned in
 `online-local-names-ref-unlisted.test.ts`, which calls the real
-`listSetupFileNamesAtRef` with a ref that does not exist: `U1 the reader
-itself: no name is confirmed, and the note names the ref` and `U2 a
-setup.cfg name the base defines too is then local-name-unconfirmed: exit 2
-under "note"`. Mutation, applied
+`listSetupFileNamesAtRef` with a commit that does not exist: `U1 the reader
+itself throws, and does not answer with no names` and `U2 the scan stops
+with git-error, also under "note"`. Mutation, applied
 alone and reverted: `LOCAL_NAME_FILES` without `setup.cfg` and `setup.py`
 (the 0.22.0 behaviour) turns every P test red except P11 and P13 (run
 before P12b and P12c were added).
@@ -5891,11 +5932,14 @@ note (`UNKNOWN_EARLIER_ENTRY_CODE` in `delta.ts`), never a finding.
 
 ## dep-guard's git reads the objects refs name, never a replacement (2026-11-08)
 
-Every git process dep-guard starts runs with `GIT_NO_REPLACE_OBJECTS=1`:
-`gitEnv` in `packages/core/src/git-env.ts`, passed by `runGit` and
-`catFileBatch` in `git-source.ts` and by `git` in `trust-base.ts`; the CLI's
-`gitOutput` in `packages/cli/src/init.ts` sets the same variable. A
-`refs/replace` ref would otherwise make git return another object whenever the
+Every git process core starts runs with `-c core.useReplaceRefs=false -c
+core.commitGraph=false`, `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE`
+that cannot exist: `GIT_PINS` and `gitEnv` in `packages/core/src/git-env.ts`,
+used by `runGit` there and by `catFileBatch` in `git-source.ts`. The CLI's
+`gitOutput` in `packages/cli/src/init.ts`, which reads no base, sets
+`GIT_NO_REPLACE_OBJECTS` only. The `-c` form holds where repository
+configuration turns replace refs back on. A `refs/replace` ref would
+otherwise make git return another object whenever the
 replaced one is read, so a ref planted for the trust base's commit made
 `--trust-base` read another tree's config while the base still named the real
 commit (2026-11-08 audit, measured: exit 0 with the ref, exit 1 without it or
@@ -5905,7 +5949,8 @@ commit, not the object a replace ref swaps in for it` (trust-base.ts),
 `--base reads the real base commit, not a commit a replace ref swaps in for
 it` (runGit) and `--base reads the real base files, not blobs a replace ref
 swaps in for them` (catFileBatch), all in
-`packages/core/tests/audit-2026-11-08.test.ts`.
+`packages/core/tests/audit-2026-11-08.test.ts`, and by `a replace ref and a
+graft change nothing` in `packages/cli/tests/base-name.test.ts`.
 
 - **A no-resolved version is plain semver to its end.** `PLAIN_SEMVER` in
   `lockfiles/npm.ts` is anchored at both ends, so `1.2.3x` and `1.2.3 || 2` are

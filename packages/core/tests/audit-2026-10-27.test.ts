@@ -173,7 +173,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', { react: '^18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { react: '^18.0.0', helper: 'file:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -187,7 +187,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', { react: '^18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { react: '^18.0.0', helper: 'file:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await write(
@@ -220,7 +220,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('pnpm-lock.yaml', PNPM_LOCK_EMPTY);
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'link:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -232,7 +232,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('pnpm-lock.yaml', PNPM_LOCK_EMPTY);
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'portal:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -244,7 +244,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/node_modules/helper/package.json', EVIL());
     await link('tools/node_modules/helper', 'helperdir');
     await write('package.json', pkg('app', { helper: 'file:helperdir' }));
@@ -257,7 +257,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'file:node_modules/helper' }));
     await write('node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -269,7 +269,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package-lock.json', npmLock({ 'node_modules/helper': { resolved: 'tools/node_modules/helper', link: true } }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -284,7 +284,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package-lock.json', npmLock({ 'node_modules/helper': { resolved: 'tools/helper', link: true } }));
     await commit('head');
 
@@ -304,7 +304,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'file:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', pkg('helper', { inner: 'file:../inner' }));
     await write('tools/node_modules/inner/package.json', EVIL('inner'));
@@ -320,7 +320,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     const checkout = path.basename(repo);
     await write('package.json', pkg('app', { helper: `file:../${checkout}/tools/node_modules/helper` }));
     await write('tools/node_modules/helper/package.json', EVIL());
@@ -340,7 +340,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: specifier }));
     await write(listed, EVIL());
     await commit('head');
@@ -371,7 +371,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'file:tools/absent' }));
     await write('tools/node_modules/helper/package.json', EVIL());
     await commit('head');
@@ -385,7 +385,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', { react: '^18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/node_modules/helper/package.json', EVIL());
     await write('node_modules/other/package.json', EVIL('other'));
     await commit('head');
@@ -403,7 +403,7 @@ describe('M1 a local target under a nested node_modules directory is read', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { helper: 'file:tools/node_modules/helper' }));
     await write('tools/node_modules/helper/package.json', '{ "name": "helper", ');
     await commit('head');
@@ -430,7 +430,7 @@ describe('S1 a workspace member linked into a node_modules directory', () => {
     await write('libs/a/package.json', pkg('a', { react: '^18.0.0' }));
     await link('../libs/a', 'packages/a');
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('node_modules/evil/package.json', EVIL('evil'));
     await link('../node_modules/evil', 'packages/a');
     await commit('head');
@@ -443,7 +443,7 @@ describe('S1 a workspace member linked into a node_modules directory', () => {
     await write('package-lock.json', npmLock());
     await write('packages/a/package.json', pkg('a', {}));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/node_modules/evil/package.json', EVIL('evil'));
     await link('../tools/node_modules/evil', 'packages/b');
     await commit('head');
@@ -459,7 +459,7 @@ describe('S1 a workspace member linked into a node_modules directory', () => {
     await write('package-lock.json', npmLock());
     await write('packages/a/package.json', pkg('a', {}));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('node_modules/evil/package.json', EVIL('evil'));
     await link(`../../${path.basename(repo)}/node_modules/evil`, 'packages/b');
     await commit('head');
@@ -476,7 +476,7 @@ describe('S1 a workspace member linked into a node_modules directory', () => {
     await write('package.json', pkg('root', {}, { workspaces: ['packages/**'] }));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     for (let i = 0; i <= 15; i += 1) {
       await write(`fan/L${i}/.gitkeep`, '');
     }
@@ -498,7 +498,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package-lock.json', npmLock({ 'node_modules/lodahs': registryEntry('lodahs') }));
     await commit('head');
 
@@ -509,7 +509,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', { react: '^18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'package-lock.json',
       npmLock({
@@ -526,7 +526,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('pnpm-lock.yaml', PNPM_LOCK_EMPTY);
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'pnpm-lock.yaml',
       "lockfileVersion: '9.0'\nimporters:\n  .: {}\npackages:\n  lodahs@1.0.0:\n    resolution: {integrity: sha512-x}\n"
@@ -545,7 +545,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', { react: '18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'package-lock.json',
       npmLock({
@@ -562,7 +562,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('pnpm-lock.yaml', PNPM_LOCK_EMPTY);
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'pnpm-lock.yaml',
       "lockfileVersion: '9.0'\nimporters:\n  .: {}\npackages:\n" +
@@ -581,7 +581,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', { react: '18.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/react': registryEntry('react', '18.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'package-lock.json',
       npmLock({
@@ -612,7 +612,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock({ 'node_modules/react/node_modules/lodahs': registryEntry('lodahs', '1.0.0') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'package-lock.json',
       npmLock({
@@ -634,7 +634,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('pnpm-lock.yaml', PNPM_LOCK_EMPTY);
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'pnpm-lock.yaml',
       "lockfileVersion: '9.0'\nimporters:\n  .: {}\npackages:\n  lodahs@file:libs/lodahs:\n    resolution: {directory: libs/lodahs, type: directory}\n"
@@ -654,7 +654,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'package-lock.json',
       npmLock({
@@ -675,7 +675,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', pkg('app', { lodahs: '^1.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/lodahs': registryEntry('lodahs') }));
     await commit('head');
@@ -697,7 +697,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', { lodahs: '^1.0.0' }));
     await write('package-lock.json', npmLock());
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package-lock.json', npmLock({ 'node_modules/lodahs': registryEntry('lodahs') }));
     await commit('head');
 
@@ -715,7 +715,7 @@ describe('N5 an added lockfile entry no manifest declares is name-checked', () =
     await write('package.json', pkg('app', {}));
     await write('package-lock.json', npmLock({ 'node_modules/lodahs': registryEntry('lodahs') }));
     await commit('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'x\n');
     await commit('head');
 

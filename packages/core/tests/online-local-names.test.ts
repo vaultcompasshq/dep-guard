@@ -65,7 +65,7 @@ function commit(dir: string, message = 'update'): void {
 }
 
 function tag(dir: string, name: string): void {
-  execFileSync('git', ['tag', name], { cwd: dir });
+  execFileSync('git', ['branch', name], { cwd: dir });
 }
 
 // Every name any client was asked about, whichever endpoint.

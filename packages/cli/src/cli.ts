@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command, CommanderError } from 'commander';
-import { checkSingle, DepGuardError, FAIL_ON_LEVELS, scan } from '@vaultcompass/dep-guard-core';
+import { BASE_SAME_AS_HEAD, checkSingle, DepGuardError, FAIL_ON_LEVELS, scan } from '@vaultcompass/dep-guard-core';
 import type { FailOn, ScanMode, ScanResult } from '@vaultcompass/dep-guard-core';
 import { manifestsUnread, renderDiagnosticLine, renderText, sanitizeText } from './output-text.js';
 import { renderSarif } from './output-sarif.js';
@@ -154,6 +154,11 @@ function parseFormat(value: string): OutputFormat {
   return value as OutputFormat;
 }
 
+// What both flags take (core's base-ref.ts), said the same way for each.
+const BASE_NAME_RULE =
+  '<ref> is a full ref name (refs/remotes/origin/main), a full commit id, a branch no tag shares ' +
+  'its name with, or HEAD, with parent steps such as ~1 if needed';
+
 // Declared once for the two commands that take it, so the two can never
 // describe the same switch differently. The sentence has to carry the one
 // distinction users get wrong: --trust-base is not --base. --base decides
@@ -161,10 +166,10 @@ function parseFormat(value: string): OutputFormat {
 // They commonly name the same ref in CI, and neither ever implies the
 // other.
 const TRUST_BASE_FLAG_DESCRIPTION =
-  'pull-request mode: read .dep-guard.json and the baseline from this git ref instead of ' +
+  'pull-request mode: read .dep-guard.json and the baseline from this base instead of ' +
   'from the tree being judged, reporting any head-side change to them as a proposal. The ' +
   'ref is also a comparison side for the lockfile set rule. Not the same as --base, which ' +
-  'decides what the change is compared against';
+  `decides what the change is compared against. ${BASE_NAME_RULE}`;
 
 interface ScanCliOptions {
   staged?: boolean;
@@ -241,6 +246,13 @@ function emit(result: ScanResult, format: OutputFormat): void {
     return;
   }
   process.stdout.write(`${renderText(result)}\n`);
+  // Also on stderr, as in the other formats: a --base that is HEAD compares
+  // nothing that is committed, which a reader of a clean report has to see.
+  for (const diagnostic of result.run.diagnostics) {
+    if (diagnostic.code === BASE_SAME_AS_HEAD) {
+      process.stderr.write(`${renderDiagnosticLine(diagnostic)}\n`);
+    }
+  }
 }
 
 // Set when the corpus directory was left to core's own default rather
@@ -313,7 +325,7 @@ function buildProgram(): Command {
     .description('Scan a repository for risky dependency changes')
     .argument('[path]', 'repository or directory to scan', '.')
     .option('--staged', 'compare the git index against HEAD')
-    .option('--base <ref>', 'compare the working tree against a git ref')
+    .option('--base <ref>', `compare the working tree against this base. ${BASE_NAME_RULE}`)
     .option('--trust-base <ref>', TRUST_BASE_FLAG_DESCRIPTION)
     .option('--format <format>', 'output format: text, json, or sarif', 'text')
     .option(

@@ -73,5 +73,8 @@ export { shownPackageName } from './quoting.js';
 // them.
 export { testPathReport } from './test-paths.js';
 export type { TestPathCounts, TestPathExclusions, TestPathReport } from './test-paths.js';
+// The code of the note a --base run carries when that base is HEAD, which the
+// CLI also prints on stderr.
+export { BASE_SAME_AS_HEAD } from './base-ref.js';
 export { DepGuardError } from './types.js';
 export type { Diagnostic, FailOn, Finding, RuleId, Severity } from './types.js';

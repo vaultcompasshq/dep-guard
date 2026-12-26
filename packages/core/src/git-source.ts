@@ -1,9 +1,9 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { lstat, readFile, readdir, readlink, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { parse as parseYaml } from 'yaml';
-import { gitEnv } from './git-env.js';
+import { namedCommit, resolveHead, type NamedCommit } from './base-ref.js';
+import { GIT_PINS, MAX_GIT_OUTPUT_BYTES, failureText, gitEnv, runGit } from './git-env.js';
 import { MissingPackagesMapError, parseNpmLockfile } from './lockfiles/npm.js';
 import { parseOnlyBuilt, parsePnpmLockfile, resolvePnpmRelativeTarballs } from './lockfiles/pnpm.js';
 import type { ParsedLockfile } from './lockfiles/types.js';
@@ -50,26 +50,26 @@ import { DepGuardError, type Diagnostic } from './types.js';
 //
 // The three modes differ only in where each side's bytes come from:
 //
-//   staged  after = the index (git show :0:path)
+//   staged  after = the index
 //           before = HEAD, or null when HEAD is unborn
 //   base    after = the working tree
-//           before = the named ref (git show REF:path)
+//           before = the commit the named ref resolved to (base-ref.ts)
 //   audit   after = the working tree, before = null
 //
-// git is always invoked through execFile with an argument array, never
-// through a shell, so no value from a manifest, a ref, or a path is ever
-// interpolated into a command line.
+// A git side is listed once, and its files are read by the object ids that
+// listing gives, never by a "REF:path" spec.
+//
+// git is always invoked with an argument array, never through a shell, so no
+// value from a manifest, a ref, or a path is ever interpolated into a
+// command line.
 //
 // Every path is anchored to the git toplevel whenever the scanned
-// directory sits inside a repository, in all three modes. git resolves
-// "REF:path" against the toplevel and nothing else, so a mode-dependent
-// anchor would let one manifestPath denote two different files depending
-// on how the scan was invoked -- and manifestPath feeds finding
+// directory sits inside a repository, in all three modes. git lists a tree
+// from the toplevel, so a mode-dependent anchor would let one manifestPath
+// denote two different files depending on how the scan was invoked -- and manifestPath feeds finding
 // fingerprints, so that would quietly poison a stored baseline. A
 // directory outside any repository can still be audited, and only then is
 // the argument itself the anchor.
-
-const execFileAsync = promisify(execFile);
 
 export type ScanMode = { kind: 'staged' } | { kind: 'base'; ref: string } | { kind: 'audit' };
 
@@ -107,49 +107,9 @@ export interface ManifestHold {
 
 export const MANIFEST_PARSE = 'manifest-parse';
 
-// Node's default execFile buffer is 1 MB. A real pnpm-lock.yaml and a
-// full file listing both exceed that routinely, and an overrun kills the
-// child, so the cap is raised well past any plausible lockfile. Hitting it
-// still surfaces as a git error rather than as silently truncated content.
-const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
-
 // git failure text reaches error messages, which reach CI logs, so it is
 // trimmed to something quotable rather than pasted wholesale.
 const MAX_FAILURE_TEXT = 500;
-
-// git reports a path that the tree or the index does not carry in three
-// different wordings, depending on which side is missing. Matching those
-// specific sentences -- rather than reading every non-zero exit as absence
-// -- keeps a genuine failure (a bad ref, an unmerged path during a
-// conflict, a broken repository) loud. If a future git reworded one of
-// them, an absent file would start throwing instead of reading as missing:
-// loud and fixable, which is the safe direction for a tool whose entire
-// job is comparing two sides of a change.
-const ABSENT_BLOB_MESSAGES = [
-  / does not exist in '/,
-  / does not exist \(neither on disk nor in the index\)/,
-  / exists on disk, but not in the index/,
-];
-
-// A ref reaches git as its own execFile argument, so shell quoting is not
-// the concern here -- argument injection is. A ref beginning with "-"
-// would be read as an option by whichever git command receives it. Refs
-// also cannot legally contain whitespace, control characters, or a colon
-// (which would additionally break the "REF:path" spelling used below), so
-// anything of that shape is refused before it reaches git.
-const SAFE_REF = /^[^-\s:\u0000-\u001f][^\s:\u0000-\u001f]*$/;
-
-/**
- * True when `ref` is safe to hand to git as an argument.
- *
- * Exported so trust-base.ts screens --trust-base against the SAME rule
- * --base is screened against, rather than keeping a second copy of the
- * pattern. Two independently maintained copies of an argument-injection
- * guard is how one entry point ends up hardened and the other not.
- */
-export function isUsableRef(ref: string): boolean {
-  return SAFE_REF.test(ref);
-}
 
 // Errors that mean "this path is not a readable file here", as opposed to
 // a permission or I/O failure that has to stay loud.
@@ -385,54 +345,8 @@ function isMissingPathError(err: unknown): boolean {
   return code !== undefined && MISSING_PATH_CODES.has(code);
 }
 
-function failureText(err: unknown): string {
-  const stderr =
-    isPlainObject(err) || err instanceof Error ? (err as { stderr?: unknown }).stderr : undefined;
-  if (typeof stderr === 'string' && stderr.trim() !== '') {
-    return stderr.trim();
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
 function truncate(text: string): string {
   return text.length > MAX_FAILURE_TEXT ? text.slice(0, MAX_FAILURE_TEXT) : text;
-}
-
-// Decides whether a failed blob read means "not here" or "something is
-// wrong", and produces the quotable message for the latter.
-//
-// The order matters and is the whole point of this being one function:
-// git puts the absence wording at the END of its message, after the path,
-// so classifying truncated text turned a plainly absent file with a long
-// path into a hard git error. Classification reads the full text;
-// truncation happens only on the way out.
-//
-// Exported for its own unit test. The listing gate in gitSource means a
-// blob read is only attempted for paths git has already reported, so this
-// classifier is the defence-in-depth layer underneath and cannot be
-// exercised through loadStates in ordinary operation.
-export function classifyBlobFailure(failure: string): { absent: boolean; message: string } {
-  return {
-    absent: ABSENT_BLOB_MESSAGES.some((pattern) => pattern.test(failure)),
-    message: truncate(failure),
-  };
-}
-
-type GitRun = { ok: true; stdout: string } | { ok: false; failure: string };
-
-async function runGit(cwd: string, args: string[]): Promise<GitRun> {
-  try {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd,
-      env: gitEnv(),
-      encoding: 'utf8',
-      maxBuffer: MAX_GIT_OUTPUT_BYTES,
-      windowsHide: true,
-    });
-    return { ok: true, stdout };
-  } catch (err) {
-    return { ok: false, failure: failureText(err) };
-  }
 }
 
 async function gitOrThrow(cwd: string, args: string[]): Promise<string> {
@@ -446,13 +360,13 @@ async function gitOrThrow(cwd: string, args: string[]): Promise<string> {
 // Many blobs in one git process. Each requested id maps to its utf8
 // content; an id git reports as missing, or any failure of the call,
 // leaves the id out of the map, and the caller falls back to reading that
-// path on its own, so a batch problem can only cost time, never content.
+// id on its own, so a batch problem can only cost time, never content.
 function catFileBatch(root: string, blobIds: string[]): Promise<Map<string, string>> {
   return new Promise((resolve) => {
     const result = new Map<string, string>();
     let child;
     try {
-      child = spawn('git', ['cat-file', '--batch'], { cwd: root, env: gitEnv(), windowsHide: true });
+      child = spawn('git', [...GIT_PINS, 'cat-file', '--batch'], { cwd: root, env: gitEnv(), windowsHide: true });
     } catch {
       resolve(result);
       return;
@@ -503,16 +417,17 @@ function catFileBatch(root: string, blobIds: string[]): Promise<Map<string, stri
   });
 }
 
-async function readBlob(root: string, spec: string): Promise<string | null> {
-  const run = await runGit(root, ['show', spec]);
-  if (run.ok) {
-    return run.stdout;
+// One listed file by its object id. The listing said the file is there, so a
+// read that fails is an error, never an absent or an empty file.
+async function readBlob(root: string, blobId: string, relPath: string, side: string): Promise<string> {
+  const run = await runGit(root, ['cat-file', 'blob', blobId]);
+  if (!run.ok) {
+    throw new DepGuardError(
+      `git could not read ${relPath} at ${side}: ${truncate(run.failure)}. Nothing was checked.`,
+      'git-error'
+    );
   }
-  const { absent, message } = classifyBlobFailure(run.failure);
-  if (absent) {
-    return null;
-  }
-  throw new DepGuardError(`git show ${spec}: ${message}`, 'git-error');
+  return run.stdout;
 }
 
 // One side's bytes, whatever they are stored in. Directory listing is part
@@ -561,6 +476,9 @@ const SYMLINK_MODE = '120000';
 
 interface GitListingResult {
   files: GitListing;
+  // The object id each path is read by, a symlink's link text included. A
+  // conflicted index path has none: it has no single content.
+  objectIds: Map<string, string>;
   // Every listed path whose entry is a symlink (mode 120000).
   symlinks: Set<string>;
 }
@@ -577,6 +495,7 @@ async function loadGitListing(
 ): Promise<GitListingResult> {
   const stdout = await gitOrThrow(root, args);
   const files: GitListing = new Map();
+  const objectIds = new Map<string, string>();
   const symlinks = new Set<string>();
   for (const entry of stdout.split('\0')) {
     if (entry === '') {
@@ -588,6 +507,12 @@ async function loadGitListing(
     }
     const fields = entry.slice(0, tab).split(' ');
     const filePath = entry.slice(tab + 1);
+    // An index path with a conflict carries several stages and no single
+    // blob; its identity is unknown, which compares as changed.
+    const objectId = shape === 'tree' ? fields[2] : fields[2] === '0' && !files.has(filePath) ? fields[1] : undefined;
+    if (objectId !== undefined) {
+      objectIds.set(filePath, objectId);
+    }
     // A symlink (mode 120000) gets no identity: its blob is the link text,
     // which stays the same while what the link points at changes.
     if (fields[0] === SYMLINK_MODE) {
@@ -595,17 +520,9 @@ async function loadGitListing(
       symlinks.add(filePath);
       continue;
     }
-    if (shape === 'tree') {
-      files.set(filePath, fields[2] ?? null);
-      continue;
-    }
-    // An index path with a conflict carries several stages and no single
-    // blob; its identity is unknown, which compares as changed.
-    const stage = fields[2];
-    const known = files.has(filePath);
-    files.set(filePath, stage === '0' && !known ? (fields[1] ?? null) : null);
+    files.set(filePath, objectId ?? null);
   }
-  return { files, symlinks };
+  return { files, objectIds, symlinks };
 }
 
 function isLockfileName(filePath: string): boolean {
@@ -639,19 +556,17 @@ function buildChildIndex(files: Iterable<string>): Map<string, string[]> {
   return new Map([...index].map(([dir, names]) => [dir, [...names]]));
 }
 
-// A git-backed side: the index (revision ":0") or a ref. The file listing
-// doubles as the existence oracle -- asking git to show a path it never
-// recorded would produce an error that has to be interpreted, and the
-// listing is needed for workspace expansion anyway. readBlob still handles
-// the absence wordings underneath, so a listing that goes stale degrades
-// to "absent" rather than to a crash.
+// A git-backed side: the index or a commit, listed once. The file listing
+// doubles as the existence oracle, gives the object id every read goes by,
+// and is needed for workspace expansion anyway. `side` is how a message
+// names it.
 //
 // A git side needs none of the symlink containment the working tree needs:
 // git stores a symlink as a blob holding its target text, so a blob read
 // can never leave the repository.
 function gitSource(
   root: string,
-  revision: string,
+  side: string,
   listArgs: string[],
   shape: 'tree' | 'index'
 ): FileSource {
@@ -661,6 +576,16 @@ function gitSource(
     return listing;
   };
   const files = async (): Promise<GitListing> => (await loaded()).files;
+  const readListed = async (relPath: string): Promise<string> => {
+    const objectId = (await loaded()).objectIds.get(relPath);
+    if (objectId === undefined) {
+      throw new DepGuardError(
+        `git lists ${relPath} at ${side} with no single content (an unmerged path). Nothing was checked.`,
+        'git-error'
+      );
+    }
+    return readBlob(root, objectId, relPath, side);
+  };
   let ignoreCase: Promise<boolean> | null = null;
   // directory -> its child directory names, built once from the listing so
   // a "**" walk does not rescan every path at every directory.
@@ -674,7 +599,7 @@ function gitSource(
       if (!(await files()).has(relPath)) {
         return null;
       }
-      return readBlob(root, `${revision}:${relPath}`);
+      return readListed(relPath);
     },
     // Paths with a known blob id are fetched in one "git cat-file --batch"
     // call; anything else (a symlink, a conflicted index path) goes
@@ -690,7 +615,7 @@ function gitSource(
         }
         const blobId = listed.get(relPath) ?? null;
         if (blobId === null) {
-          result.set(relPath, await readBlob(root, `${revision}:${relPath}`));
+          result.set(relPath, await readListed(relPath));
           continue;
         }
         byId.set(blobId, [...(byId.get(blobId) ?? []), relPath]);
@@ -700,10 +625,7 @@ function gitSource(
         for (const [blobId, paths] of byId) {
           const content = blobs.get(blobId);
           for (const relPath of paths) {
-            result.set(
-              relPath,
-              content === undefined ? await readBlob(root, `${revision}:${relPath}`) : content
-            );
+            result.set(relPath, content ?? (await readListed(relPath)));
           }
         }
       }
@@ -731,15 +653,20 @@ function gitSource(
       if (!(await loaded()).symlinks.has(relPath)) {
         return null;
       }
-      return readBlob(root, `${revision}:${relPath}`);
+      return readListed(relPath);
     },
     // npm on a case-insensitive file system maps "lib/a" onto a directory
     // spelled "Lib/A", and git records that a checkout is on such a file
-    // system in core.ignorecase. An unset or unreadable setting is false,
-    // which keeps exact matching.
+    // system in core.ignorecase. An unset setting (exit 1) is false, which
+    // keeps exact matching; one git cannot read is an error.
     ignoresCase(): Promise<boolean> {
       ignoreCase ??= runGit(root, ['config', '--bool', '--get', 'core.ignorecase']).then(
-        (run) => run.ok && run.stdout.trim() === 'true'
+        (run) => {
+          if (!run.ok && run.status !== 1) {
+            throw new DepGuardError(`git config core.ignorecase: ${truncate(run.failure)}`, 'git-error');
+          }
+          return run.ok && run.stdout.trim() === 'true';
+        }
       );
       return ignoreCase;
     },
@@ -4130,9 +4057,8 @@ export async function probeManifestOnDisk(root: string, prefix = ''): Promise<bo
   });
 }
 
-// git resolves "REF:path" against the top of the working tree, so the
-// toplevel is what every path in this module is relative to. Resolving it
-// (rather than trusting the argument) also doubles as the "is this a git
+// git lists a tree from the top of the working tree, so the toplevel is what
+// every path in this module is relative to. Resolving it (rather than trusting the argument) also doubles as the "is this a git
 // repository at all" check, and normalises the symlinked temp directories
 // that macOS hands out.
 async function resolveRepoRoot(repoRoot: string): Promise<string> {
@@ -4163,9 +4089,10 @@ async function resolveAuditRoot(repoRoot: string): Promise<string> {
 // loadStates itself will use, before it needs to read anything else
 // anchored to the repository. Mirrors loadStates' own per-mode tolerance:
 // audit never requires being inside a git repository at all; staged and
-// base do, since neither mode can do anything meaningful outside one.
-export async function resolveScanRoot(repoRoot: string, mode: ScanMode): Promise<string> {
-  return mode.kind === 'audit' ? resolveAuditRoot(repoRoot) : resolveRepoRoot(repoRoot);
+// base do, since neither mode can do anything meaningful outside one. Nor
+// can a run that names a trust base, whatever its mode.
+export async function resolveScanRoot(repoRoot: string, mode: ScanMode, trustBase?: string): Promise<string> {
+  return mode.kind === 'audit' && trustBase === undefined ? resolveAuditRoot(repoRoot) : resolveRepoRoot(repoRoot);
 }
 
 // The directory `scan <path>` named, relative to the git root and using
@@ -4221,22 +4148,12 @@ async function noteAnchorDifference(
   });
 }
 
-async function hasCommittedHead(root: string): Promise<boolean> {
-  // --quiet keeps a fresh repository's unborn HEAD from printing anything;
-  // the caller already knows this is a repository, so a failure here can
-  // only mean HEAD does not resolve to a commit yet.
-  const run = await runGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  return run.ok && run.stdout.trim() !== '';
-}
-
 function indexSource(root: string): FileSource {
-  return gitSource(root, ':0', ['ls-files', '-s', '-z'], 'index');
+  return gitSource(root, 'the index', ['ls-files', '-s', '-z'], 'index');
 }
 
-function refSource(root: string, ref: string): FileSource {
-  // The trailing "--" keeps a ref whose name also matches a file in the
-  // repository from being read as a pathspec.
-  return gitSource(root, ref, ['ls-tree', '-r', '-z', ref, '--'], 'tree');
+function refSource(root: string, at: NamedCommit): FileSource {
+  return gitSource(root, `"${at.name}"`, ['ls-tree', '-r', '-z', at.commit, '--'], 'tree');
 }
 
 /**
@@ -4248,7 +4165,7 @@ function refSource(root: string, ref: string): FileSource {
  */
 export async function loadRefState(
   repoRoot: string,
-  ref: string,
+  ref: string | NamedCommit,
   notes?: Diagnostic[],
   prefix = '',
   isIgnoredPath: (relPath: string) => boolean = () => false,
@@ -4256,17 +4173,15 @@ export async function loadRefState(
   // message when a manifest on this ref stops the scan.
   judgedFound?: number
 ): Promise<RepoState> {
-  if (!isUsableRef(ref)) {
-    throw new DepGuardError(`ref "${ref}" is not a usable git ref`, 'git-error');
-  }
   const root = await resolveRepoRoot(repoRoot);
+  const at = await namedCommit(root, ref);
   const diagnostics: Diagnostic[] = [];
   const side = await loadState(
-    refSource(root, ref),
+    refSource(root, at),
     diagnostics,
     {
       kind: 'comparison',
-      label: `the trust base "${ref}"`,
+      label: `the trust base "${at.name}"`,
     },
     prefix,
     isIgnoredPath,
@@ -4275,7 +4190,7 @@ export async function loadRefState(
   // The trust base's own parse failures are decided by its own projects
   // only. It contributes control input (ignorePaths) to the other sides,
   // never project paths.
-  settleParseFailures([side], prefix, diagnostics, { judgedFound, trustBase: ref });
+  settleParseFailures([side], prefix, diagnostics, { judgedFound, trustBase: at.name });
   notes?.push(
     ...diagnostics.filter((d) => COMPARISON_SIDE_CODES.has(d.code) || d.code === CLASSIFICATION_INPUT_UNREAD)
   );
@@ -4286,28 +4201,28 @@ export async function loadRefState(
  * Which manifests are projects on a git ref, and why, without loading the
  * side for the scan: the trust base of a --staged --trust-base run, which
  * the ignorePaths rule reads as its reference side while the lockfile rules
- * keep HEAD. Never throws. A manifest there that does not parse contributes
- * no reasons, and a ref that cannot be classified at all contributes none,
- * so either way it excuses nothing and the commit hook gains no exit 2.
+ * keep HEAD. A manifest there that does not parse contributes no reasons, and
+ * a side that cannot be classified contributes none, so either way it excuses
+ * nothing and the commit hook gains no exit 2. A git call that fails is not
+ * one of those: it throws, as every read of the trust base does.
  */
 export async function loadRefProjects(
   repoRoot: string,
-  ref: string,
+  ref: string | NamedCommit,
   prefix = '',
   isIgnoredPath: (relPath: string) => boolean = () => false
 ): Promise<ProjectClassification> {
+  const root = await resolveRepoRoot(repoRoot);
+  const at = await namedCommit(root, ref);
+  const label = `the trust base "${at.name}"`;
   try {
-    if (!isUsableRef(ref)) {
-      return EMPTY_PROJECTS;
-    }
-    const root = await resolveRepoRoot(repoRoot);
-    const source = cachingSource(refSource(root, ref));
+    const source = cachingSource(refSource(root, at));
     const listedFiles = await source.listFiles();
     const classification = await classifySide(
       source,
       listedFiles,
       prefix,
-      { kind: 'comparison', label: `the trust base "${ref}"` },
+      { kind: 'comparison', label },
       [],
       manifestParser(),
       new Map()
@@ -4316,7 +4231,7 @@ export async function loadRefProjects(
     // its own.
     const unreadInputs = stoppingUnreadInputs(
       classification,
-      { kind: 'comparison', label: `the trust base "${ref}"` },
+      { kind: 'comparison', label },
       isIgnoredPath,
       []
     );
@@ -4327,7 +4242,10 @@ export async function loadRefProjects(
       positions: positionTexts(classification),
       manifestPaths: new Set(listedFiles.filter(isProjectManifestPath)),
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof DepGuardError && err.code === 'git-error') {
+      throw err;
+    }
     return EMPTY_PROJECTS;
   }
 }
@@ -4375,23 +4293,6 @@ export function projectManifestForLockfile(relPath: string): string | null {
   return null;
 }
 
-/**
- * True when two refs name the same tree, so a side already read from one
- * is exactly the side the other would give. Any failure answers false and
- * the caller reads the side again.
- */
-export async function refsNameSameTree(repoRoot: string, a: string, b: string): Promise<boolean> {
-  if (!isUsableRef(a) || !isUsableRef(b)) {
-    return false;
-  }
-  const root = await resolveRepoRoot(repoRoot);
-  const [left, right] = await Promise.all([
-    runGit(root, ['rev-parse', '--verify', '--quiet', `${a}^{tree}`]),
-    runGit(root, ['rev-parse', '--verify', '--quiet', `${b}^{tree}`]),
-  ]);
-  return left.ok && right.ok && left.stdout.trim() !== '' && left.stdout.trim() === right.stdout.trim();
-}
-
 export async function loadStates(
   repoRoot: string,
   mode: ScanMode,
@@ -4399,7 +4300,15 @@ export async function loadStates(
   // a manifest-parse message names where ignorePaths goes. judgeRest: when
   // only strays do not parse, load the rest and return a ManifestHold, which
   // the caller must turn into exit 2; without it every failure throws.
-  options: { isIgnoredPath?: (relPath: string) => boolean; trustBase?: string; judgeRest?: boolean } = {}
+  // base and head: the commits the run already resolved mode.ref and HEAD to
+  // (head null before the first commit). Left out, each is resolved here.
+  options: {
+    isIgnoredPath?: (relPath: string) => boolean;
+    trustBase?: string;
+    judgeRest?: boolean;
+    base?: NamedCommit;
+    head?: NamedCommit | null;
+  } = {}
 ): Promise<StatePair> {
   const isIgnoredPath = options.isIgnoredPath ?? (() => false);
   const settle = { trustBase: options.trustBase, judgeRest: options.judgeRest };
@@ -4430,9 +4339,10 @@ export async function loadStates(
   // Every side is loaded before any parse failure is decided, so one exit 2
   // lists them all and a comparison-side failure never hides a judged one.
   if (mode.kind === 'staged') {
-    const before = (await hasCommittedHead(root))
+    const head = options.head === undefined ? await resolveHead(root) : options.head;
+    const before = head !== null
       ? await loadState(
-          refSource(root, 'HEAD'),
+          refSource(root, head),
           diagnostics,
           { kind: 'comparison', label: 'HEAD' },
           prefix,
@@ -4455,11 +4365,8 @@ export async function loadStates(
     );
   }
 
-  if (!isUsableRef(mode.ref)) {
-    throw new DepGuardError(`base ref "${mode.ref}" is not a usable git ref`, 'git-error');
-  }
   const before = await loadState(
-    refSource(root, mode.ref),
+    refSource(root, options.base ?? (await namedCommit(root, mode.ref))),
     diagnostics,
     {
       kind: 'comparison',
@@ -4742,45 +4649,29 @@ export function hasSetupFileNames(manifests: readonly ParsedManifest[]): boolean
  * already defines it, exactly as for a pyproject.toml project name. Read
  * where that side's manifests are read: under the scan prefix, outside the
  * directory names an undeclared manifest is not read from. A symlink is
- * never followed. A file that cannot be read, or whose name cannot be
- * determined, adds no name, so the head's claim stays unconfirmed; a ref
- * that cannot be listed adds none either and says so.
+ * never followed. A file whose name cannot be determined adds no name, so the
+ * head's claim stays unconfirmed. A git call that fails throws, as every read
+ * of that side does.
  */
-export async function listSetupFileNamesAtRef(root: string, ref: string, prefix = ''): Promise<LocalNameListing> {
-  const source = refSource(root, ref);
-  let relPaths: string[];
-  try {
-    relPaths = (await source.listFiles()).filter((relPath) => {
-      const fileName = baseName(relPath);
-      return (fileName === SETUP_CFG || fileName === SETUP_PY) && underPrefix(relPath, prefix) && !pathSkipped(relPath);
-    });
-  } catch (err) {
-    return {
-      manifests: [],
-      diagnostics: [
-        {
-          code: LOCAL_NAME_LISTING_UNREAD,
-          message:
-            `online: the file listing of "${ref}" could not be read (${truncate(failureText(err))}), so no ` +
-            'setup.cfg or setup.py name is confirmed as defined there; a name only the head defines in one of ' +
-            'those files stays unconfirmed',
-        },
-      ],
-    };
-  }
+export async function listSetupFileNamesAtRef(
+  root: string,
+  ref: string | NamedCommit,
+  prefix = ''
+): Promise<ParsedManifest[]> {
+  const source = refSource(root, await namedCommit(root, ref));
+  const relPaths = (await source.listFiles()).filter((relPath) => {
+    const fileName = baseName(relPath);
+    return (fileName === SETUP_CFG || fileName === SETUP_PY) && underPrefix(relPath, prefix) && !pathSkipped(relPath);
+  });
   const { manifests } = await readLocalNameFiles(relPaths, async (relPath) => {
-    try {
-      if (await source.isSymlink(relPath)) {
-        return { unread: 'it is not a regular file' };
-      }
-      const text = await source.read(relPath);
-      if (text === null) {
-        return { unread: 'it could not be read' };
-      }
-      return text.length > MAX_LOCAL_NAME_FILE_BYTES ? { unread: 'it is over 1 MiB' } : { text };
-    } catch {
+    if (await source.isSymlink(relPath)) {
+      return { unread: 'it is not a regular file' };
+    }
+    const text = await source.read(relPath);
+    if (text === null) {
       return { unread: 'it could not be read' };
     }
+    return text.length > MAX_LOCAL_NAME_FILE_BYTES ? { unread: 'it is over 1 MiB' } : { text };
   });
-  return { manifests: manifests.filter(isSetupFileManifest), diagnostics: [] };
+  return manifests.filter(isSetupFileManifest);
 }

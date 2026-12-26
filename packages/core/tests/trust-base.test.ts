@@ -862,7 +862,7 @@ describe('pull-request mode: the ref itself', () => {
 
     await expect(scanPullRequest({ trustBase: '--upload-pack=touch' })).rejects.toMatchObject({
       code: 'trust-base-unresolvable',
-      message: expect.stringContaining('not a usable git ref'),
+      message: expect.stringContaining('it starts with a dash'),
     });
   });
 
@@ -959,7 +959,7 @@ describe('pull-request mode and --base are different concepts', () => {
 });
 
 // Issue #64: an explicit --base that resolves to HEAD is not itself a
-// trust-base misconfiguration (assertTrustBaseUsable never looks at
+// trust-base misconfiguration (the trust-base refusals never look at
 // --base), but once --trust-base is also present it is exactly as empty a
 // comparison -- every dependency reads as unchanged, so every
 // comparison-based signal goes quiet with nothing saying why. This is the

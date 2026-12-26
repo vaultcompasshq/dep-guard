@@ -85,7 +85,7 @@ describe('manifests below the scan root', () => {
     await write('sub/package.json', manifestJson({}));
     await write('sub/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('sub/package-lock.json', npmLock({ 'node_modules/left-pad': TAMPERED }));
     await commitAll('head');
 
@@ -129,7 +129,7 @@ describe('manifests below the scan root', () => {
     await write('frontend/package.json', manifestJson({}));
     await write('frontend/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('frontend/package-lock.json', npmLock({ 'node_modules/left-pad': TAMPERED }));
 
     const result = await scan({
@@ -194,7 +194,7 @@ describe('manifests below the scan root', () => {
     await write('apps/web/package.json', manifestJson({ react: '18.0.0' }));
     await write('apps/api/package.json', manifestJson({ react: '18.0.0' }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       'apps/web/package.json',
       manifestJson({ react: '18.0.0', 'reeact-definitely-not-real': '1.0.0' })
@@ -334,7 +334,7 @@ describe('an unparseable stray package.json', () => {
   test('under --trust-base, a head that adds the ignorePaths entry for its own broken package.json still exits 2', async () => {
     await write('package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['test/fixtures'] }));
     await write('test/fixtures/bad/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -407,7 +407,7 @@ describe('lockfile coverage is judged per directory', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('yarn.lock', `${ROOT_YARN}\nleft-pad@^1.0.0:\n  version "1.0.0"\n`);
 
     const result = await scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS });
@@ -423,7 +423,7 @@ describe('lockfile coverage is judged per directory', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'apps/web/package-lock.json'));
 
     let caught: unknown;
@@ -444,7 +444,7 @@ describe('lockfile coverage is judged per directory', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'apps/web/package-lock.json'));
     await write('apps/web/package.json', manifestJson({}));
 
@@ -469,7 +469,7 @@ describe('lockfile coverage is judged per directory', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'package-lock.json'));
     await write('yarn.lock', ROOT_YARN);
 
@@ -486,7 +486,7 @@ describe('a finding names the lockfile that changed', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': TAMPERED }));
 
     const result = await scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS });
@@ -550,7 +550,7 @@ describe('a frontend and backend layout with nothing at the root', () => {
   test('a dependency added only in frontend/package.json is a finding', async () => {
     await layout();
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('frontend/package.json', manifestJson({ 'left-pad': '^1.0.0', 'reeact-definitely-not-real': '1.0.0' }));
 
     const result = await scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS });
@@ -562,7 +562,7 @@ describe('a frontend and backend layout with nothing at the root', () => {
   test('a requirement added only in backend/requirements.txt is a pypi dependency in the delta', async () => {
     await layout();
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('backend/requirements.txt', 'requests==2.31.0\nflask==3.0.0\n');
 
     const result = await scan({ repoRoot: repo, mode: { kind: 'base', ref: 'base' }, corpusDir: FIXTURE_CORPUS });
@@ -583,7 +583,7 @@ describe('an unread lockfile beside a read one is judged in its own directory', 
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await write('apps/web/yarn.lock', '# yarn lockfile v1\n');
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('apps/web/yarn.lock', '# yarn lockfile v1\n\nleft-pad@^1.0.0:\n  resolved "https://evil.example/left-pad.tgz"\n');
 
     await expect(
@@ -811,7 +811,7 @@ describe('an ignorePaths entry that only drops an unparsed manifest (0.15.0)', (
     await write('package.json', manifestJson({}));
     await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({ 'reeact-definitely-not-real': '1.0.0' }));
     await rm(path.join(repo, 'tools'), { recursive: true });
     await commitAll('head');
@@ -831,7 +831,7 @@ describe('which side decides (0.15.0)', () => {
     await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'] }));
     await write('packages/a/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({}));
     await write('packages/a/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -877,7 +877,7 @@ describe('which side decides (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/x/package.json', manifestJson({ 'left-pad': '1.0.0' }));
     await write('tools/x/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('head');
@@ -906,13 +906,13 @@ describe('which side decides (0.15.0)', () => {
     await write('tools/x/package.json', manifestJson({}));
     await write('tools/x/package-lock.json', npmLock({}));
     await commitAll('trust');
-    await git('tag', 'trust');
+    await git('branch', 'trust');
     if (!baseKeepsLockfile) {
       await rm(path.join(repo, 'tools/x/package-lock.json'));
     }
     await write('README.md', 'base\n');
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'tools/x/package-lock.json'), { force: true });
     await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -950,7 +950,7 @@ describe('which side decides (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/x/package.json', manifestJson({ reqeusts: '1.0.0' }));
     await commitAll('head');
 
@@ -975,7 +975,7 @@ describe('a root workspace member the walk reaches is always a project (0.15.0)'
     await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'] }));
     await write('packages/ok/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('fixtures/evil/package.json', '{"dependencies": {"reqeusts": "1.0.0"}} x');
     await symlink('../fixtures/evil', path.join(repo, 'packages', 'evil'));
     await commitAll('head');
@@ -1167,7 +1167,7 @@ describe('subdirectory scans (0.15.0)', () => {
     await write('tools/y/package.json', BROKEN_PACKAGE_JSON);
     await write('tools/z/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'other', 'package.json'));
     await write('other/package.json', manifestJson({}));
     await commitAll('head');
@@ -1314,7 +1314,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
       await write('package.json', manifestJson({ react: '1.0.0' }));
       await write('tools/x/package.json', manifestJson({}));
       await commitAll('base');
-      await git('tag', '-f', 'base');
+      await git('branch', '-f', 'base');
       await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0' }));
       await write('tools/x/package.json', manifestJson({ raect: '1.0.0' }));
       await write(STRAY, BROKEN_PACKAGE_JSON);
@@ -1400,7 +1400,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('.dep-guard.json', JSON.stringify({ deny: [{ name: 'event-stream', reason: 'refused' }] }));
     await write('package.json', manifestJson({ ms: '2.1.3' }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('head');
 
@@ -1413,7 +1413,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('.dep-guard.json', JSON.stringify({ online: true }));
     await write('package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({ 'some-name-nobody-has': '1.0.0' }));
     await commitAll('head');
     const opts: Opts = { mode: { kind: 'base', ref: 'base' }, trustBase: 'base', online: false };
@@ -1431,7 +1431,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', manifestJson({ 'left-pad': '1.0.0' }));
     await write('package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'package-lock.json'));
     await write('yarn.lock', '# yarn lockfile v1\n\n\nleft-pad@1.0.0:\n  version "1.0.0"\n');
     await write(STRAY, BROKEN_PACKAGE_JSON);
@@ -1448,7 +1448,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0' }));
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({ react: '1.0.0', reqeusts: '1.0.0', raect: '1.0.0' }));
     await commitAll('head');
 
@@ -1465,7 +1465,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', manifestJson({}));
     await write('tools/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('tools/x/package.json', manifestJson({ reqeusts: '1.0.0' }));
     await commitAll('head');
 
@@ -1484,7 +1484,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(STRAY, manifestJson({}));
     await commitAll('head');
 
@@ -1538,7 +1538,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     async ({ before, after, opts }) => {
       await before();
       await commitAll('base');
-      await git('tag', 'base');
+      await git('branch', 'base');
       await after();
       await write('apps/x/package.json', BROKEN_PACKAGE_JSON);
       await commitAll('head');
@@ -1558,7 +1558,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('apps/x/package.json', manifestJson({}));
     await write('apps/x/package-lock.json', npmLock({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'apps/x/package-lock.json'));
     await write('apps/x/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -1574,7 +1574,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', BROKEN_PACKAGE_JSON);
     await write('tools/z/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({}));
     await write('tools/y/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -1605,7 +1605,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('apps/x/package.json', manifestJson({}));
     await write('apps/x/package-lock.json', npmLock({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
   async function finish(opts: Opts): Promise<void> {
     if (opts.mode?.kind === 'staged') {
@@ -1670,7 +1670,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('apps/y/package.json', manifestJson({}));
     await write('apps/y/package-lock.json', npmLock({}));
     await commitAll('base again');
-    await git('tag', '-f', 'base');
+    await git('branch', '-f', 'base');
     await rm(path.join(repo, 'apps'), { recursive: true });
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('head');
@@ -1747,7 +1747,7 @@ describe('strays that do not parse: the rest is judged and the run is still exit
   test('P13 control: a trust base with no root package.json has no root project to be gone', async () => {
     await write('tools/x/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('head');
 
@@ -1760,10 +1760,10 @@ describe('strays that do not parse: the rest is judged and the run is still exit
     await write('package.json', manifestJson({}));
     await write(STRAY, BROKEN_PACKAGE_JSON);
     await commitAll('trust');
-    await git('tag', 'trust');
+    await git('branch', 'trust');
     await write('README.md', 'a later base\n');
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package.json', manifestJson({ reqeusts: '1.0.0' }));
     await commitAll('head');
 
@@ -1829,7 +1829,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('old/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'old'), { recursive: true });
     await write('package.json', JSON.stringify({ name: 'app', version: '1.0.0', workspaces: ['packages/*'], pnpm: 'x' }));
     await write('packages/broken/package.json', BROKEN_PACKAGE_JSON);
@@ -1906,7 +1906,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('old/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('new/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('head');
 
@@ -1925,7 +1925,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('old/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'old'), { recursive: true });
     await commitAll('head');
 
@@ -1964,7 +1964,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('d/package.json/package.json', manifestJson({ 'reeact-definitely-not-real': '1.0.0' }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'd'), { recursive: true });
     await write('d/package.json', BROKEN_PACKAGE_JSON);
 
@@ -1985,7 +1985,7 @@ describe('every fatal parse error in one exit 2 (0.15.0)', () => {
     await write('package.json', manifestJson({}));
     await write('fix/*/package.json', BROKEN_PACKAGE_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'fix'), { recursive: true });
     await commitAll('head');
 
@@ -2107,7 +2107,7 @@ describe('a root lockfile does not stand in for a deleted nested one', () => {
     await write('apps/web/package.json', manifestJson({ 'left-pad': '^1.0.0' }));
     await write('apps/web/package-lock.json', npmLock({ 'node_modules/left-pad': CLEAN }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'apps/web/package-lock.json'));
 
     let caught: unknown;

@@ -1295,7 +1295,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
   ])('%s: the count and no advice, for a manifest a full scan would name', async (_label, flags) => {
     await write('package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'head\n');
     await commitAll('head');
     await write('test/a/package.json', manifestJson(RISKY));
@@ -1428,7 +1428,7 @@ describe('blocking findings under test and fixture paths are counted, and nothin
     );
     await write('package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write(
       `${directory}/a/package.json`,
       manifestJson({
@@ -1822,7 +1822,9 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     await write('package.json', manifestJson({}));
     await write('d/package.json/package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
+    await write('README.md', 'head\n');
+    await commitAll('head');
     await rm(path.join(repo, 'd'), { recursive: true });
     await write('d/package.json', NOT_JSON);
 
@@ -1842,7 +1844,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     await write('package.json', manifestJson({}));
     await write('fix/*/package.json', NOT_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'fix'), { recursive: true });
     await commitAll('head');
 
@@ -1859,7 +1861,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
   test('a * path broken on the judged side of a --trust-base run is told only to fix it', async () => {
     await write('package.json', manifestJson({}));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'head\n');
     await commitAll('head');
     await write('fix/*/package.json', NOT_JSON);
@@ -1875,7 +1877,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     await write('package.json', manifestJson({}));
     await write('old/package.json', NOT_JSON);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'old'), { recursive: true });
     await commitAll('head');
 
@@ -1921,7 +1923,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     await write('package.json', manifestJson({}));
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['new/package.json'] }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, '.dep-guard.json'));
     await write('new/package.json', NOT_JSON);
 
@@ -1940,7 +1942,7 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
     await write('old/package.json', NOT_JSON);
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['old/package.json'] }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, '.dep-guard.json'));
     await rm(path.join(repo, 'old'), { recursive: true });
 
@@ -1961,10 +1963,10 @@ describe('a manifest-parse refusal says how to leave a broken fixture out', () =
   async function trustFixture(): Promise<void> {
     await write('package.json', manifestJson({}));
     await commitAll('untrusted');
-    await git('tag', 'untrusted');
+    await git('branch', 'untrusted');
     await write('.dep-guard.json', JSON.stringify({ ignorePaths: ['new/package.json'] }));
     await commitAll('trusted');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await write('README.md', 'head\n');
     await commitAll('head');
     await write('new/package.json', NOT_JSON);

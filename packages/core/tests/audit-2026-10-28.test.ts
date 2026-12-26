@@ -52,7 +52,7 @@ async function commit(message: string): Promise<void> {
 
 async function tagBase(): Promise<void> {
   await commit('base');
-  await git('tag', 'base');
+  await git('branch', 'base');
 }
 
 function pkg(name: string, dependencies: Record<string, string>, extra: Record<string, unknown> = {}): string {
