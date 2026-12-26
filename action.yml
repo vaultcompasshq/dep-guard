@@ -870,7 +870,7 @@ runs:
         # What is passed is a commit id, not a ref name: the commit GitHub
         # merged this pull request onto when that merge is what is checked
         # out, and otherwise the base commit the event names. A ref in the
-        # checkout never chooses it.
+        # checkout never chooses it: origin can be the author's fork.
         #
         # There is no opt-out branch here on purpose: an explicit ref
         # REDIRECTS pull-request mode, it never disables it, and the
@@ -878,7 +878,7 @@ runs:
         # an event with no base branch, where nothing is passed, so push and
         # schedule runs are unchanged.
         BASE_COMMIT=""
-        if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_PR_HEAD_SHA}" ]]; then
           could_not_run() {
             printf '::error::dep-guard could not run (exit 2): %s Nothing was scanned.\n' "$1"
             echo "results_file=" >> "${GITHUB_OUTPUT}"
@@ -915,20 +915,45 @@ runs:
             LOOK="$(dirname "${LOOK}")"
           done
 
+          # The checkout has to contain the pull request: its head is HEAD, a
+          # parent of HEAD or further back. The base branch alone, which is
+          # what pull_request_target checks out by default, has nothing of
+          # it, and a scan of that says nothing about the pull request. The
+          # parents are read from the commit itself, since a shallow clone
+          # does not report the ones it leaves out.
+          if [[ ! "${DG_PR_HEAD_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            could_not_run 'the event names a base branch and no head commit.'
+          fi
+          if ! HEAD_ID="$(base_git rev-parse --verify --quiet 'HEAD^{commit}')" || ! HEAD_OBJECT="$(base_git cat-file commit "${HEAD_ID}")"; then
+            could_not_run 'git could not read the checked-out commit.'
+          fi
+          HEAD_PARENTS=""
+          while IFS= read -r HEAD_LINE; do
+            if [[ -z "${HEAD_LINE}" ]]; then
+              break
+            fi
+            if [[ "${HEAD_LINE}" == "parent "* ]]; then
+              HEAD_PARENTS="${HEAD_PARENTS} ${HEAD_LINE#parent }"
+            fi
+          done <<< "${HEAD_OBJECT}"
+          if [[ " ${HEAD_ID}${HEAD_PARENTS} " != *" ${DG_PR_HEAD_SHA} "* ]] &&
+            ! base_git merge-base --is-ancestor "${DG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
+            could_not_run "the checkout does not contain the pull request: ${DG_PR_HEAD_SHA} is not in the history of the checked-out commit ${HEAD_ID}. Leave ref unset on actions/checkout on pull_request; on pull_request_target it checks out the base branch unless ref names the pull request."
+          fi
+        fi
+
+        if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
           if [[ ! "${DG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             could_not_run 'the event names a base branch and no base commit.'
           fi
           BASE_COMMIT="${DG_PR_BASE_SHA}"
           BASE_FROM='the base commit in the pull request event'
           if [[ "${DG_EVENT_NAME}" == "pull_request" ]]; then
-            if ! HEAD_LINE="$(base_git rev-list --parents --max-count=1 HEAD --)"; then
-              could_not_run 'git could not read the checked-out commit.'
-            fi
-            read -r -a HEAD_IDS <<< "${HEAD_LINE}"
             # GitHub's own merge and no other: the commit the event is about,
             # with the pull request's head as its second parent.
-            if (( ${#HEAD_IDS[@]} == 3 )) && [[ "${HEAD_IDS[0]}" == "${DG_EVENT_SHA}" && "${HEAD_IDS[2]}" == "${DG_PR_HEAD_SHA}" ]]; then
-              BASE_COMMIT="${HEAD_IDS[1]}"
+            read -r FIRST_PARENT SECOND_PARENT OTHER_PARENTS <<< "${HEAD_PARENTS}"
+            if [[ "${HEAD_ID}" == "${DG_EVENT_SHA}" && "${SECOND_PARENT}" == "${DG_PR_HEAD_SHA}" && -z "${OTHER_PARENTS}" ]]; then
+              BASE_COMMIT="${FIRST_PARENT}"
               BASE_FROM='the commit GitHub merged this pull request onto'
             fi
           fi

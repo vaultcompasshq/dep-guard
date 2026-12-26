@@ -957,6 +957,67 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     expect(run(p, { DG_EVENT_NAME: 'pull_request_target', DG_PR_BASE_SHA: other }).args).toContain(both(other));
   });
 
+  test('never takes the base from origin, which can be the fork', () => {
+    // repository: the head repository, so origin/main is the author's.
+    const looser = pull({}, { '.dep-guard.json': '{"failOn":"medium"}\n' });
+    const fork = moveBase(looser, { '.dep-guard.json': '{"failOn":"none"}\n' });
+    git(looser.ws, 'checkout', '-q', '--detach', looser.head);
+    const r = run(looser);
+    expectStopped(r, 'Update this branch from main and push');
+    // With the same rules there, the event's commit is still the base.
+    const same = pull();
+    const other = moveBase(same, { 'c.txt': 'fork\n' });
+    git(same.ws, 'checkout', '-q', '--detach', same.head);
+    const s = run(same);
+    expect(s.args).toContain(both(same.base));
+    expect(r.args + s.args).not.toContain(fork);
+    expect(s.args).not.toContain(other);
+  });
+
+  test('stops when the checkout does not contain the pull request', () => {
+    // The base branch, which is what pull_request_target checks out unless
+    // it is told otherwise, and what ref: main gives on pull_request.
+    const p = pull();
+    const tip = moveBase(p, { 'c.txt': 'newer\n' });
+    git(p.ws, 'checkout', '-q', '--detach', tip);
+    const says = `the checkout does not contain the pull request: ${p.head}`;
+    expectStopped(run(p, { DG_EVENT_NAME: 'pull_request_target', DG_EVENT_SHA: tip }), says);
+    expectStopped(run(p), says);
+    // On an event with a pull request and no base branch in the environment.
+    expectStopped(run(p, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' }), says);
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    expectStopped(run(p), says);
+    // A commit that is not there at all.
+    expectStopped(run(p, { DG_PR_HEAD_SHA: 'a'.repeat(40) }), 'the checkout does not contain the pull request');
+  });
+
+  test('takes a checkout that has the pull request further back', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    p.commit({ 'd.txt': 'a step of the workflow\n' }, 'on top');
+    expect(run(p).args).toContain(both(p.base));
+    const r = run(pull(), { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' });
+    expect(r.status).toBe(0);
+    expect(r.args).not.toContain('--trust-base');
+  });
+
+  test('knows the pull request in a shallow clone of the merge', () => {
+    const p = pull();
+    git(p.ws, 'update-ref', 'refs/pull/1/merge', p.merge);
+    const shallow = path.join(p.runner.dir, 'shallow');
+    git(p.runner.dir, 'init', '-q', shallow);
+    const fetch = (depth, ref) => git(shallow, 'fetch', '-q', '--depth', depth, `file://${p.ws}`, ref);
+    fetch('1', '+refs/pull/1/merge:refs/remotes/pull/1/merge');
+    git(shallow, 'checkout', '-q', '--detach', 'refs/remotes/pull/1/merge');
+    const at = { ...p, ws: shallow };
+    at.runner = { ...p.runner, env: p.runner.env };
+    // The parent is recorded and not there: said as what it is.
+    expectStopped(run(at), 'Set fetch-depth: 0');
+    fetch('2', '+refs/pull/1/merge:refs/remotes/pull/1/merge');
+    git(shallow, 'fetch', '-q', '--depth', '1', `file://${p.ws}`, '+refs/remotes/origin/main:refs/remotes/origin/main');
+    expect(run(at).args).toContain(both(p.base));
+  });
+
   test('a newer base branch passes when the rules there are the same', () => {
     const p = pull();
     // A config below the root is not one dep-guard reads.
@@ -1095,12 +1156,14 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     expect(run(p).args).toContain(both(p.base));
   });
 
-  test('stops when the base commit is not in the checkout, or the event names none', () => {
+  test('stops when the base commit is not in the checkout, or the event names no commit', () => {
     const p = pull();
     git(p.ws, 'checkout', '-q', '--detach', p.head);
     expectStopped(run(p, { DG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
     expectStopped(run(p, { DG_PR_BASE_SHA: '' }), 'no base commit');
     expectStopped(run(p, { DG_PR_BASE_SHA: 'main' }), 'no base commit');
+    expectStopped(run(p, { DG_PR_HEAD_SHA: '' }), 'no head commit');
+    expectStopped(run(p, { DG_PR_HEAD_SHA: 'main' }), 'no head commit');
   });
 
   test('stops when the base branch is not in the checkout', () => {

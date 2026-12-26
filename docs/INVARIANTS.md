@@ -3488,9 +3488,15 @@ On an event with a base branch the composite Action passes a full commit id
 for `--trust-base` and `--base`. On `pull_request` with GitHub's own merge
 checked out (HEAD is `github.sha`, two parents, the second the pull request's
 head) it is the first parent; otherwise it is the event's base commit. A ref in
-the checkout never chooses it: `refs/remotes/origin/<base>` is only compared
-with it. That ref has to be in the checkout, and a control file that differs
-there is exit 2.
+the checkout never chooses it, since `origin` is the author's fork when a
+workflow checks that out: `refs/remotes/origin/<base>` is only compared with it.
+That ref has to be in the checkout, and a control file that differs there is
+exit 2.
+
+- **The checkout has to contain the pull request**, on any event that names its
+  head commit: that commit is HEAD, a parent in the HEAD commit object (which a
+  shallow clone still has) or an ancestor of HEAD. Otherwise exit 2, since a scan
+  of the base branch alone says nothing about the pull request.
 
 - **The files compared are the ones the code reads from the trust base**:
   `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
@@ -3533,6 +3539,12 @@ words. That is:
   UTF-8 or ASCII.
 
 A base branch that moves after the checkout is seen by the next run.
+
+**Known limit**: a head checkout can be stopped for a change of the base branch
+that the head already has, because the event's base commit can be older than the
+commit the branch was last updated from. The default merge checkout has no such
+case. An explicit `trust-base` or `base` input is only as good as the remote it
+was fetched from.
 
 Pinned by the block `the base commit of a pull request` in
 `scripts/tests/action-run-script.test.mjs`. Its test `compares every control

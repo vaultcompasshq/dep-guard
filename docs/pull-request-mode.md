@@ -333,7 +333,27 @@ different base.
 the commit checked out is the merge GitHub built, the base is the commit it
 merged the pull request onto. In every other case (a checkout of the head
 commit, `pull_request_target`) it is the base commit the event names. The log
-shows the branch name beside the commit, and the reports show the commit id.
+shows the branch name beside the commit, and the reports show the commit id. A
+branch in the checkout never chooses the base, since `origin` is the author's
+fork when a workflow checks that out.
+
+**The checkout has to contain the pull request.** When its head commit is not
+the checked-out commit or in the history of it, the step exits 2. That is what
+happens on `pull_request_target` with `actions/checkout` left at its default,
+which is the base branch, and with `ref: main`: such a run would scan nothing of
+the pull request.
+
+**Use the default merge checkout on `pull_request`** (no `ref` on
+`actions/checkout`). With a head checkout the base commit is the one the event
+names, which can be older than the commit the branch was last updated from, so
+the step can stop and ask for an update for a rule the branch already has.
+
+**When a pull request is retargeted to another base branch, GitHub does not run
+the check again** unless the workflow lists `edited` in the `pull_request`
+types.
+
+An explicit `trust-base` or `base` input is only as good as the remote it was
+fetched from: a ref fetched from a fork is the author's.
 
 The base branch can move after that. If a rule dep-guard reads from its base
 differs between that commit and the base branch in the checkout, the step
