@@ -473,6 +473,7 @@ interface FileSource {
 // a symlink.
 type GitListing = Map<string, string | null>;
 const SYMLINK_MODE = '120000';
+const GITLINK_MODE = '160000';
 
 interface GitListingResult {
   files: GitListing;
@@ -481,6 +482,8 @@ interface GitListingResult {
   objectIds: Map<string, string>;
   // Every listed path whose entry is a symlink (mode 120000).
   symlinks: Set<string>;
+  // Every listed path whose entry is a submodule's commit (mode 160000).
+  gitlinks: Set<string>;
 }
 
 // Parses the -z output of "git ls-tree -r" ("mode type oid<TAB>path") or
@@ -497,6 +500,7 @@ async function loadGitListing(
   const files: GitListing = new Map();
   const objectIds = new Map<string, string>();
   const symlinks = new Set<string>();
+  const gitlinks = new Set<string>();
   for (const entry of stdout.split('\0')) {
     if (entry === '') {
       continue;
@@ -520,9 +524,12 @@ async function loadGitListing(
       symlinks.add(filePath);
       continue;
     }
+    if (fields[0] === GITLINK_MODE) {
+      gitlinks.add(filePath);
+    }
     files.set(filePath, objectId ?? null);
   }
-  return { files, objectIds, symlinks };
+  return { files, objectIds, symlinks, gitlinks };
 }
 
 function isLockfileName(filePath: string): boolean {
@@ -577,7 +584,14 @@ function gitSource(
   };
   const files = async (): Promise<GitListing> => (await loaded()).files;
   const readListed = async (relPath: string): Promise<string> => {
-    const objectId = (await loaded()).objectIds.get(relPath);
+    const { objectIds, gitlinks } = await loaded();
+    if (gitlinks.has(relPath)) {
+      throw new DepGuardError(
+        `git lists ${relPath} at ${side} as a gitlink (a submodule), which has no contents to read. Nothing was checked.`,
+        'git-error'
+      );
+    }
+    const objectId = objectIds.get(relPath);
     if (objectId === undefined) {
       throw new DepGuardError(
         `git lists ${relPath} at ${side} with no single content (an unmerged path). Nothing was checked.`,
@@ -614,7 +628,7 @@ function gitSource(
           continue;
         }
         const blobId = listed.get(relPath) ?? null;
-        if (blobId === null) {
+        if (blobId === null || (await loaded()).gitlinks.has(relPath)) {
           result.set(relPath, await readListed(relPath));
           continue;
         }
@@ -4058,9 +4072,10 @@ export async function probeManifestOnDisk(root: string, prefix = ''): Promise<bo
 }
 
 // git lists a tree from the top of the working tree, so the toplevel is what
-// every path in this module is relative to. Resolving it (rather than trusting the argument) also doubles as the "is this a git
-// repository at all" check, and normalises the symlinked temp directories
-// that macOS hands out.
+// every path in this module is relative to. Resolving it (rather than
+// trusting the argument) also doubles as the "is this a git repository at
+// all" check, and normalises the symlinked temp directories that macOS
+// hands out.
 async function resolveRepoRoot(repoRoot: string): Promise<string> {
   const toplevel = (await gitOrThrow(repoRoot, ['rev-parse', '--show-toplevel'])).trim();
   return toplevel === '' ? repoRoot : toplevel;
