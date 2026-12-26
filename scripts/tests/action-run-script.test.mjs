@@ -268,7 +268,7 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     expect(invoke('true')).not.toContain('--no-online');
   });
 
-  test('passes --trust-base on a pull_request event and nowhere else', () => {
+  test('passes no --trust-base off a pull_request event unless the input is set', () => {
     // Same shape as the online test above, and for the same reason: the
     // argument assembly is proven as executed rather than by reading
     // action.yml. GITHUB_BASE_REF is set by GitHub on, and only on, a
@@ -279,19 +279,13 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     // A push or schedule run: no base ref, no flag, behaviour unchanged.
     expect(invoke({})).not.toContain('--trust-base');
 
-    // A pull_request run: the base branch's remote-tracking ref by its full
-    // name. Bare "main" would not resolve after a detached-HEAD checkout.
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base refs/remotes/origin/main');
-
-    // An explicit input REDIRECTS pull-request mode; it never disables it.
-    // There is no value that disables it, which the validate step enforces
-    // and the describe block below pins.
-    expect(
-      invoke({ GITHUB_BASE_REF: 'main' }, { 'trust-base': 'origin/release' })
-    ).toContain('--trust-base origin/release');
+    // What a pull_request run passes needs a real checkout: see "the base
+    // commit of a pull request" below. Off that event an explicit input is
+    // passed as it is.
+    expect(invoke({}, { 'trust-base': 'origin/release' })).toContain('--trust-base origin/release');
   });
 
-  test('passes --base by default on a pull_request event, and redirects only off it', () => {
+  test('passes no --base off a pull_request event unless the input is set', () => {
     // Unlike --trust-base, an explicit `base` input cannot redirect a
     // pull_request run: the validate step refuses that combination before
     // this step is ever reached (see "Validate inputs, base" below), because
@@ -304,10 +298,8 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     // A push or schedule run: no base ref, no flag, behaviour unchanged.
     expect(invoke({})).not.toContain('--base');
 
-    // A pull_request run with no explicit `base`: the base branch's
-    // remote-tracking ref by its full name, same reasoning as --trust-base
-    // (a bare "main" would not resolve after a detached-HEAD checkout).
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--base refs/remotes/origin/main');
+    // A pull_request run passes the base commit: see "the base commit of a
+    // pull request" below.
 
     // An explicit `base` input redirects comparison off a pull_request
     // event, same as `trust-base` does off that event. On a pull_request
@@ -678,6 +670,320 @@ describe('action.yml runs the installed scanner and nothing else', () => {
   });
 });
 
+// Every place packages/core/src reads a file of the trust base as a control
+// input, taken from the source: the third argument of each
+// readControlFileAtRef call, with constants resolved to file names.
+const CORE_SRC = path.join(ROOT, 'packages', 'core', 'src');
+
+function controlFileReads() {
+  const texts = readdirSync(CORE_SRC, { recursive: true })
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => readFileSync(path.join(CORE_SRC, name), 'utf8'));
+  const constants = new Map();
+  for (const text of texts) {
+    for (const match of text.matchAll(/^export const ([A-Z][A-Z0-9_]*) = '([^']+)';$/gm)) {
+      constants.set(match[1], match[2]);
+    }
+  }
+  const files = new Set();
+  const other = new Set();
+  let calls = 0;
+  for (const text of texts) {
+    for (const match of text.matchAll(/(?<!function )\breadControlFileAtRef\(([^()]*)\)/g)) {
+      calls += 1;
+      const argument = match[1].split(',')[2]?.trim() ?? match[0];
+      if (constants.has(argument)) {
+        files.add(constants.get(argument));
+      } else {
+        other.add(argument);
+      }
+    }
+    // Every mention is a call read above, the declaration, an import, or a
+    // comment: one passed around under another name would be missed.
+    for (const line of text.split('\n')) {
+      if (/\breadControlFileAtRef\b(?!\()/.test(line) && !/^\s*(\/\/|\*|import\b)/.test(line)) {
+        other.add(line.trim());
+      }
+    }
+  }
+  return { files: [...files].sort(), other: [...other].sort(), calls };
+}
+
+// The names a Python manifest is read under, from pythonManifestKind.
+function pythonNames() {
+  const text = readFileSync(path.join(CORE_SRC, 'python-manifest.ts'), 'utf8');
+  const body = /export function pythonManifestKind\([\s\S]*?\n}\n/.exec(text)[0];
+  return [...body.matchAll(/base === ([A-Z_]+)\b/g)].map(
+    (match) => new RegExp(`^const ${match[1]} = '([^']+)';$`, 'm').exec(text)[1]
+  );
+}
+
+const REQUIREMENTS_NAMES = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt', 'svc/requirements/base.txt', 'requirements.in'];
+
+// Real checkouts: what the step passes on a pull request, and when it stops.
+describe('action.yml "Run dep-guard", the base commit of a pull request', () => {
+  const git = (cwd, ...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    }).trim();
+
+  const put = (ws, file, text) => {
+    mkdirSync(path.dirname(path.join(ws, file)), { recursive: true });
+    writeFileSync(path.join(ws, file), text);
+    git(ws, 'add', '-f', file);
+  };
+
+  // main at `base`, a pull request at `head`, and GitHub's merge of the two
+  // checked out, as actions/checkout leaves it.
+  function pull(inputs = {}, baseFiles = {}) {
+    const runner = makeRunner({ 'sarif-output': 'args.txt', ...inputs });
+    installStubScanner(runner, { echoArgs: true });
+    const ws = runner.workspace;
+    const commit = (files, message) => {
+      for (const [file, text] of Object.entries(files)) {
+        put(ws, file, text);
+      }
+      git(ws, 'commit', '-qm', message);
+      return git(ws, 'rev-parse', 'HEAD');
+    };
+    git(ws, 'init', '-q', '-b', 'main');
+    const base = commit({ 'a.txt': 'base\n', 'sub/keep': 'x\n', ...baseFiles }, 'base');
+    git(ws, 'checkout', '-q', '-b', 'feature');
+    const head = commit({ 'b.txt': 'head\n' }, 'head');
+    git(ws, 'checkout', '-q', '--detach', base);
+    git(ws, 'merge', '-q', '--no-ff', '-m', 'merge', head);
+    const merge = git(ws, 'rev-parse', 'HEAD');
+    git(ws, 'update-ref', 'refs/remotes/origin/main', base);
+    return { runner, ws, base, head, merge, commit };
+  }
+
+  const run = (p, env = {}) => {
+    const outputFile = path.join(p.runner.dir, 'github-output');
+    writeFileSync(outputFile, '');
+    const scriptFile = path.join(p.runner.dir, 'step.sh');
+    writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+      encoding: 'utf8',
+      cwd: cwdForStep('Run dep-guard', p.runner.ctx),
+      env: {
+        PATH: `${p.runner.pathDir}:${process.env.PATH ?? ''}`,
+        GITHUB_WORKSPACE: p.ws,
+        GITHUB_OUTPUT: outputFile,
+        ...p.runner.env,
+        GITHUB_BASE_REF: 'main',
+        DG_EVENT_NAME: 'pull_request',
+        DG_EVENT_SHA: p.merge,
+        DG_PR_HEAD_SHA: p.head,
+        DG_PR_BASE_SHA: p.base,
+        ...env,
+      },
+    });
+    const report = path.join(p.ws, 'args.txt');
+    return {
+      status: result.status,
+      stdout: result.stdout + result.stderr,
+      outputs: readFileSync(outputFile, 'utf8'),
+      args: existsSync(report) ? readFileSync(report, 'utf8') : '',
+      ran: existsSync(p.runner.cwdRecord),
+    };
+  };
+
+  // A newer commit on the base branch.
+  const moveBase = (p, files) => {
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    const tip = p.commit(files, 'newer');
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main', tip);
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    return tip;
+  };
+
+  const both = (id) => `--trust-base ${id} --base ${id}`;
+
+  function expectStopped(r, says) {
+    expect(r.stdout).toContain(says);
+    expect(r.ran).toBe(false);
+    expect(r.outputs).toContain('results_file=\n');
+    expect(r.outputs).toContain('exit_code=2');
+    expect(r.status).toBe(2);
+  }
+
+  test('declares every value it reads from the event', () => {
+    const env = action.extractStepEnv('Run dep-guard');
+    expect(env.GITHUB_BASE_REF).toBe('${{ github.base_ref }}');
+    expect(env.DG_EVENT_NAME).toBe('${{ github.event_name }}');
+    expect(env.DG_EVENT_SHA).toBe('${{ github.sha }}');
+    expect(env.DG_PR_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(env.DG_PR_BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}');
+  });
+
+  test("passes the first parent of GitHub's merge, not the older commit the event names", () => {
+    const p = pull();
+    const older = git(p.ws, 'commit-tree', '-m', 'older', `${p.base}^{tree}`);
+    const r = run(p, { DG_PR_BASE_SHA: older });
+    expect(r.status).toBe(0);
+    expect(r.args).toContain(both(p.base));
+    expect(r.stdout).toContain(`base branch main, read at commit ${p.base}`);
+  });
+
+  test('passes the event base for a head checkout, even a head that is itself a merge', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.head);
+    expect(run(p).args).toContain(both(p.base));
+    // The checked-out merge is the author's own: its first parent is not used.
+    const q = pull();
+    const first = git(q.ws, 'commit-tree', '-m', 'chosen', `${q.base}^{tree}`);
+    const own = git(q.ws, 'commit-tree', '-m', 'own merge', '-p', first, '-p', q.head, `${q.merge}^{tree}`);
+    git(q.ws, 'checkout', '-q', '--detach', own);
+    const r = run(q);
+    expect(r.args).toContain(both(q.base));
+    expect(r.args).not.toContain(first);
+  });
+
+  test('passes the event base on any event but pull_request', () => {
+    const p = pull();
+    const other = git(p.ws, 'commit-tree', '-m', 'event base', `${p.base}^{tree}`);
+    expect(run(p, { DG_EVENT_NAME: 'pull_request_target', DG_PR_BASE_SHA: other }).args).toContain(both(other));
+  });
+
+  test('a newer base branch passes when the rules there are the same', () => {
+    const p = pull();
+    // A config below the root is not one dep-guard reads.
+    moveBase(p, { 'c.txt': 'flask\n', 'package.json': '{}\n', 'sub/.npmrc': 'a=b\n', 'notes.md': '- a list\n' });
+    const r = run(p);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+  });
+
+  test('compares every control file the code reads from the trust base', () => {
+    const reads = controlFileReads();
+    expect(reads.calls).toBeGreaterThan(8);
+    // A new file name is run below. A new kind of argument has to be looked
+    // at: manifest.path is a Python manifest (its index lines), and relPath a
+    // package.json compared byte for byte with the judged one, not a rule.
+    expect(reads.other).toEqual(['manifest.path', 'relPath']);
+    expect(reads.files).toEqual(
+      expect.arrayContaining(['.dep-guard.json', '.dep-guard.local.json', '.dep-guard.baseline.json', '.npmrc'])
+    );
+    const python = pythonNames();
+    expect(python).toEqual(expect.arrayContaining(['pyproject.toml', 'Pipfile', 'uv.toml']));
+    for (const file of [...reads.files, ...python, ...python.map((name) => `svc/${name}`), ...REQUIREMENTS_NAMES]) {
+      const p = pull();
+      moveBase(p, { [file]: 'newer\n' });
+      const r = run(p);
+      expect([file, r.status, r.ran]).toEqual([file, 2, false]);
+      expectStopped(r, 'Update this branch from main and push');
+      expect(r.stdout).toContain(file);
+    }
+  });
+
+  test('sees a control file removed, or changed under another case', () => {
+    const p = pull({}, { '.dep-guard.json': '{}\n' });
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    git(p.ws, 'rm', '-q', '.dep-guard.json');
+    git(p.ws, 'commit', '-qm', 'removed');
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    expectStopped(run(p), 'Update this branch from main and push');
+    const q = pull();
+    moveBase(q, { '.Dep-Guard.json': '{}\n' });
+    expectStopped(run(q), 'Update this branch from main and push');
+  });
+
+  test('sees an index line changed in a file of any name, whatever the attributes say', () => {
+    // A requirements file another one includes with -r can have any name.
+    for (const line of ['--index-url https://pypi.example.com/simple', '-i https://pypi.example.com/simple', '--extra-index-url=https://pypi.example.com', '--find-links ./wheels', '-f ./wheels', '--no-index', '--pre --no-index', '--pypi-url https://pypi.example.com']) {
+      const p = pull({}, { 'deps/base.list': 'flask\n' });
+      // Attributes come from the checkout, which the pull request wrote.
+      writeFileSync(path.join(p.ws, '.gitattributes'), '* -diff\n');
+      git(p.ws, 'add', '.gitattributes');
+      moveBase(p, { 'deps/base.list': `${line}\nflask\n` });
+      writeFileSync(path.join(p.ws, '.gitattributes'), '* -diff\n');
+      const r = run(p);
+      expect([line, r.status]).toEqual([line, 2]);
+      expectStopped(r, 'deps/base.list');
+    }
+    const q = pull({}, { 'deps/base.list': 'flask\n' });
+    moveBase(q, { 'deps/base.list': 'flask\ndjango\n' });
+    expect(run(q).args).toContain(both(q.base));
+  });
+
+  test('sees a rule changed at the root when the scan path is a subdirectory', () => {
+    const p = pull({ path: 'sub' });
+    moveBase(p, { '.dep-guard.json': '{}\n' });
+    expectStopped(run(p), 'Update this branch from main and push');
+  });
+
+  test('a planted tag or branch changes nothing', () => {
+    const p = pull();
+    for (const ref of ['refs/tags/origin/main', 'refs/heads/origin/main', 'refs/tags/main', 'refs/tags/HEAD', 'refs/heads/HEAD']) {
+      git(p.ws, 'update-ref', ref, p.head);
+    }
+    expect(run(p).args).toContain(both(p.base));
+  });
+
+  test('stops when the base commit is not in the checkout, or the event names none', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.head);
+    expectStopped(run(p, { DG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
+    expectStopped(run(p, { DG_PR_BASE_SHA: '' }), 'no base commit');
+    expectStopped(run(p, { DG_PR_BASE_SHA: 'main' }), 'no base commit');
+  });
+
+  test('stops when the base branch is not in the checkout', () => {
+    const p = pull();
+    git(p.ws, 'update-ref', '-d', 'refs/remotes/origin/main');
+    // A longer name under it is not it.
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main/other', p.base);
+    expectStopped(run(p), 'the base branch main is not in the checkout');
+  });
+
+  test('stops when the scan path is not there, or is a repository made of committed files', () => {
+    expectStopped(run(pull({ path: 'absent' })), 'does not name a directory');
+    const layouts = [
+      { HEAD: 'ref: refs/heads/main\n', refs: null },
+      { HEAD: 'ref: refs/heads/main\n', commondir: '../common\n' },
+    ];
+    for (const layout of layouts) {
+      for (const dangling of [false, true]) {
+        const p = pull({ path: 'sub' });
+        for (const [name, text] of Object.entries(layout)) {
+          const at = path.join(p.ws, 'sub', name);
+          if (dangling) {
+            symlinkSync('nowhere', at);
+          } else if (text === null) {
+            mkdirSync(at);
+          } else {
+            writeFileSync(at, text);
+          }
+        }
+        expectStopped(run(p), 'holds HEAD and refs (or commondir)');
+      }
+    }
+    // HEAD alone is a file like any other, unless GIT_COMMON_DIR is set.
+    const q = pull({ path: 'sub' });
+    writeFileSync(path.join(q.ws, 'sub', 'HEAD'), 'notes\n');
+    expect(run(q).args).toContain(both(q.base));
+    const c = pull({ path: 'sub' });
+    writeFileSync(path.join(c.ws, 'sub', 'HEAD'), 'notes\n');
+    expectStopped(run(c, { GIT_COMMON_DIR: path.join(c.ws, '.git') }), 'holds HEAD and refs (or commondir)');
+  });
+
+  test('an explicit trust-base is passed as it is, beside the base commit', () => {
+    const p = pull({ 'trust-base': 'refs/remotes/origin/release' });
+    expect(run(p).args).toContain(`--trust-base refs/remotes/origin/release --base ${p.base}`);
+  });
+
+  test('looks nothing up on an event with no base branch', () => {
+    const p = pull({ base: 'refs/remotes/origin/main' });
+    const r = run(p, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'push', DG_PR_HEAD_SHA: '', DG_PR_BASE_SHA: '' });
+    expect(r.args).toContain('--base refs/remotes/origin/main');
+    expect(r.args).not.toContain('--trust-base');
+  });
+});
+
 // Runs the REAL "Validate inputs" step rather than a copy of its logic,
 // for the same reason the run-step tests above do: a private copy would
 // keep passing long after action.yml had drifted away from it.
@@ -871,7 +1177,7 @@ describe('action.yml "Validate inputs", base', () => {
     const run = runValidateWith({ base: 'origin/release' }, { GITHUB_BASE_REF: 'main' });
     expect(run.status).not.toBe(0);
     expect(run.stdout).toContain('base');
-    expect(run.stdout).toContain('refs/remotes/origin/$GITHUB_BASE_REF');
+    expect(run.stdout).toContain('the base commit');
     expect(run.stdout).toContain('pull_request');
     expect(run.stdout).toContain('cannot be redirected');
   });

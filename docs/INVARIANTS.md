@@ -3426,9 +3426,9 @@ union of both sides rather than either one.
 
 **The composite Action's `base` input (action.yml, around line 101, wired
 to `DG_BASE` and appended as `--base` in the run step's ARGS block, around
-line 856).** A `pull_request` run always passes `--base
-refs/remotes/origin/$GITHUB_BASE_REF`: this is the default and, unlike `trust-base`, it
-cannot be redirected there, since the validate step refuses an explicit
+line 1020).** A `pull_request` run always passes `--base` with the base
+commit ("The base commit of a pull request", below): this is the default and,
+unlike `trust-base`, it cannot be redirected there, since the validate step refuses an explicit
 `base` on that event (issue #62). A push, schedule, or workflow_dispatch
 run passes no `--base` unless the `base` input is set, and scans in audit
 mode when it is not, so the comparison-based lockfile-tamper signals
@@ -3481,6 +3481,43 @@ which the pull request chose.
 Pinned by `packages/cli/tests/base-name.test.ts`, which drives the built
 command line, runs every row for both flags and asserts which commit was used,
 and by `packages/core/tests/trust-base.test.ts`.
+
+## The base commit of a pull request
+
+On an event with a base branch the composite Action passes a full commit id
+for `--trust-base` and `--base`. On `pull_request` with GitHub's own merge
+checked out (HEAD is `github.sha`, two parents, the second the pull request's
+head) it is the first parent; otherwise it is the event's base commit. A ref in
+the checkout never chooses it: `refs/remotes/origin/<base>` is only compared
+with it. That ref has to be in the checkout, and a control file that differs
+there is exit 2.
+
+- **The files compared are the ones the code reads from the trust base**:
+  `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
+  baseline and `.npmrc`, all at the repository root) and `loadPythonControls`
+  in `python-trust.ts` (the index lines of every Python manifest). A Python
+  manifest is compared whole, so a new dependency in one counts as a change.
+  A requirements file reached only through `-r` can have any name, so a changed
+  line with an index option counts in every file, read as text whatever the
+  attributes in the checkout say.
+- **Not compared, because they are content and not rules**: what a
+  `package.json`, `setup.cfg` or `setup.py` at the base declares.
+- **An explicit `trust-base` input is passed as it is.** `--base` is still the
+  base commit then, and the comparison still runs: the `--base` side's deny
+  list is read too.
+- **The step looks for the repository by the rule of
+  `refuseCommittedRepository`** before its own git calls, which carry the same
+  pins as dep-guard's.
+
+Known limits: an index option that continues on the next line, where only the
+continued part changed, in a file no Python name matches; and a base branch
+that moves after the checkout, which the next run sees.
+
+Pinned by the block `the base commit of a pull request` in
+`scripts/tests/action-run-script.test.mjs`. Its test `compares every control
+file the code reads from the trust base` takes the names from the source and
+runs the step once for each, so it fails when the code reads a file the Action
+does not compare.
 
 ## The scanner is itself a control input, and comes from outside the tree
 

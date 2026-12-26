@@ -360,11 +360,21 @@ async function runCase({ caseId, actionFile, scenario, packages, version, root, 
     });
 
     const action = loadAction(actionFile);
+    const commitAt = (ref) => execFileSync('git', ['rev-parse', '--verify', ref], { cwd: workspace, encoding: 'utf8' }).trim();
+    const headSha = commitAt('refs/heads/main');
+    const baseSha = commitAt('refs/remotes/origin/main');
     // The version input is the exact version the packed packages carry, which
     // is also the version the hostile stand-in claims. A pin both sides
     // satisfy is the interesting case: it is the one where the pin cannot be
     // what decides, and only where npm looked can.
     const ctx = {
+      baseRef: 'main',
+      event: {
+        'github.event_name': 'pull_request',
+        'github.sha': headSha,
+        'github.event.pull_request.head.sha': headSha,
+        'github.event.pull_request.base.sha': baseSha,
+      },
       inputs: {
         version,
         path: '.',
@@ -390,9 +400,10 @@ async function runCase({ caseId, actionFile, scenario, packages, version, root, 
     // system directories.
     //
     // GITHUB_BASE_REF is set because pull_request is the run this boundary is
-    // about, and it is what makes the run step pass --trust-base refs/remotes/origin/main.
-    // Like GITHUB_WORKSPACE and GITHUB_OUTPUT it comes from the runner rather
-    // than from a step's env: mapping. Everything a STEP declares comes out of
+    // about, and it is what makes the run step pass --trust-base.
+    // Like GITHUB_WORKSPACE and GITHUB_OUTPUT the runner sets it; the run step
+    // also maps it, and the rest of the event, in its env: (ctx.baseRef and
+    // ctx.event). Everything a STEP declares comes out of
     // action.yml and nowhere else.
     const searchPath = stepPath({ workspace, toolBinDir: toolBin.dir });
 

@@ -79,9 +79,13 @@ inputs:
       against it either.
 
       Left at the default, this is decided by the event: on a
-      `pull_request` event the action passes
-      `refs/remotes/origin/$GITHUB_BASE_REF`, and on any other event it
-      passes nothing and behaviour is unchanged. Set it to a full ref name
+      `pull_request` event the action passes the base commit by its full
+      id: the commit GitHub merged the pull request onto, or the base
+      commit the event names when that merge is not what is checked out.
+      On any other event it passes nothing and behaviour is unchanged. The
+      run exits 2, and asks for the branch to be updated, when a file
+      dep-guard takes its rules from has changed on the base branch since
+      that commit. Set it to a full ref name
       or a full commit id to point pull-request mode at a different base;
       docs/pull-request-mode.md lists the names that are accepted.
 
@@ -114,8 +118,8 @@ inputs:
       the base branch is both the state you diverged from and the state
       whose rules were approved, but either can be set without the other.
 
-      On a `pull_request` event `base` is ALWAYS
-      `refs/remotes/origin/$GITHUB_BASE_REF`, and unlike `trust-base` this
+      On a `pull_request` event `base` is ALWAYS the base commit, the
+      same one `trust-base` defaults to, and unlike `trust-base` this
       one cannot be redirected there: an explicit value on a
       `pull_request` event is refused with an error rather than honoured,
       because a pull request could otherwise point the comparison at its
@@ -512,7 +516,7 @@ runs:
         case "${DG_BASE}" in
           [Oo][Ff][Ff])
             printf '::error::dep-guard: `base: off` is not supported. There is no value that disables comparison: on a same-repository pull_request event the workflow file runs from the pull request head, so an opt-out input would be settable by the pull request it governs.\n'
-            printf '::error::Leave `base` unset to use the default (refs/remotes/origin/$GITHUB_BASE_REF on a pull_request event, nothing on any other event), or set it to a real ref.\n'
+            printf '::error::Leave `base` unset to use the default (the base commit on a pull_request event, nothing on any other event), or set it to a real ref.\n'
             exit 1
             ;;
         esac
@@ -533,13 +537,13 @@ runs:
         # its own head or its own branch and make every one of its
         # dependency changes read as unchanged, emptying the delta the gate
         # exists to see. So on a pull_request event `base` is always
-        # `refs/remotes/origin/$GITHUB_BASE_REF`, exactly like the default, and an
+        # the base commit, exactly like the default, and an
         # explicit value is refused rather than honoured. GITHUB_BASE_REF
         # non-empty is the same pull-request test used above and in the run
         # step's own default.
         if [[ -n "${GITHUB_BASE_REF:-}" && -n "${DG_BASE}" ]]; then
           printf '::error::dep-guard: `base` cannot be set on a pull_request event: %q\n' "${DG_BASE}"
-          printf '::error::On a pull_request event base is always refs/remotes/origin/$GITHUB_BASE_REF and cannot be redirected, because a pull request could otherwise point the comparison at its own head or branch and empty the delta. Leave `base` unset on this event; set it on a push, schedule, or workflow_dispatch run instead.\n'
+          printf '::error::On a pull_request event base is always the base commit and cannot be redirected, because a pull request could otherwise point the comparison at its own head or branch and empty the delta. Leave `base` unset on this event; set it on a push, schedule, or workflow_dispatch run instead.\n'
           exit 1
         fi
 
@@ -745,6 +749,13 @@ runs:
         DG_SARIF_OUTPUT: ${{ inputs.sarif-output }}
         DG_TRUST_BASE: ${{ inputs.trust-base }}
         DG_BASE: ${{ inputs.base }}
+        # The event, for the base commit of a pull request (below). Declared
+        # here, so a workflow's own env cannot stand in for them.
+        GITHUB_BASE_REF: ${{ github.base_ref }}
+        DG_EVENT_NAME: ${{ github.event_name }}
+        DG_EVENT_SHA: ${{ github.sha }}
+        DG_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        DG_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         # NOT "set -uo pipefail". GitHub invokes a composite bash step as
         # `bash --noprofile --norc -eo pipefail {0}`, so errexit is
@@ -848,27 +859,139 @@ runs:
         fi
 
         # Pull-request mode. GITHUB_BASE_REF is set by GitHub on, and only
-        # on, a pull_request event, which is exactly the run where the tree
+        # on, a pull request event, which is exactly the run where the tree
         # being judged is written by someone who is not yet trusted. So the
         # event decides the default and no workflow has to remember to.
         #
-        # The full ref name, not a short one: GITHUB_BASE_REF is a branch
-        # NAME ("main"), and after actions/checkout only the
-        # remote-tracking ref exists locally. The full name can mean that
-        # ref and nothing else. A bare "main" would resolve to nothing on a
-        # detached-HEAD checkout and dep-guard would exit 2, which is safe
-        # but for the wrong reason and with a message about fetching that
-        # the user has already done.
+        # What is passed is a commit id, not a ref name: the commit GitHub
+        # merged this pull request onto when that merge is what is checked
+        # out, and otherwise the base commit the event names. A ref in the
+        # checkout never chooses it.
         #
         # There is no opt-out branch here on purpose: an explicit ref
         # REDIRECTS pull-request mode, it never disables it, and the
         # validate step refuses `off` before this line is reached. Empty on
-        # a non-pull_request event simply passes nothing, so push and
+        # an event with no base branch, where nothing is passed, so push and
         # schedule runs are unchanged.
+        BASE_COMMIT=""
+        if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+          could_not_run() {
+            printf '::error::dep-guard could not run (exit 2): %s Nothing was scanned.\n' "$1"
+            echo "results_file=" >> "${GITHUB_OUTPUT}"
+            echo "exit_code=2" >> "${GITHUB_OUTPUT}"
+            exit 2
+          }
+
+          if ! SCAN_DIR="$(cd "${ROOT}/${DG_PATH}" 2>/dev/null && pwd -P)"; then
+            could_not_run 'the `path` input does not name a directory in the checkout.'
+          fi
+
+          # The pins dep-guard's own git calls carry
+          # (packages/core/src/git-env.ts): no replace refs, no grafts, no
+          # commit-graph file, no repository without a .git entry.
+          base_git() {
+            GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/dep-guard-no-grafts \
+              git -C "${SCAN_DIR}" -c safe.bareRepository=explicit -c core.useReplaceRefs=false \
+              -c core.commitGraph=false -c diff.relative=false "$@"
+          }
+
+          # The same rule as refuseCommittedRepository in git-env.ts, for a
+          # git too old to know safe.bareRepository: on the way up to the
+          # .git entry, a directory that git would take for a repository
+          # stops the run. A link counts, wherever it points.
+          LOOK="${SCAN_DIR}"
+          while [[ ! -e "${LOOK}/.git" ]]; do
+            if [[ -e "${LOOK}/HEAD" || -L "${LOOK}/HEAD" ]] &&
+              [[ -e "${LOOK}/refs" || -L "${LOOK}/refs" || -e "${LOOK}/commondir" || -L "${LOOK}/commondir" || -n "${GIT_COMMON_DIR:-}" ]]; then
+              could_not_run 'a directory on the way to the scan path holds HEAD and refs (or commondir), which git would read as a repository.'
+            fi
+            if [[ "${LOOK}" == "/" ]]; then
+              break
+            fi
+            LOOK="$(dirname "${LOOK}")"
+          done
+
+          if [[ ! "${DG_PR_BASE_SHA}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            could_not_run 'the event names a base branch and no base commit.'
+          fi
+          BASE_COMMIT="${DG_PR_BASE_SHA}"
+          BASE_FROM='the base commit in the pull request event'
+          if [[ "${DG_EVENT_NAME}" == "pull_request" ]]; then
+            if ! HEAD_LINE="$(base_git rev-list --parents --max-count=1 HEAD --)"; then
+              could_not_run 'git could not read the checked-out commit.'
+            fi
+            read -r -a HEAD_IDS <<< "${HEAD_LINE}"
+            # GitHub's own merge and no other: the commit the event is about,
+            # with the pull request's head as its second parent.
+            if (( ${#HEAD_IDS[@]} == 3 )) && [[ "${HEAD_IDS[0]}" == "${DG_EVENT_SHA}" && "${HEAD_IDS[2]}" == "${DG_PR_HEAD_SHA}" ]]; then
+              BASE_COMMIT="${HEAD_IDS[1]}"
+              BASE_FROM='the commit GitHub merged this pull request onto'
+            fi
+          fi
+          if ! base_git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
+            could_not_run "the base commit ${BASE_COMMIT} is not in the checkout. Set fetch-depth: 0 on actions/checkout."
+          fi
+
+          # The base branch may have moved since. Its rules may not have: a
+          # control file that differs there stops the run until the pull
+          # request is updated. The list is what dep-guard reads from the
+          # trust base: the four files at the root, and the Python manifests,
+          # whose index lines are rules
+          # (packages/core/src/trust-base.ts, python-trust.ts).
+          # scripts/tests/action-run-script.test.mjs takes the list from that
+          # code and fails when a file is missing here.
+          CONTROL_FILES=(
+            ':(top,icase).dep-guard.json'
+            ':(top,icase).dep-guard.local.json'
+            ':(top,icase).dep-guard.baseline.json'
+            ':(top,icase).npmrc'
+            ':(top,glob,icase)**/pyproject.toml'
+            ':(top,glob,icase)**/Pipfile'
+            ':(top,glob,icase)**/uv.toml'
+            ':(top,glob,icase)**/requirements.in'
+            ':(top,glob,icase)**/requirements*.txt'
+            ':(top,glob,icase)**/*requirements.txt'
+            ':(top,glob,icase)**/requirements/*.txt'
+          )
+          # A requirements file that another one includes can have any name,
+          # so an index option on a changed line counts in every file: the
+          # options of packages/core/src/python-options.ts and the shortest
+          # forms pip takes for them.
+          INDEX_LINE='^[[:space:]]*(-.*[[:space:]])?-(i|f|-i|-py|-ex|-f|-no-i)'
+          BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
+          if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
+            could_not_run 'git could not list the refs of the checkout.'
+          fi
+          TIP_SEEN=0
+          while read -r TIP_ID TIP_NAME; do
+            if [[ "${TIP_NAME}" != "${BASE_REF_NAME}" ]]; then
+              continue
+            fi
+            TIP_SEEN=1
+            if [[ "${TIP_ID}" == "${BASE_COMMIT}" ]]; then
+              continue
+            fi
+            if ! CHANGED="$(base_git diff-tree -r --no-renames --name-only "${BASE_COMMIT}" "${TIP_ID}" -- "${CONTROL_FILES[@]}")"; then
+              could_not_run 'git could not compare the base commit with the base branch.'
+            fi
+            if [[ -z "${CHANGED}" ]] && ! CHANGED="$(base_git diff-tree -r --no-renames --name-only --text --no-textconv --no-ext-diff -G"${INDEX_LINE}" "${BASE_COMMIT}" "${TIP_ID}" --)"; then
+              could_not_run 'git could not compare the base commit with the base branch.'
+            fi
+            if [[ -n "${CHANGED}" ]]; then
+              CHANGED="${CHANGED//$'\n'/, }"
+              could_not_run "files dep-guard takes its rules from have changed on ${GITHUB_BASE_REF} since this pull request was last merged with it (${CHANGED:0:500}). Update this branch from ${GITHUB_BASE_REF} and push."
+            fi
+          done <<< "${BASE_REFS}"
+          if (( TIP_SEEN == 0 )); then
+            could_not_run "the base branch ${GITHUB_BASE_REF} is not in the checkout, so whether its rules have changed is not known. Set fetch-depth: 0 on actions/checkout."
+          fi
+          printf 'dep-guard: base branch %s, read at commit %s (%s)\n' "${GITHUB_BASE_REF}" "${BASE_COMMIT}" "${BASE_FROM}"
+        fi
+
         if [[ -n "${DG_TRUST_BASE}" ]]; then
           ARGS+=(--trust-base "${DG_TRUST_BASE}")
-        elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-          ARGS+=(--trust-base "refs/remotes/origin/${GITHUB_BASE_REF}")
+        elif [[ -n "${BASE_COMMIT}" ]]; then
+          ARGS+=(--trust-base "${BASE_COMMIT}")
         fi
 
         # --base, same event-driven default as --trust-base immediately
@@ -899,8 +1022,8 @@ runs:
         # simply that ARGS never grows a --staged of its own.
         if [[ -n "${DG_BASE}" ]]; then
           ARGS+=(--base "${DG_BASE}")
-        elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-          ARGS+=(--base "refs/remotes/origin/${GITHUB_BASE_REF}")
+        elif [[ -n "${BASE_COMMIT}" ]]; then
+          ARGS+=(--base "${BASE_COMMIT}")
         fi
 
         # SARIF goes to stdout and nothing else does, so this redirects

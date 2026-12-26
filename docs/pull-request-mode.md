@@ -324,10 +324,35 @@ only, the exit 2 for names left unchecked online.
 ## In the Action
 
 The composite action passes the flag for you on a `pull_request` event, and
-on no other event, using `refs/remotes/origin/$GITHUB_BASE_REF`. The only thing your
-workflow has to do is give `actions/checkout` `fetch-depth: 0`, because the
-base branch has to be present to be read. Set `trust-base` to a ref to
-point pull-request mode at a different base.
+on no other event. The only thing your workflow has to do is give
+`actions/checkout` `fetch-depth: 0`, because the base branch has to be present
+to be read. Set `trust-base` to a ref to point pull-request mode at a
+different base.
+
+**What it passes is a commit id, not a branch name.** On `pull_request`, when
+the commit checked out is the merge GitHub built, the base is the commit it
+merged the pull request onto. In every other case (a checkout of the head
+commit, `pull_request_target`) it is the base commit the event names. The log
+shows the branch name beside the commit, and the reports show the commit id.
+
+The base branch can move after that. If a file dep-guard takes its rules from
+differs between that commit and the base branch in the checkout, the step
+exits 2 and says which file, and to update the branch. **An open pull request
+therefore goes red when the rules on its base branch change, until it is
+updated.** The files are:
+
+- `.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json` and
+  `.npmrc` at the root of the repository;
+- the Python manifests, whose index lines are rules: `pyproject.toml`,
+  `Pipfile`, `uv.toml` and requirements files (`requirements.in`, a `.txt`
+  whose name starts with `requirements` or ends in `requirements.txt`, or any
+  `.txt` in a `requirements` directory), anywhere in the repository. Any change
+  to one of them counts, a new dependency too;
+- any other file where a changed line has a pip index option (`--index-url`,
+  `--extra-index-url`, `--find-links`, `--no-index` or a short form), since a
+  requirements file that another one includes can have any name.
+
+Other changes on the base branch do not affect an open pull request.
 
 There is deliberately **no value that turns pull-request mode off**, and
 `trust-base: off` is refused with an error rather than quietly ignored. An
@@ -340,8 +365,8 @@ than a setting. If you need the old behaviour while you arrange
 
 The action passes `--base` the same way, and separately from `trust-base`:
 on a `pull_request` event it appends
-`--base refs/remotes/origin/$GITHUB_BASE_REF` by default, and on any other event it appends nothing by default, so a push
-run stays exactly what it was before this input existed. Set `base` to a
+`--base` with that same base commit, also when `trust-base` is set, and on
+any other event it appends nothing by default, so a push run stays exactly what it was before this input existed. Set `base` to a
 ref to redirect comparison at a different base on a push, schedule, or
 workflow_dispatch run; the same `fetch-depth: 0` requirement, the same
 refusal of `off`, and the same charset rules apply as they do to

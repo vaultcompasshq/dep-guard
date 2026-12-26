@@ -48,6 +48,13 @@ export function normaliseScalar(raw) {
   return value;
 }
 
+const EVENT_EXPRESSIONS = new Set([
+  'github.event_name',
+  'github.sha',
+  'github.event.pull_request.head.sha',
+  'github.event.pull_request.base.sha',
+]);
+
 // Binds the parser to one action.yml. `loadAction(path)` rather than a module
 // constant so a caller can point it at another revision of the file: the
 // suite uses DG_ACTION_FILE to run against a deliberately weakened copy, and
@@ -173,6 +180,11 @@ export function loadAction(actionPath) {
       // want a pull-request run pass extraEnv.GITHUB_BASE_REF after this.
       if (expression === 'github.base_ref') {
         return typeof ctx.baseRef === 'string' ? ctx.baseRef : '';
+      }
+      // The rest of the event, by expression, empty for the same reason:
+      // ctx.event['github.sha'], for one.
+      if (EVENT_EXPRESSIONS.has(expression)) {
+        return ctx.event?.[expression] ?? '';
       }
       throw new Error(`the harness cannot evaluate the expression ${expression}`);
     });
