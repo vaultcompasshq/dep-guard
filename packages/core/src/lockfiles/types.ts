@@ -239,6 +239,17 @@ export interface ParsedLockfile {
   // document pnpm writes for its own version). The loader adds them to the
   // extra lockfiles so they are diffed and checked like any other.
   additionalDocuments?: ParsedLockfile[];
+  // What the file records about one name beside the fields in `entries`, as one
+  // comparable string. npm: every packages entry installed under the name, link
+  // entries included, as written with its key, and the alias targets asked for
+  // under it (aliasEdges), from lockfiles/npm.ts#entryRecords. pnpm: the version
+  // recorded for the name in every project and section, from
+  // lockfiles/pnpm.ts#projectRecords. Null when it cannot be compared: an npm
+  // entry nested too deep to write out, a pnpm version that is neither text nor
+  // a number, or more pnpm records than projectRecords will read. Worked out
+  // when asked, not when the file is parsed. The ambiguity note compares it
+  // (delta.ts#nothingChanged).
+  recordOf?: (name: string) => string | null;
   // Set on an additional document: the real file it was read from. Such a
   // document never counts as coverage on its own.
   documentOf?: string;

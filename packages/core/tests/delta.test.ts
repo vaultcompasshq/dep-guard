@@ -588,14 +588,18 @@ describe('computeDelta lockfile-only changes', () => {
       })
     );
     expect(delta.changes).toHaveLength(1);
-    // Both sides of the manifest walk guessed, and each says so. The
-    // counterpart pairing of the one entry that moved guessed too, between
+    // Both sides of the manifest walk guessed, and one note says so for both.
+    // The counterpart pairing of the one entry that moved guessed too, between
     // two candidates nothing in the comparison rules can tell apart, so it
-    // does not add a third note.
-    expect(delta.diagnostics).toHaveLength(2);
-    expect(new Set(delta.diagnostics.map((d) => d.code))).toEqual(
-      new Set(['delta-ambiguous-lock-entry'])
-    );
+    // does not add another.
+    expect(delta.diagnostics).toEqual([
+      {
+        code: 'delta-ambiguous-lock-entry',
+        message:
+          'lodash: specifier "^4.0.0" matches 2 of 2 before entries and 2 of 2 after entries in package-lock.json; ' +
+          'using version 4.9.0 before and 4.9.1 after',
+      },
+    ]);
   });
 });
 
@@ -1227,36 +1231,107 @@ describe('computeDelta counterpart pairing', () => {
 // T8-2: the ambiguity diagnostic is the only trace that a selector had to
 // guess. Dropping it whenever the dependency did not enter the delta threw
 // away that trace in exactly the case where the entries it could not choose
-// between disagreed about where the bytes come from.
+// between disagreed about where the bytes come from. It is left out only for a
+// dependency line both sides read from the same things (issue 141).
 describe('computeDelta ambiguity that hid a real disagreement', () => {
   const SPECIFIER = '^4.0.0';
 
-  function ambiguousBoth(entries: LockEntry[]) {
-    return computeDelta(
-      state([manifest(ROOT, [dep('lodash', SPECIFIER)])], {
-        lockfile: lockfile([['lodash', entries.map((entry) => ({ ...entry }))]]),
-      }),
-      state([manifest(ROOT, [dep('lodash', SPECIFIER)])], {
-        lockfile: lockfile([['lodash', entries.map((entry) => ({ ...entry }))]]),
-      })
-    );
+  function side(entries: LockEntry[], overrides: Partial<RepoState> = {}): RepoState {
+    return state([manifest(ROOT, [dep('lodash', SPECIFIER)])], {
+      lockfile: lockfile([['lodash', entries.map((entry) => ({ ...entry }))]]),
+      ...overrides,
+    });
   }
 
-  test('candidates differing in integrity are still reported when the dep stays out of the delta', () => {
-    const delta = ambiguousBoth([
-      { version: '4.1.0', integrity: 'sha512-a' },
-      { version: '4.9.0', integrity: 'sha512-b' },
-    ]);
-    expect(delta.changes).toEqual([]);
-    expect(delta.diagnostics.map((d) => d.code)).toContain('delta-ambiguous-lock-entry');
+  function ambiguousBoth(entries: LockEntry[], after: LockEntry[] = entries) {
+    return computeDelta(side(entries), side(after));
+  }
+
+  const FULL: LockEntry = {
+    lockPath: 'node_modules/lodash',
+    version: '4.1.0',
+    resolvedUrl: 'https://registry.npmjs.org/lodash/-/lodash-4.1.0.tgz',
+    integrity: 'sha512-a',
+  };
+  const USED: LockEntry = { version: '4.9.0', integrity: 'sha512-b' };
+
+  test('candidates differing in integrity or URL raise nothing when they are the same on both sides', () => {
+    for (const entries of [
+      [{ version: '4.1.0', integrity: 'sha512-a' }, USED],
+      [FULL, { version: '4.9.0', resolvedUrl: 'https://evil.example.test/lodash/-/lodash-4.9.0.tgz' }],
+    ]) {
+      const delta = ambiguousBoth(entries);
+      expect(delta.changes).toEqual([]);
+      expect(delta.diagnostics).toEqual([]);
+    }
   });
 
-  test('candidates differing in resolved URL are reported too', () => {
-    const delta = ambiguousBoth([
-      { version: '4.1.0', resolvedUrl: 'https://registry.npmjs.org/lodash/-/lodash-4.1.0.tgz' },
-      { version: '4.9.0', resolvedUrl: 'https://evil.example.test/lodash/-/lodash-4.9.0.tgz' },
-    ]);
-    expect(delta.diagnostics.map((d) => d.code)).toContain('delta-ambiguous-lock-entry');
+  // The whole entry counts, whichever field it is.
+  test.each<[string, Partial<LockEntry>]>([
+    ['lockPath', { lockPath: 'node_modules/a/node_modules/lodash' }],
+    ['version', { version: '4.1.1' }],
+    ['resolvedUrl', { resolvedUrl: 'https://evil.example.test/lodash-4.1.0.tgz' }],
+    ['integrity', { integrity: 'sha512-other' }],
+    ['hasInstallScript', { hasInstallScript: true }],
+    ['lookupName', { lookupName: 'other' }],
+    ['nameField', { nameField: 'other' }],
+    ['inBundle', { inBundle: true }],
+    ['unreadLocation', { unreadLocation: true }],
+    ['pnpmSnapshotName', { pnpmSnapshotName: 'other' }],
+    ['pnpmNameField', { pnpmNameField: 'other' }],
+    ['keyVersion', { keyVersion: '4.1.9' }],
+    ['pnpmRawKey', { pnpmRawKey: 'github.com/a/b/c' }],
+    ['a field added later', { laterField: 'x' } as Partial<LockEntry>],
+  ])('the note is kept when %s of a candidate that was not used differs between the sides', (_field, changed) => {
+    const delta = ambiguousBoth([FULL, USED], [{ ...FULL, ...changed }, USED]);
+    expect(delta.diagnostics.map((d) => d.code)).toEqual(['delta-ambiguous-lock-entry']);
+  });
+
+  test('one candidate more, or one of two alike replaced, keeps the note', () => {
+    expect(ambiguousBoth([FULL, USED], [FULL, FULL, USED]).diagnostics).toHaveLength(1);
+    expect(ambiguousBoth([FULL, FULL, USED], [FULL, USED, USED]).diagnostics).toHaveLength(1);
+  });
+
+  test('the order of the candidates that were not used is not a change', () => {
+    const other = { ...FULL, version: '4.2.0' };
+    expect(ambiguousBoth([FULL, other, USED], [other, FULL, USED]).diagnostics).toEqual([]);
+  });
+
+  test('the note is kept when the entry used differs, over the same candidates', () => {
+    const top = { ...USED, lockPath: 'node_modules/lodash' };
+    const nested = { ...USED, lockPath: 'node_modules/a/node_modules/lodash' };
+    expect(ambiguousBoth([FULL, top, nested], [FULL, nested, top]).diagnostics).toHaveLength(1);
+  });
+
+  test('the record the lockfile keeps of the name has to be the same, and comparable', () => {
+    const noted = (before: string | null | undefined, after: string | null | undefined): boolean => {
+      const withRecord = (record: string | null | undefined): RepoState => {
+        const built = side([FULL, USED]);
+        const recordOf = record === undefined ? {} : { recordOf: () => record };
+        return { ...built, lockfile: { ...(built.lockfile as ParsedLockfile), ...recordOf } };
+      };
+      return computeDelta(withRecord(before), withRecord(after)).diagnostics.length === 1;
+    };
+    expect(noted('a', 'a')).toBe(false);
+    expect(noted('a', 'b')).toBe(true);
+    expect(noted(null, null)).toBe(true);
+    expect(noted('a', null)).toBe(true);
+    expect(noted(undefined, 'a')).toBe(true);
+  });
+
+  // The line is judged as a new one here, so a check reads the entry the guess
+  // picked.
+  test('a manifest this change makes a project keeps the note', () => {
+    const projects = (made: boolean) =>
+      ({
+        reasons: new Map(made ? [[ROOT, [{ rule: 'root', root: '', input: ROOT }]]] : []),
+      }) as unknown as NonNullable<RepoState['projects']>;
+    const delta = computeDelta(
+      side([FULL, USED], { projects: projects(false) }),
+      side([FULL, USED], { projects: projects(true) })
+    );
+    expect(delta.changes.map((change) => change.kind)).toEqual(['added']);
+    expect(delta.diagnostics.map((d) => d.code)).toEqual(['delta-ambiguous-lock-entry']);
   });
 
   test('candidates agreeing on integrity and URL stay quiet, as before', () => {

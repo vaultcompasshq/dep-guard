@@ -226,6 +226,31 @@ function entryFromPackageValue(
   return entry;
 }
 
+// ParsedLockfile.recordOf for an npm packages map: every entry installed under
+// one name, link entries included, whole and as written with its key, and the
+// alias targets asked for under the name. The whole entry rather than the
+// fields this parser knows, so a field nobody listed counts too. Null when an
+// entry nests too deep to write out.
+function entryRecords(
+  written: ReadonlyMap<string, ReadonlyArray<readonly [string, unknown]>>,
+  aliasEdges: ReadonlyMap<string, ReadonlySet<string>>
+): (name: string) => string | null {
+  const answers = new Map<string, string | null>();
+  return (name) => {
+    let answer = answers.get(name);
+    if (answer === undefined) {
+      try {
+        const entries = (written.get(name) ?? []).map((keyed) => JSON.stringify(keyed)).sort();
+        answer = JSON.stringify([entries, [...(aliasEdges.get(name) ?? [])].sort()]);
+      } catch {
+        answer = null;
+      }
+      answers.set(name, answer);
+    }
+    return answer;
+  };
+}
+
 // The refusal for a lockfile whose lockfileVersion promises a packages map
 // that is not there. Its own class so a caller reading a comparison side
 // can tell it apart and treat that side's file as unread instead (see
@@ -252,6 +277,7 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
   const workspaceLocalNames = new Set<string>();
   const workspaceLinks: Array<{ name: string; resolved?: string }> = [];
   const aliasEdges = new Map<string, Set<string>>();
+  const written = new Map<string, Array<readonly [string, unknown]>>();
 
   const lockfileVersion = parsed.lockfileVersion;
   // A string of digits ("3") is read as that number, so a version that
@@ -346,6 +372,9 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
     if (name === undefined) {
       continue; // workspace-local package directory, or the root "" entry
     }
+    const underName = written.get(name) ?? [];
+    underName.push([key, value]);
+    written.set(name, underName);
     if (!isPlainObject(value)) {
       diagnostics.push({
         code: 'npm-lockfile-invalid-entry',
@@ -408,6 +437,7 @@ export function parseNpmLockfile(path: string, content: string): ParsedLockfile 
     workspaceLocalNames,
     workspaceLinks,
     aliasEdges,
+    recordOf: entryRecords(written, aliasEdges),
     ...(scriptKeys.size > 0 ? { scriptKeys } : {}),
     ...(installFlagShapes.size > 0 ? { installFlagShapes } : {}),
     ...(unreadLocations.size > 0 ? { unreadLocations } : {}),

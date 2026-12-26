@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parsePnpmLockfile, parseOnlyBuilt } from '../src/lockfiles/pnpm.js';
+import { parsePnpmLockfile, parseOnlyBuilt, projectRecords } from '../src/lockfiles/pnpm.js';
 import { DepGuardError } from '../src/types.js';
 import type { ParsedManifest } from '../src/manifest.js';
 
@@ -834,5 +834,78 @@ describe('the names and versions a pnpm entry writes, kept for the deny list', (
       ].join('\n')
     );
     expect(result.skippedEntries).toEqual([{ key, name: 'event-stream', version: '3.3.6' }, { key: '/bad@1.0.0' }]);
+  });
+});
+
+describe('projectRecords, the version recorded for a name in each project and section', () => {
+  const importers = (value: Record<string, unknown>): Record<string, unknown> => ({ importers: value });
+  const uses = (version: unknown, section = 'dependencies'): Record<string, unknown> => ({ [section]: { ms: { version } } });
+  const record = (document: Record<string, unknown>): string | null => projectRecords(document)('ms');
+
+  test('the project, the section and the version each count', () => {
+    const one = record(importers({ a: uses('1.0.0'), b: uses('2.0.0') }));
+    expect(one).not.toBeNull();
+    expect(record(importers({ b: uses('2.0.0'), a: uses('1.0.0') }))).toBe(one);
+    expect(record(importers({ a: uses('2.0.0'), b: uses('1.0.0') }))).not.toBe(one);
+    expect(record(importers({ a: uses('1.0.0'), b: uses('2.0.0', 'devDependencies') }))).not.toBe(one);
+    // One project alone, so the order of the records cannot stand in for its name.
+    expect(record(importers({ a: uses('1.0.0'), b: {} }))).not.toBe(record(importers({ a: {}, b: uses('1.0.0') })));
+    const both = (first: string, second: string): string | null =>
+      record(importers({ a: { ...uses(first), ...uses(second, 'devDependencies') } }));
+    expect(both('1.0.0', '2.0.0')).not.toBe(both('2.0.0', '1.0.0'));
+  });
+
+  test('the top level is not an importer, and a plain version string is read', () => {
+    const top = record({ dependencies: { ms: '1.0.0' } });
+    expect(top).not.toBeNull();
+    expect(record(importers({ '': { dependencies: { ms: '1.0.0' } } }))).not.toBe(top);
+  });
+
+  test('a number is read as its text, and anything else cannot be compared', () => {
+    expect(record(importers({ a: uses(1.2) }))).toBe(record(importers({ a: uses('1.2') })));
+    expect(record(importers({ a: uses(['1.2']) }))).toBeNull();
+    expect(record(importers({ a: uses(undefined) }))).toBeNull();
+  });
+
+  // One importer shared by many keys, as a YAML alias makes it, with every read
+  // of a recorded version counted.
+  function shared(count: number): { document: Record<string, unknown>; reads: () => number } {
+    let reads = 0;
+    const names = Object.fromEntries(
+      ['ms', 'other'].map((name) => [
+        name,
+        {
+          get version(): string {
+            reads += 1;
+            return '1.0.0';
+          },
+        },
+      ])
+    );
+    const importer = { dependencies: names };
+    return {
+      document: importers(Object.fromEntries(Array.from({ length: count }, (_, index) => [`p${index}`, importer]))),
+      reads: () => reads,
+    };
+  }
+
+  test('nothing is read until a name is asked for, and a name is read once', () => {
+    const { document, reads } = shared(50);
+    const recordOf = projectRecords(document);
+    expect(reads()).toBe(0);
+    const answer = recordOf('ms');
+    expect(reads()).toBe(50);
+    expect(recordOf('ms')).toBe(answer);
+    expect(reads()).toBe(50);
+  });
+
+  test('the work is bounded over every name, and past the bound a name cannot be compared', () => {
+    const { document, reads } = shared(1000);
+    const recordOf = projectRecords(document, 200);
+    expect(recordOf('ms')).toBeNull();
+    const spent = reads();
+    expect(spent).toBeLessThan(200);
+    expect(recordOf('other')).toBeNull();
+    expect(reads()).toBe(spent);
   });
 });

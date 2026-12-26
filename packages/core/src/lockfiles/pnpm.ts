@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { parse as parseYaml, Composer, Parser, type Document } from 'yaml';
 import { quoted } from '../quoting.js';
 import { withoutByteOrderMark } from '../text.js';
@@ -515,6 +516,7 @@ export function parsePnpmLockfile(path: string, rawContent: string): ParsedLockf
       entries: documentEntries,
       diagnostics: documentDiagnostics,
       workspaceLocalNames: new Set(),
+      recordOf: projectRecords(record),
       documentOf: path,
       ...(documentSkipped.length > 0 ? { skippedEntries: documentSkipped } : {}),
     });
@@ -600,6 +602,7 @@ export function parsePnpmLockfile(path: string, rawContent: string): ParsedLockf
     entries,
     diagnostics,
     workspaceLocalNames: new Set(),
+    recordOf: projectRecords(parsed),
     ...skippedField,
     ...(skippedEntries.length > 0 ? { skippedEntries } : {}),
   };
@@ -617,6 +620,75 @@ function isLockfileShaped(document: Record<string, unknown>): boolean {
 }
 
 const DEPENDENCY_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'] as const;
+
+// How much projectRecords reads for one lockfile before it gives up: one unit
+// per section looked in and one per character of a project or version it
+// hashes. A workspace of 1,000 projects with 30 dependencies each, asked about
+// 300 names, comes to about 2 million.
+const MAX_RECORD_WORK = 10_000_000;
+
+// ParsedLockfile.recordOf for a pnpm document: a digest of what each importer,
+// and the top level (a single-project lockfile keeps its dependencies there),
+// records as the version of one name. A YAML alias lets a small file stand for
+// a great many importers and names, so nothing is read until a name is asked
+// for, no text is kept but the digest, and the work over every name asked for
+// is bounded. Past the bound the answer is null, which is never equal to
+// anything. A section that is not a mapping records nothing.
+export function projectRecords(
+  document: Record<string, unknown>,
+  maxWork = MAX_RECORD_WORK
+): (name: string) => string | null {
+  const answers = new Map<string, string | null>();
+  const importers = importersOf(document) ?? {};
+  // Only what is read below is held, not the whole document. The label keeps
+  // the top level apart from an importer whatever its key.
+  const topLevel = Object.fromEntries(DEPENDENCY_SECTIONS.map((section) => [section, document[section]]));
+  let projects: Array<[string, unknown]> | undefined;
+  let work = 0;
+  const digest = (name: string): string | null => {
+    projects ??= [
+      ['top', topLevel],
+      ...Object.keys(importers)
+        .sort()
+        .map((key): [string, unknown] => [`importer ${key}`, importers[key]]),
+    ];
+    const hash = createHash('sha256');
+    for (const [project, value] of projects) {
+      for (const section of DEPENDENCY_SECTIONS) {
+        work += 1;
+        if (work > maxWork) {
+          return null;
+        }
+        const deps = isPlainObject(value) ? value[section] : undefined;
+        if (!isPlainObject(deps) || !Object.hasOwn(deps, name)) {
+          continue;
+        }
+        // v5 records a version string; v6 and later {specifier, version}. YAML
+        // reads an unquoted "1" or "1.2" as a number.
+        const dep = deps[name];
+        const version = isPlainObject(dep) ? dep.version : dep;
+        if (typeof version !== 'string' && typeof version !== 'number') {
+          return null;
+        }
+        const text = String(version);
+        work += project.length + text.length;
+        if (work > maxWork) {
+          return null;
+        }
+        hash.update(`${JSON.stringify([project, section, text])}\n`);
+      }
+    }
+    return hash.digest('hex');
+  };
+  return (name) => {
+    let answer = answers.get(name);
+    if (answer === undefined) {
+      answer = digest(name);
+      answers.set(name, answer);
+    }
+    return answer;
+  };
+}
 
 // True when every dependency the document records, in every importer and at
 // the top level (a single-project lockfile keeps its dependencies there),

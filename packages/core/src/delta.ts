@@ -454,13 +454,108 @@ function isPlausible(entry: LockEntry, constraint: VersionConstraint): boolean {
 }
 
 // The outcome of resolving one dependency against one side's lockfile. The
-// ambiguity note travels with the selection rather than being pushed
-// straight into the delta's diagnostics, because whether it is worth
-// reporting depends on what the caller does with the selection afterwards
-// (see the material flag, and computeDelta's use of it).
+// guess travels with the selection rather than being pushed straight into
+// the delta's diagnostics, because whether it is worth reporting depends on
+// the other side and on what the caller does with the selection afterwards
+// (see the material flag, nothingChanged, and computeDelta's use of them).
 interface Selection {
   entry: LockEntry | undefined;
-  ambiguity?: { diagnostic: Diagnostic; material: boolean };
+  ambiguity?: SelectionGuess;
+}
+
+interface SelectionGuess {
+  material: boolean;
+  specifier: string;
+  lockfile: ParsedLockfile;
+  // The key the entries were found under: the dependency's own name, or its
+  // registry name.
+  key: string;
+  // Every entry under that key, and how many of them the specifier matches.
+  entries: readonly LockEntry[];
+  plausibleCount: number;
+  used: LockEntry;
+}
+
+// The whole entry as one comparable string. Built from the entry's own fields
+// rather than from a list of them, so a field added to LockEntry counts without
+// an edit here.
+function wholeEntry(entry: LockEntry): string {
+  return JSON.stringify(Object.entries(entry).sort(([left], [right]) => (left < right ? -1 : 1)));
+}
+
+function sameEntries(left: readonly LockEntry[], right: readonly LockEntry[]): boolean {
+  const sorted = (entries: readonly LockEntry[]): string => JSON.stringify(entries.map(wholeEntry).sort());
+  return left.length === right.length && sorted(left) === sorted(right);
+}
+
+// Whether two lockfiles record the same about a name (ParsedLockfile.recordOf).
+// A record that cannot be compared is not the same as anything.
+function sameRecord(before: ParsedLockfile, after: ParsedLockfile, name: string): boolean {
+  const record = before.recordOf?.(name);
+  return record !== null && record === after.recordOf?.(name);
+}
+
+// Whether both sides of one dependency line guessed from the same things: the
+// same specifier, the same lockfile, the same whole candidates, the same entry
+// used, and the same record of the name. Saying the guess again on every scan
+// then tells a reader nothing. Any doubt reads as changed, and the note stays.
+function nothingChanged(name: string, before: SelectionGuess | undefined, after: SelectionGuess | undefined): boolean {
+  if (before === undefined || after === undefined) {
+    return false;
+  }
+  return (
+    before.specifier === after.specifier &&
+    before.lockfile.path === after.lockfile.path &&
+    before.lockfile.format === after.lockfile.format &&
+    wholeEntry(before.used) === wholeEntry(after.used) &&
+    sameEntries(before.entries, after.entries) &&
+    [name, before.key, after.key].every((key) => sameRecord(before.lockfile, after.lockfile, key))
+  );
+}
+
+function usedVersion(guess: SelectionGuess): string {
+  return guess.used.version === undefined ? 'unknown' : shown('version', guess.used.version);
+}
+
+// What the note says of one dependency line: one clause when both sides
+// guessed over the same specifier and file, else a clause for each side that
+// guessed.
+function guessClause(before: SelectionGuess | undefined, after: SelectionGuess | undefined): string {
+  const matched = (guess: SelectionGuess, side: string): string =>
+    `${guess.plausibleCount} of ${guess.entries.length} ${side} entries`;
+  if (
+    before !== undefined &&
+    after !== undefined &&
+    before.specifier === after.specifier &&
+    before.lockfile.path === after.lockfile.path
+  ) {
+    return (
+      `specifier ${quoted('specifier', after.specifier)} matches ${matched(before, 'before')} and ` +
+      `${matched(after, 'after')} in ${after.lockfile.path}; using version ${usedVersion(before)} before and ` +
+      `${usedVersion(after)} after`
+    );
+  }
+  const one = (guess: SelectionGuess | undefined, side: string): string[] =>
+    guess === undefined
+      ? []
+      : [
+          `specifier ${quoted('specifier', guess.specifier)} matches ${matched(guess, side)} in ` +
+            `${guess.lockfile.path}; using version ${usedVersion(guess)}`,
+        ];
+  return [...one(before, 'before'), ...one(after, 'after')].join('; ');
+}
+
+// One note per package, whatever number of manifests and sections declare it:
+// the distinct clauses, the first MAX_LISTED_PATHS of them written out.
+function ambiguityNotes(clausesByName: ReadonlyMap<string, ReadonlySet<string>>): Diagnostic[] {
+  return [...clausesByName].map(([name, clauses]) => {
+    const listed = [...clauses].slice(0, MAX_LISTED_PATHS);
+    const more = clauses.size - listed.length;
+    return {
+      code: AMBIGUOUS_LOCK_ENTRY,
+      message: `${shown('npm-name', name)}: ${[...listed, ...(more > 0 ? [`and ${more} more`] : [])].join('; ')}`,
+    };
+  });
 }
 
 // Two entries the selector could not choose between are worth telling a
@@ -482,17 +577,13 @@ function ambiguityIsMaterial(entries: LockEntry[]): boolean {
 // carry several entries when a tree resolves it to more than one version;
 // the specifier picks between them where it can, and says so where it
 // cannot.
-function selectEntry(
-  lockfile: ParsedLockfile | null,
-  dep: ManifestDep,
-  side: 'before' | 'after'
-): Selection {
+function selectEntry(lockfile: ParsedLockfile | null, dep: ManifestDep): Selection {
   if (lockfile === null) {
     return { entry: undefined };
   }
   const byName = lockfile.entries.get(dep.name);
-  const entries =
-    byName !== undefined && byName.length > 0 ? byName : lockfile.entries.get(dep.registryName);
+  const key = byName !== undefined && byName.length > 0 ? dep.name : dep.registryName;
+  const entries = lockfile.entries.get(key);
   if (entries === undefined || entries.length === 0) {
     return { entry: undefined };
   }
@@ -525,13 +616,12 @@ function selectEntry(
     entry: fallback,
     ambiguity: {
       material: ambiguityIsMaterial(entries),
-      diagnostic: {
-        code: AMBIGUOUS_LOCK_ENTRY,
-        message:
-          `${shown('npm-name', dep.name)}: specifier ${quoted('specifier', dep.specifier)} matches ` +
-          `${plausibleCount} of ${entries.length} ${side} entries in ${lockfile.path}; using version ` +
-          (fallback.version === undefined ? 'unknown' : shown('version', fallback.version)),
-      },
+      specifier: dep.specifier,
+      lockfile,
+      key,
+      entries,
+      plausibleCount,
+      used: fallback,
     },
   };
 }
@@ -1563,6 +1653,8 @@ export function computeDelta(
   ];
   const beforeDeps = indexDeps(before);
   const changes: DepChange[] = [];
+  // What the selector has to say, by the dependency's own name (ambiguityNotes).
+  const ambiguityClauses = new Map<string, Set<string>>();
   // A line is judged as new, not as a changed one whose name the base
   // already accepted, when nothing accepted that name before (review of the
   // 2026-10-28 fix): its manifest is a project now and was read on the
@@ -1598,10 +1690,16 @@ export function computeDelta(
       const beforeSelection =
         before === null
           ? { entry: undefined }
-          : selectEntry(lockfileForManifest(manifest.path, beforeLockfiles), previous ?? dep, 'before');
+          : selectEntry(lockfileForManifest(manifest.path, beforeLockfiles), previous ?? dep);
       const afterLockfile = lockfileForManifest(manifest.path, afterLockfiles);
-      const afterSelection = selectEntry(afterLockfile, dep, 'after');
-      const selections = [beforeSelection, afterSelection];
+      const afterSelection = selectEntry(afterLockfile, dep);
+      const guesses = [beforeSelection.ambiguity, afterSelection.ambiguity] as const;
+      const noteGuesses = (): void => {
+        if (guesses.some((guess) => guess !== undefined)) {
+          const clauses = ambiguityClauses.get(dep.name) ?? new Set<string>();
+          ambiguityClauses.set(dep.name, clauses.add(guessClause(...guesses)));
+        }
+      };
 
       // A Python git specifier is display text: where its pin comes from
       // (pip grammar, or a table and whether its ref came from a pinning
@@ -1616,20 +1714,15 @@ export function computeDelta(
         // T8-2: this dependency leaves no other trace in the scan, so an
         // ambiguity that could have decided whether the tampered entry or
         // the clean one was compared has to survive the skip. A merely
-        // version-level ambiguity still does not.
-        for (const selection of selections) {
-          if (selection.ambiguity?.material === true) {
-            deltaDiagnostics.push(selection.ambiguity.diagnostic);
-          }
+        // version-level ambiguity still does not, and neither does one both
+        // sides made from the same things (nothingChanged, issue 141).
+        if (guesses.some((guess) => guess?.material === true) && !nothingChanged(dep.name, ...guesses)) {
+          noteGuesses();
         }
         continue;
       }
 
-      for (const selection of selections) {
-        if (selection.ambiguity !== undefined) {
-          deltaDiagnostics.push(selection.ambiguity.diagnostic);
-        }
-      }
+      noteGuesses();
       changes.push({
         name: dep.name,
         registryName: dep.registryName,
@@ -1649,6 +1742,8 @@ export function computeDelta(
       });
     }
   }
+
+  deltaDiagnostics.push(...ambiguityNotes(ambiguityClauses));
 
   const lockfileFormat: LockfileFormat = after.lockfile === null ? 'none' : after.lockfile.format;
 
