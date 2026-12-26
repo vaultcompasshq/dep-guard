@@ -1023,29 +1023,46 @@ runs:
           # packages block of a pnpm-workspace.yaml, and nothing else of
           # those files. On the base they decide which packages are its own
           # and which manifests are projects (packages/core/src/git-source.ts).
-          # $1 is the mode, $2 the blob, $3 the name.
           WORKSPACE_FILES=(
             ':(top,glob)**/package.json'
             ':(top,glob)**/pnpm-workspace.yaml'
             ':(top,glob,exclude)**/node_modules/**'
           )
-          workspace_lines() {
-            case "$1:$3" in
-              100*package.json)
-                base_git cat-file blob "$2" | node -e '
-                  let text = require("fs").readFileSync(0, "utf8");
-                  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-                  try {
-                    const field = JSON.parse(text)?.workspaces;
-                    if (field) console.log(JSON.stringify(field.packages ?? field));
-                  } catch {
-                    console.log("does not parse");
-                  }'
-                ;;
-              100*pnpm-workspace.yaml)
-                base_git cat-file blob "$2" | LC_ALL=C awk '/^[^ \t#-]/ { on = /^[^A-Za-z]*packages/ } on'
-                ;;
+          # $1 is the mode, $2 the blob.
+          pnpm_packages() {
+            case "$1" in
+              100*) base_git cat-file blob "$2" | LC_ALL=C awk '/^[^ \t#-]/ { on = /^[^A-Za-z]*packages/ } on' ;;
             esac
+          }
+          # The names of the package.json files whose field differs. One git
+          # and one node for all of them. Standard input has a line per side:
+          # the blob, old or new, and the name. A side with no line has no
+          # field. Names are bytes to it (latin1), and a blob that is missing
+          # or cut short is an error.
+          changed_workspaces() {
+            base_git cat-file --batch='%(objecttype) %(objectsize) %(rest)' | node -e '
+              const data = require("fs").readFileSync(0);
+              const files = new Map();
+              for (let at = 0; at < data.length; ) {
+                const end = data.indexOf(10, at);
+                const header = /^blob ([0-9]+) (old|new) (.+)$/.exec(data.toString("latin1", at, end));
+                if (end < 0 || !header) throw new Error("no blob for a package.json");
+                const stop = end + 1 + Number(header[1]);
+                if (data[stop] !== 10) throw new Error("a package.json was cut short");
+                let text = data.toString("utf8", end + 1, stop);
+                if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+                let value = "";
+                try {
+                  const field = JSON.parse(text)?.workspaces;
+                  if (field) value = JSON.stringify(field.packages ?? field);
+                } catch {
+                  value = "does not parse";
+                }
+                files.set(header[3], { old: "", new: "", ...files.get(header[3]), [header[2]]: value });
+                at = stop + 1;
+              }
+              const changed = [...files].filter(([, side]) => side.old !== side.new);
+              process.stdout.write(Buffer.from(changed.map(([name]) => name + "\n").join(""), "latin1"));'
           }
           BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
           if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
@@ -1092,6 +1109,7 @@ runs:
             if ! BY_WORKSPACE="$(base_git -c core.quotePath=false diff-tree -r --no-renames --raw --no-abbrev "${BASE_COMMIT}" "${TIP_ID}" -- "${WORKSPACE_FILES[@]}")"; then
               could_not_run 'git could not compare the base commit with the base branch.'
             fi
+            PACKAGE_FILES=""
             while IFS=$'\t' read -r CHANGE NAME; do
               if [[ -z "${CHANGE}" ]]; then
                 continue
@@ -1099,13 +1117,30 @@ runs:
               read -r OLD_MODE NEW_MODE OLD_ID NEW_ID _ <<< "${CHANGE#:}"
               # git puts a name with a control character in it in quotes.
               NAME="${NAME%\"}"
-              if ! OLD_LINES="$(workspace_lines "${OLD_MODE}" "${OLD_ID}" "${NAME}")" || ! NEW_LINES="$(workspace_lines "${NEW_MODE}" "${NEW_ID}" "${NAME}")"; then
+              if [[ "${NAME}" == *package.json ]]; then
+                if [[ "${OLD_MODE}" == 100* ]]; then
+                  PACKAGE_FILES="${PACKAGE_FILES}${OLD_ID} old ${NAME}${NL}"
+                fi
+                if [[ "${NEW_MODE}" == 100* ]]; then
+                  PACKAGE_FILES="${PACKAGE_FILES}${NEW_ID} new ${NAME}${NL}"
+                fi
+                continue
+              fi
+              if ! OLD_LINES="$(pnpm_packages "${OLD_MODE}" "${OLD_ID}")" || ! NEW_LINES="$(pnpm_packages "${NEW_MODE}" "${NEW_ID}")"; then
                 could_not_run 'the workspaces in a changed file of the base branch could not be read.'
               fi
               if [[ "${OLD_LINES}" != "${NEW_LINES}" ]]; then
                 CHANGED="${CHANGED}${CHANGED:+$NL}${NAME}"
               fi
             done <<< "${BY_WORKSPACE}"
+            if [[ -n "${PACKAGE_FILES}" ]]; then
+              if ! PACKAGE_FILES="$(printf '%s' "${PACKAGE_FILES}" | changed_workspaces)"; then
+                could_not_run 'the workspaces in a changed file of the base branch could not be read.'
+              fi
+              if [[ -n "${PACKAGE_FILES}" ]]; then
+                CHANGED="${CHANGED}${CHANGED:+$NL}${PACKAGE_FILES}"
+              fi
+            fi
             if [[ -n "${CHANGED}" ]]; then
               CHANGED="${CHANGED//${NL}/, }"
               could_not_run "rules dep-guard reads from its base have changed on ${GITHUB_BASE_REF} since this pull request was last merged with it (${CHANGED:0:500}). Update this branch from ${GITHUB_BASE_REF} and push."

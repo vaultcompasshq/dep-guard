@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -1221,6 +1222,41 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     const { p, r } = change(entry);
     expect(r.stdout).not.toContain('::error::');
     expect(r.args).toContain(both(p.base));
+  });
+
+  test('compares many package.json files with one node process', () => {
+    const files = (version, odd) =>
+      Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`p ${i}/\xe9/package.json`, JSON.stringify({ version, workspaces: [i === 41 ? odd : 'a'] })]));
+    const counted = (odd) => {
+      const p = pull({}, files('1', 'a'));
+      moveBase(p, files('2', odd));
+      const log = path.join(p.runner.dir, 'node.txt');
+      writeFileSync(path.join(p.runner.pathDir, 'node'), `#!/bin/sh\necho run >> ${JSON.stringify(log)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+      chmodSync(path.join(p.runner.pathDir, 'node'), 0o755);
+      return { p, r: run(p), runs: readFileSync(log, 'utf8').trim().split('\n').length };
+    };
+    const same = counted('a');
+    expect(same.r.args).toContain(both(same.p.base));
+    expect(same.runs).toBe(1);
+    const other = counted('b');
+    expectStopped(other.r, '(p 41/\xe9/package.json)');
+    expect(other.runs).toBe(1);
+  });
+
+  test('stops when a changed package.json cannot be read', () => {
+    const p = pull({}, { 'package.json': '{"version":"1"}\n' });
+    const tip = moveBase(p, { 'package.json': '{"version":"2"}\n' });
+    writeFileSync(path.join(p.runner.pathDir, 'node'), '#!/bin/sh\nexit 1\n');
+    chmodSync(path.join(p.runner.pathDir, 'node'), 0o755);
+    expectStopped(run(p), 'the workspaces in a changed file of the base branch could not be read');
+    // A blob that is not in the checkout, on either side.
+    for (const commit of [p.base, tip]) {
+      const id = git(p.ws, 'rev-parse', `${commit}:package.json`);
+      const object = path.join(p.ws, '.git', 'objects', id.slice(0, 2), id.slice(2));
+      renameSync(object, `${object}.away`);
+      expectStopped(run(p), 'dep-guard could not run');
+      renameSync(`${object}.away`, object);
+    }
   });
 
   test('stops when a manifest with such a setting is removed', () => {

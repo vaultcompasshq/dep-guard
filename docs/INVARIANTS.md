@@ -3519,8 +3519,8 @@ exit 2.
   same filter when either version has a line with an index option.
 - **The workspaces are compared, and nothing else of their files**: the
   `workspaces` field of every `package.json` and the `packages` block of every
-  `pnpm-workspace.yaml` outside `node_modules` (`workspace_lines` in the run
-  step). On a run with a trust base the code reads both there: the field decides
+  `pnpm-workspace.yaml` outside `node_modules` (`changed_workspaces` and
+  `pnpm_packages` in the run step). On a run with a trust base the code reads both there: the field decides
   which linked names are the repository's own (`confirmWorkspaceLocalNames`), and
   both decide which manifests were projects before the change, which
   `ignorePaths` depends on (`ProjectClassification`). The workspace of uv is a
