@@ -149,6 +149,19 @@ describe('the path of a --trust-base run', () => {
     }
   }, TIMEOUT);
 
+  test('may be a clone or a linked worktree kept inside a checkout', async () => {
+    const { dir, base } = initRepo({ 'package.json': CLEAN });
+    writeAt(dir, 'package.json', RISKY);
+    commitAll(dir, 'head');
+    const { dir: outer } = initRepo({ 'package.json': CLEAN });
+    git(outer, ['clone', '-q', '-b', 'feature', dir, 'nested']);
+    git(dir, ['worktree', 'add', '-q', '--detach', path.join(dir, 'trees', 'modules'), 'feature']);
+    for (const place of [path.join(outer, 'nested'), path.join(dir, 'trees', 'modules')]) {
+      const result = await run(place, ['scan', '.', ...trusted(base)]);
+      expect({ place, code: result.code }).toEqual({ place, code: 1 });
+    }
+  }, TIMEOUT);
+
   test('is refused in a submodule', async () => {
     const other = initRepo({ 'package.json': CLEAN });
     writeAt(other.dir, 'readme.txt', 'x\n');
@@ -162,6 +175,22 @@ describe('the path of a --trust-base run', () => {
     const inside = path.join(dir, 'app');
     expectStopped(await run(inside, ['check', 'lodash', '--trust-base', other.base, ...OUT]), says);
     expect((await run(inside, ['scan', '.', '--base', other.base, ...OUT])).code).toBe(0);
+    // A query git cannot answer is a refusal, not "no".
+    const bin = tmpDir();
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    writeFileSync(
+      path.join(bin, 'git'),
+      '#!/bin/sh\ncase "$*" in *superproject*) echo "fatal: made to fail" >&2; exit 128 ;; esac\nexec "' + real + '" "$@"\n',
+      { mode: 0o755 }
+    );
+    const broken = { ...process.env, PATH: bin + ':' + process.env.PATH };
+    const failed = await run(other.dir, ['scan', '.', '--trust-base', other.base, ...OUT], broken);
+    expect({ code: failed.code, stdout: failed.stdout }).toEqual({ code: 2, stdout: '' });
+    expect(failed.stderr).toContain('made to fail');
+    // Also when the outer index no longer lists it.
+    git(dir, ['rm', '-q', '--cached', 'app']);
+    expect(git(inside, ['rev-parse', '--show-superproject-working-tree'])).toBe('');
+    expectStopped(await run(dir, ['scan', 'app', ...trusted(other.base)]), says);
   }, TIMEOUT);
 });
 

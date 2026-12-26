@@ -5990,8 +5990,11 @@ is any run without a trust base.
 Two routes are checked, each one hop at a time (`refuseMovedPath`): the path
 itself and the shell's `PWD`. A symlink outside every working tree is replaced
 by its target and the target's parts are checked like the rest; more than 40
-of them is exit 2. The Action checks every part of its `path` input in its own
-script as well, before the scanner starts.
+of them is exit 2. A submodule is also known by its git directory (under
+`.git/modules/`), and a git call that fails there is exit 2. A clone or linked
+worktree that is only kept inside another checkout is not refused. The Action
+checks every part of its `path` input in its own script as well, before the
+scanner starts, and there a part that holds a `.git` of its own is refused too.
 
 **NOT claimed**: a run started in a directory that was entered through a
 symlink, with no `PWD` that says so (a CI step whose working directory is that

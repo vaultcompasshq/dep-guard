@@ -4221,8 +4221,15 @@ async function refuseMovedPath(named: string): Promise<void> {
     }
   }
   const outer = (await gitOrThrow(named, ['rev-parse', '--show-superproject-working-tree'])).trim();
+  const ownClone = 'Run it in a clone of the submodule\'s own repository.';
   if (outer !== '') {
-    throw refuse(`it is a submodule checkout of ${outer}`, 'Run it in a clone of the submodule\'s own repository.');
+    throw refuse(`it is a submodule checkout of ${outer}`, ownClone);
+  }
+  // A submodule the outer index no longer lists still has its git directory
+  // in the outer one, in .git/modules/ or that of a linked worktree.
+  const gitDir = (await gitOrThrow(named, ['rev-parse', '--absolute-git-dir'])).trim();
+  if (/[\\/]\.git[\\/](?:worktrees[\\/][^\\/]+[\\/])?modules[\\/]/.test(gitDir)) {
+    throw refuse(`it is a submodule checkout, with its git directory at ${gitDir}`, ownClone);
   }
 }
 

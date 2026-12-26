@@ -812,7 +812,8 @@ runs:
         # it. The two halves ship together or not at all.
         #
         # On a pull request the change must not decide which directory that is,
-        # so no part of the input may be a symlink. Part by part from the
+        # so no part of the input may be a symlink or hold a .git of its own
+        # (the checkout root is not a part). Part by part from the
         # workspace down: `-L` on a path that ends in a slash looks through
         # the link.
         if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_TRUST_BASE}" ]]; then
@@ -823,6 +824,12 @@ runs:
             if [[ -n "${PATH_PART}" && -L "${CURSOR}" ]]; then
               printf '::error::dep-guard: `path` goes through a symlink at %q, so the pull request could decide what is scanned: %q\n' "${CURSOR}" "${DG_PATH}"
               printf '::error::Set `path` to the directory it points to.\n'
+              exit 1
+            fi
+            # A submodule or a clone below the checkout has a base of its own.
+            if [[ -n "${PATH_PART}" && "${PATH_PART}" != "." && ( -e "${CURSOR}/.git" || -L "${CURSOR}/.git" ) ]]; then
+              printf '::error::dep-guard: `path` is in a repository of its own at %q, so the pull request could decide which base is read: %q\n' "${CURSOR}" "${DG_PATH}"
+              printf '::error::Scan that repository in a workflow of its own.\n'
               exit 1
             fi
           done

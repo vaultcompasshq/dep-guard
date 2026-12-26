@@ -625,6 +625,44 @@ describe('action.yml runs the installed scanner and nothing else', () => {
     }
   });
 
+  test('refuses a scan path in a repository of its own on a pull request', () => {
+    // A .git below the checkout root: a submodule (a file) or a clone.
+    for (const [spelling, entry, dangling] of [['app', 'app/.git', false], ['app/in/', 'app/.git', false], ['app', 'app/.git', true]]) {
+      for (const [extraEnv, expected] of [
+        [{ GITHUB_BASE_REF: 'main' }, { status: 1, said: true, ran: false }],
+        [{}, { status: 0, said: false, ran: true }],
+      ]) {
+        const runner = makeRunner({ path: spelling });
+        installStubScanner(runner, {});
+        // The checkout's own .git is not one of them.
+        mkdirSync(path.join(runner.workspace, '.git'));
+        mkdirSync(path.join(runner.workspace, 'app', 'in'), { recursive: true });
+        if (dangling) {
+          symlinkSync('nowhere', path.join(runner.workspace, entry));
+        } else {
+          writeFileSync(path.join(runner.workspace, entry), 'gitdir: ../.git/modules/app\n');
+        }
+        const outputFile = path.join(runner.dir, 'github-output');
+        writeFileSync(outputFile, '');
+        const scriptFile = path.join(runner.dir, 'step.sh');
+        writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+        const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+          encoding: 'utf8',
+          cwd: cwdForStep('Run dep-guard', runner.ctx),
+          env: {
+            PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+            GITHUB_WORKSPACE: runner.workspace,
+            GITHUB_OUTPUT: outputFile,
+            ...runner.env,
+            ...extraEnv,
+          },
+        });
+        const said = run.stdout.includes('is in a repository of its own');
+        expect({ status: run.status, said, ran: existsSync(runner.cwdRecord) }).toEqual(expected);
+      }
+    }
+  });
+
   test('publishes no results file when the scan wrote nothing', () => {
     // dep-guard exits before writing SARIF when it could not run, and the
     // redirect has already created the target, so the file exists and is
