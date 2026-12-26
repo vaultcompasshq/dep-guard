@@ -831,7 +831,7 @@ const DECLARATIONS = [
 
 // Changes that say nothing about where packages come from.
 const ORDINARY = [
-  ['requirements.txt', `--index-url ${A}\nflask==1\nurllib3==1\npycurl==7\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\nurllib3==2\npycurl==8\n`],
+  ['requirements.txt', `--index-url ${A}\nflask==1\nurllib3==1\npycurl==7\nimportlib-resources==6\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\nurllib3==2\npycurl==8\nimportlib-resources==7\n`],
   ['added/requirements.txt', null, 'flask==1\n'],
   ['added/pyproject.toml', null, '[project]\nname = "x"\ndependencies = ["flask"]\n'],
   [

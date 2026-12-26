@@ -365,10 +365,10 @@ updated.** The rules are:
   `.npmrc` at the root of the repository: any change;
 - in a Python manifest (`pyproject.toml`, `Pipfile`, `uv.toml` and requirements
   files), the lines that can say where packages come from: every line with
-  `index`, `find-links`, `trusted`, `source`, `registry`, `priority`,
-  `explicit`, `default`, `workspace`, `members`, `exclude`, `://` or the word
-  `url` in it, in any case, or with a pip index option such as
-  `-i` or `-f`. Those lines are compared as they are and in order;
+  `index`, `find-links`, `trusted`, `registry`, `priority`, `explicit`,
+  `default`, `workspace`, `members`, `exclude`, `://` or one of the words
+  `url`, `source` and `sources` in it, in any case, or with a pip index option
+  such as `-i` or `-f`. Those lines are compared as they are and in order;
 - the same lines in a file of any other name, when it has a pip index option,
   since a requirements file that another one includes can have any name;
 - the `workspaces` field of a `package.json` and the `packages` of a

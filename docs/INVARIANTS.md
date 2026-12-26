@@ -3504,9 +3504,9 @@ exit 2.
   in `python-trust.ts` (every Python manifest).
 - **The first four are compared whole; a Python manifest by a word filter**
   (`source_lines` in the run step): every line with `index`, `find-links`,
-  `trusted`, `source`, `registry`, `priority`, `explicit`, `default`, `workspace`,
-  `members`, `exclude`, `://` or the word `url` in it, in any case, or with a
-  pip index option, as it is and in order. There is no parser, so nothing can
+  `trusted`, `registry`, `priority`, `explicit`, `default`, `workspace`,
+  `members`, `exclude`, `://` or one of the words `url`, `source` and `sources`
+  in it, in any case, or with a pip index option, as it is and in order. There is no parser, so nothing can
   differ from the real ones. A file added or deleted counts only when it has
   such a line.
 - **A requirements file reached only through `-r` can have any name.** Every
@@ -3535,7 +3535,8 @@ exit 2.
 
 The filter errs on the side of stopping. A changed comment with a url in it
 stops the run, and so does a new version on a line that also has one of the
-words, such as `name @ https://...` or `foo = { version = "2", source = "a" }`.
+words, such as `name @ https://...` or `foo = { version = "2", source = "a" }`,
+or a new version of a package with `index` in its name.
 
 **NOT claimed**: a word filter misses a change on a line that has none of the
 words. That is:

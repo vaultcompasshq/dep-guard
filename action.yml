@@ -1000,8 +1000,9 @@ runs:
           # packages/core/src/python-options.ts and the shortest forms pip
           # takes for them.
           INDEX_LINE=$'^[ \t]*(-[^ \t].*[ \t])?-(i|f|-i|-py|-ex|-f|-no-i|-t)'
-          # url is a word of its own, so a new urllib3 or pycurl is no change.
-          SOURCE_WORDS='index|find-links|trusted|source|registry|priority|explicit|default|workspace|members|exclude|(^|[^a-z])url([^a-z]|$)|://'
+          # url and source are words of their own, so a new urllib3 or
+          # importlib-resources is no change.
+          SOURCE_WORDS='index|find-links|trusted|registry|priority|explicit|default|workspace|members|exclude|(^|[^a-z])(url|sources?)([^a-z]|$)|://'
 
           # The lines of one side of a change that can say where packages
           # come from, as they are and in order. A plain word filter, no
