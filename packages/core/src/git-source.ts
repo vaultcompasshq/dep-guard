@@ -4201,8 +4201,8 @@ async function resolveOrKeep(candidate: string): Promise<string> {
 // caller typed. It applies to every mode.
 //
 // Both paths are compared AND reported after resolution. Quoting the raw
-// argument beside a resolved anchor would print "/var/..." next to
-// "/private/var/...", which reads as two unrelated directories.
+// argument beside a resolved anchor would print a path under "/var" next to
+// one under "/private/var", which reads as two unrelated directories.
 async function noteAnchorDifference(
   named: string,
   anchor: string,

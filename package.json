@@ -11,6 +11,7 @@
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "typecheck": "tsc -b packages/core packages/cli && tsc --noEmit -p tsconfig.test.json",
     "lint": "pnpm check:public-hygiene && pnpm check:doc-citations",
+    "lint:commits": "node scripts/check-public-hygiene.mjs --commits origin/main..HEAD",
     "check:public-hygiene": "node scripts/check-public-hygiene.mjs",
     "check:doc-citations": "node scripts/check-doc-citations.mjs",
     "bootstrap:npm": "bash scripts/bootstrap-npm-packages.sh",

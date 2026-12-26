@@ -120,7 +120,7 @@ function huskyRepo(): string {
 
 function trackedHuskyHookPath(dir: string): string {
   // git resolves symlinks in "rev-parse --show-toplevel" (on macOS,
-  // /var/folders/... vs /private/var/folders/...), and hookPath is built
+  // /var is a link to its /private counterpart), and hookPath is built
   // from that resolved root, so this compares like for like.
   return path.join(realpathSync(dir), '.husky', 'pre-commit');
 }

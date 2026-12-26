@@ -1078,8 +1078,8 @@ describe('the scanned path itself', () => {
 
     const notice = diagnostics.find((d) => d.code === 'audit-anchor-differs');
     // Both paths in the message have to be resolved ones. Quoting the raw
-    // argument next to a resolved anchor makes /var/... and /private/var/...
-    // read as two unrelated directories.
+    // argument next to a resolved anchor makes a path under /var and one
+    // under /private/var read as two unrelated directories.
     expect(notice?.message).toContain(await realpath(named));
     expect(notice?.message).toContain(await realpath(repo));
   });
