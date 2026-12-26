@@ -3,7 +3,7 @@ import { lstat, readFile, readdir, readlink, realpath, stat } from 'node:fs/prom
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { namedCommit, resolveHead, type NamedCommit } from './base-ref.js';
-import { GIT_PINS, MAX_GIT_OUTPUT_BYTES, failureText, gitEnv, nameNotUtf8, runGit, runGitListing } from './git-env.js';
+import { GIT_PINS, MAX_GIT_OUTPUT_BYTES, decodeName, failureText, gitEnv, runGit, runGitListing } from './git-env.js';
 import { MissingPackagesMapError, parseNpmLockfile } from './lockfiles/npm.js';
 import { parseOnlyBuilt, parsePnpmLockfile, resolvePnpmRelativeTarballs } from './lockfiles/pnpm.js';
 import type { ParsedLockfile } from './lockfiles/types.js';
@@ -496,7 +496,7 @@ async function loadGitListing(
   args: string[],
   shape: 'tree' | 'index'
 ): Promise<GitListingResult> {
-  const run = await runGitListing(root, args);
+  const run = await runGitListing(root, args, 'fields');
   if (!run.ok) {
     throw new DepGuardError(`git ${args.join(' ')}: ${truncate(run.failure)}`, 'git-error');
   }
@@ -867,7 +867,7 @@ async function createWorkingTreeSource(
     async listChildDirs(dir: string): Promise<string[]> {
       let entries;
       try {
-        entries = await readdir(path.join(root, dir), { withFileTypes: true });
+        entries = await readdir(path.join(root, dir), { withFileTypes: true, encoding: 'buffer' });
       } catch (err) {
         if (isMissingPathError(err)) {
           // A glob whose parent directory simply is not there (the
@@ -892,8 +892,9 @@ async function createWorkingTreeSource(
       // read() is where an out-of-root one is caught and reported. A
       // symlink to a file simply yields no manifest.
       return entries
-        .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-        .map((entry) => entry.name);
+        .map((entry) => ({ name: decodeName(entry.name, dir), entry }))
+        .filter(({ entry }) => entry.isDirectory() || entry.isSymbolicLink())
+        .map(({ name }) => name);
     },
   };
   return source;
@@ -903,7 +904,7 @@ async function createWorkingTreeSource(
 // repository the same answer is a directory walk that does not enter
 // node_modules or .git and does not follow symlinks.
 async function listWorkingTreeFiles(root: string): Promise<string[]> {
-  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 'names');
   if (listed.ok) {
     return listed.stdout.split('\0').filter((entry) => entry !== '');
   }
@@ -925,22 +926,18 @@ async function isOnDisk(file: string): Promise<boolean> {
 async function walkFiles(root: string, dir = '', unreadable?: string[], symlinks?: string[]): Promise<string[]> {
   let entries;
   try {
-    entries = await readdir(path.join(root, dir), { withFileTypes: true });
+    entries = await readdir(path.join(root, dir), { withFileTypes: true, encoding: 'buffer' });
   } catch {
     unreadable?.push(dir === '' ? '.' : dir);
     return [];
   }
   const found: string[] = [];
   for (const entry of entries) {
-    if (NEVER_WALK_DIR_NAMES.has(entry.name)) {
+    const name = decodeName(entry.name, dir);
+    if (NEVER_WALK_DIR_NAMES.has(name)) {
       continue;
     }
-    const relPath = dir === '' ? entry.name : `${dir}/${entry.name}`;
-    // The replacement character stands for bytes that are not UTF-8, unless a
-    // file really has it in its name.
-    if (entry.name.includes('\u{FFFD}') && !(await isOnDisk(path.join(root, relPath)))) {
-      throw nameNotUtf8(relPath);
-    }
+    const relPath = dir === '' ? name : `${dir}/${name}`;
     if (entry.isSymbolicLink()) {
       symlinks?.push(relPath);
       continue;
@@ -973,7 +970,7 @@ async function workingTreeLockfileInventory(
   root: string
 ): Promise<Array<{ path: string; blobId: string | null }>> {
   const candidates = new Set<string>(LOCKFILE_FILE_NAMES);
-  const tracked = await runGitListing(root, ['ls-files', '-z', '--cached']);
+  const tracked = await runGitListing(root, ['ls-files', '-z', '--cached'], 'names');
   if (tracked.ok) {
     for (const entry of tracked.stdout.split('\0')) {
       if (entry !== '' && isLockfileName(entry)) {
@@ -4704,7 +4701,7 @@ export async function listLocalNameManifests(root: string): Promise<LocalNameLis
   // (listWorkingTreeFiles): tracked files, plus untracked files git does
   // not ignore, so a setup.py nobody has added yet is read just as an
   // untracked pyproject.toml under the scan prefix already was.
-  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  const listed = await runGitListing(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 'names');
   let relPaths: string[];
   if (listed.ok) {
     relPaths = listed.stdout.split('\0');

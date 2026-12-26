@@ -166,40 +166,58 @@ describe('the path of a --trust-base run', () => {
 });
 
 describe('names that are not valid UTF-8', () => {
-  /** Stages raw names, given with octal escapes, without a file on disk. */
-  const stage = (dir: string, entries: Array<[Buffer, string]>): void => {
-    for (const [name, body] of entries) {
-      const id = git(dir, ['hash-object', '-w', '--stdin'], body);
-      git(dir, ['update-index', '-z', '--index-info'], Buffer.concat([Buffer.from('100644 ' + id + '\t'), name, Buffer.from('\0')]));
+  /** Stages raw names, of any mode, without a file on disk. */
+  const stage = (dir: string, entries: Array<[Buffer, string, string?]>): void => {
+    for (const [name, body, mode = '100644'] of entries) {
+      const id = mode === '160000' ? git(dir, ['rev-parse', 'HEAD']) : git(dir, ['hash-object', '-w', '--stdin'], body);
+      const entry = Buffer.concat([Buffer.from(mode + ' ' + id + '\t'), name, Buffer.from('\0')]);
+      git(dir, ['update-index', '-z', '--index-info'], entry);
     }
   };
-  const raw = (before: string, byte: number, after: string): Buffer =>
+  const raw = (before: string, byte: number, after = ''): Buffer =>
     Buffer.concat([Buffer.from(before), Buffer.from([byte]), Buffer.from(after)]);
 
-  test('two manifests that would read as one name are exit 2, in every mode', async () => {
+  const cases: Array<[string, Array<[Buffer, string, string?]>, string]> = [
+    ['two manifests that decode to one name', [[raw('a', 0xf1, '/package.json'), RISKY], [raw('a', 0xf2, '/package.json'), CLEAN]], '"a\\xf1/package.json"'],
+    ['a name with no known extension', [[raw('reqs', 0xf1, '.list'), 'lodash\n']], '"reqs\\xf1.list"'],
+    ['a symlink', [[raw('link', 0xf1), 'package.json', '120000']], '"link\\xf1"'],
+    ['a submodule entry', [[raw('mod', 0xf1), '', '160000']], '"mod\\xf1"'],
+    ['a name with a TAB after the bytes', [[raw('x', 0xf1, '\tpackage.json'), CLEAN]], '"x\\xf1\\x09package.json"'],
+    ['two names of one directory that decode alike', [[raw('img/l', 0xf1, '.png'), 'x'], [raw('img/l', 0xf2, '.png'), 'y']], '"img/l\\xf1.png"'],
+    ['a directory', [[raw('d', 0xff, '/deep/readme'), 'x']], '"d\\xff/deep/readme"'],
+  ];
+  test.each(cases)('%s: exit 2 in every mode, with the bytes escaped', async (_title, entries, says) => {
     const { dir, base } = initRepo({ 'package.json': CLEAN });
-    stage(dir, [[raw('a', 0xf1, '/package.json'), RISKY], [raw('a', 0xf2, '/package.json'), CLEAN]]);
-    const says = '"a\\xf1/package.json"';
+    stage(dir, entries);
     expectStopped(await run(dir, ['scan', '.', '--staged', ...OUT]), says);
     git(dir, ['commit', '-q', '-m', 'names']);
-    expectStopped(await run(dir, ['scan', '.', ...OUT]), says);
-    expectStopped(await run(dir, ['scan', '.', '--base', base, ...OUT]), says);
-    expectStopped(await run(dir, ['scan', '.', ...trusted(base)]), says);
-    // On the base side as well.
+    for (const flags of [[], ['--base', base], ['--trust-base', base]]) {
+      expectStopped(await run(dir, ['scan', '.', ...flags, ...OUT]), says);
+    }
+    // On the base side only.
     const named = git(dir, ['rev-parse', 'HEAD']);
-    git(dir, ['rm', '-q', '-r', '--cached', '.']);
-    writeAt(dir, 'package.json', CLEAN);
+    git(dir, ['read-tree', base]);
+    git(dir, ['commit', '-q', '--allow-empty', '-m', 'names gone']);
     writeAt(dir, 'more.txt', 'x\n');
-    commitAll(dir, 'names gone');
+    commitAll(dir, 'more');
     expectStopped(await run(dir, ['scan', '.', ...trusted(named)]), says);
   }, TIMEOUT);
 
-  test('a name of a file dep-guard never reads changes nothing', async () => {
+  test('valid names outside ASCII are read, a real replacement character included', async () => {
     const { dir, base } = initRepo({ 'package.json': CLEAN });
-    stage(dir, [[raw('logo', 0xf1, '.png'), 'x'], [raw('logo', 0xf2, '.png'), 'y']]);
-    expect((await run(dir, ['scan', '.', '--staged', ...OUT])).code).toBe(0);
+    writeAt(dir, 'caf\u{e9}/package.json', RISKY);
+    writeAt(dir, 'odd\u{fffd}/package.json', RISKY);
+    writeAt(dir, '\u{65e5}\u{672c}.png', 'x');
+    git(dir, ['add', '-A']);
+    const found = async (flags: string[]): Promise<void> => {
+      const result = await run(dir, ['scan', '.', ...flags, ...OUT]);
+      expect({ flags, code: result.code }).toEqual({ flags, code: 1 });
+      expect(JSON.parse(result.stdout).findings).toHaveLength(2);
+    };
+    await found(['--staged']);
     git(dir, ['commit', '-q', '-m', 'names']);
-    expect((await run(dir, ['scan', '.', ...trusted(base)])).code).toBe(0);
+    await found([]);
+    await found(['--base', base, '--trust-base', base]);
   }, TIMEOUT);
 });
 

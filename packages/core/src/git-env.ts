@@ -1,4 +1,5 @@
 // How every git process dep-guard starts is run.
+import { isUtf8 } from 'node:buffer';
 import { execFile, execFileSync } from 'node:child_process';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -190,18 +191,22 @@ async function runGitBytes(
   }
 }
 
-// File names dep-guard may open: every manifest, lockfile and settings file it
-// knows, and what a requirements file can include.
-const READABLE_NAME = /(?:\.(?:json|ya?ml|toml|txt|in|cfg|py|lock|lockb|mod)|Pipfile|\.npmrc)$/i;
-
-// Bytes that are not UTF-8 become a replacement character in a string, so two
-// names can become one and a file on disk cannot be found by its name.
-function isUtf8(bytes: Buffer): boolean {
-  return Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes);
-}
-
-export function nameNotUtf8(shown: string): DepGuardError {
-  return new DepGuardError(
+/**
+ * One file name as text. Bytes that are not valid UTF-8 all decode to one
+ * replacement character, so two names could become one and a file could not be
+ * found by its name: such a name throws, whatever kind of file has it. `dir`
+ * is where it was read from, for the message.
+ */
+export function decodeName(raw: Buffer, dir = ''): string {
+  if (isUtf8(raw)) {
+    return raw.toString('utf8');
+  }
+  // latin1 keeps one character for each byte.
+  const shown = `${dir === '' ? '' : `${dir}/`}${raw.toString('latin1')}`.replace(
+    /[^\x20-\x5b\x5d-\x7e]/g,
+    (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`
+  );
+  throw new DepGuardError(
     `"${shown}" is a file name that is not valid UTF-8, so dep-guard cannot tell it from another name. ` +
       'Rename the file. Nothing was checked.',
     'git-error'
@@ -209,24 +214,22 @@ export function nameNotUtf8(shown: string): DepGuardError {
 }
 
 /**
- * runGit for a -z listing of file names. A file dep-guard may read whose name
- * is not valid UTF-8 throws, with the bytes escaped. Any other such name is
- * left as it decodes: nothing is read by it.
+ * runGit for a -z listing of file names, checked as bytes before anything is
+ * decoded. `shape` says what an entry is: the name alone ('names'), or fields
+ * and a TAB before it ('fields', as ls-tree and ls-files -s print). It is
+ * given and not guessed, because a name can hold a TAB.
  */
-export async function runGitListing(cwd: string, args: readonly string[]): Promise<GitRun> {
+export async function runGitListing(cwd: string, args: readonly string[], shape: 'names' | 'fields'): Promise<GitRun> {
   const run = await runGitBytes(cwd, args);
   if (!run.ok) {
     return run;
   }
   if (!isUtf8(run.stdout)) {
-    // latin1 keeps one character for each byte.
-    for (const entry of run.stdout.toString('latin1').split('\0')) {
-      const name = entry.slice(entry.indexOf('\t') + 1);
-      if (READABLE_NAME.test(name) && !isUtf8(Buffer.from(name, 'latin1'))) {
-        throw nameNotUtf8(
-          name.replace(/[^\x20-\x7e]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
-        );
-      }
+    for (let from = 0; from < run.stdout.length; ) {
+      const nul = run.stdout.indexOf(0, from);
+      const entry = run.stdout.subarray(from, nul === -1 ? run.stdout.length : nul);
+      decodeName(shape === 'fields' ? entry.subarray(entry.indexOf(0x09) + 1) : entry);
+      from += entry.length + 1;
     }
   }
   return { ok: true, stdout: run.stdout.toString('utf8') };

@@ -6006,14 +6006,19 @@ that is not in the clone does not resolve, which is exit 2. Pinned by
 ## A file name that is not UTF-8 is never read as another one
 
 Names are strings here, and bytes that are not UTF-8 all decode to one
-replacement character, so two manifests could become one entry.
-`runGitListing` in `packages/core/src/git-env.ts` checks the bytes of every
-listing dep-guard reads files by, and refuses a name of a kind it may open (by
-extension) that is not valid UTF-8: `git-error`, exit 2, with the bytes
-escaped. A name of any other kind is left alone, since nothing is read by it.
-The directory walk outside a repository refuses any such name it meets.
-Pinned by `packages/cli/tests/scan-path-and-names.test.ts`; the walk has no
-test, because not every disk can hold such a name.
+replacement character, so two files could become one entry. Any name that is
+not valid UTF-8, in any listing the scan reads, is `git-error`, exit 2, with
+the bytes escaped, whatever its extension or type. A repository that holds one
+is refused in every mode until the file is renamed.
+
+The check is on the bytes, before anything is decoded (`decodeName` in
+`packages/core/src/git-env.ts`). `runGitListing` applies it to every git
+listing and is told whether an entry has fields before the name, since a name
+can hold a TAB. The directory walk and the workspace listing read names as
+bytes too. A name that really holds U+FFFD is valid and is read. A directory
+the walk skips (`node_modules`, `.git`) is not opened, so names in it are not
+checked. Pinned by `packages/cli/tests/scan-path-and-names.test.ts` and, for
+names on disk, `packages/core/tests/raw-names-on-disk.test.ts`.
 
 ## A pnpm entry pnpm can fetch is an entry, whatever its key or tarball spelling (2026-11-08)
 
