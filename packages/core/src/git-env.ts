@@ -1,6 +1,9 @@
 // How every git process dep-guard starts is run.
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { promisify } from 'node:util';
+import { DepGuardError } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -14,7 +17,19 @@ export const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 // outranks every file and variable git reads configuration from. A replace
 // ref stands in for another object, and a commit-graph file holds parents of
 // its own; neither is recorded by a commit.
-export const GIT_PINS: readonly string[] = ['-c', 'core.useReplaceRefs=false', '-c', 'core.commitGraph=false'];
+//
+// safe.bareRepository=explicit: git takes a directory holding HEAD, objects
+// and refs for a repository, and those can be committed files. With this it
+// uses one only when GIT_DIR names it. Git reads the setting from 2.38;
+// refuseCommittedRepository below covers older versions.
+export const GIT_PINS: readonly string[] = [
+  '-c',
+  'core.useReplaceRefs=false',
+  '-c',
+  'core.commitGraph=false',
+  '-c',
+  'safe.bareRepository=explicit',
+];
 
 // GIT_NO_REPLACE_OBJECTS: a refs/replace ref makes git hand back a different
 // object whenever the replaced one is read, for every command, without the
@@ -41,8 +56,113 @@ export function failureText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function exists(file: string): boolean {
+  try {
+    lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A .git that ends git's search: a file (a linked worktree, a submodule) or a
+// directory with a HEAD. A .git cannot be committed.
+function hasGitEntry(dir: string): boolean {
+  const entry = path.join(dir, '.git');
+  try {
+    return statSync(entry).isFile() || exists(path.join(entry, 'HEAD'));
+  } catch {
+    return false;
+  }
+}
+
+function committedRepository(at: string): DepGuardError {
+  let shown = at;
+  try {
+    shown = path.relative(realpathSync.native(process.cwd()), at).split(path.sep).join('/') || '.';
+  } catch {
+    // The full path still names it.
+  }
+  return new DepGuardError(
+    `"${shown}" holds HEAD with refs or commondir, so git can read it as a repository ` +
+      'of its own. Such files can be part of the change being judged, so it is not used. Remove them, or run from ' +
+      'the root of the checkout. Nothing was checked.',
+    'git-error'
+  );
+}
+
+/**
+ * Refuses a directory git would take for a repository because of FILES IN IT.
+ *
+ * Git looks for a .git in each directory on the way up, and then asks whether
+ * the directory is itself a repository: a HEAD, and an objects and a refs
+ * beside it or in the directory a "commondir" file names. Unlike a .git, all
+ * of those can be committed, with a config next to them. This asks before git
+ * runs, whatever the git version.
+ *
+ * GIT_DIR names a repository outright and git then does not search, so an
+ * environment that carries it is left alone.
+ */
+function refuseCommittedRepository(dir: string): void {
+  if (process.env.GIT_DIR) {
+    return;
+  }
+  let at: string;
+  try {
+    at = realpathSync.native(dir);
+  } catch {
+    return; // git fails on such a directory by itself.
+  }
+  for (; ; at = path.dirname(at)) {
+    if (hasGitEntry(at)) {
+      return;
+    }
+    const has = (name: string): boolean => exists(path.join(at, name));
+    // Wider than git's own test on purpose: objects is not asked for, because
+    // the environment can name another place for it, as GIT_COMMON_DIR does
+    // for refs. A dangling link counts as an entry.
+    if (has('HEAD') && (has('refs') || has('commondir') || process.env.GIT_COMMON_DIR)) {
+      throw committedRepository(at);
+    }
+    if (path.dirname(at) === at) {
+      return;
+    }
+  }
+}
+
+// A failed call as a GitRun, except git's own refusal of such a directory:
+// that is never "not a repository", which a full scan is allowed to be. The
+// setting's name is in the message whatever the language.
+function failedRun(cwd: string, err: unknown): GitRun {
+  // stderr only: the error's own message repeats the command line, pins and all.
+  const { code, status, stderr } = err as { code?: unknown; status?: unknown; stderr?: unknown };
+  if (typeof stderr === 'string' && stderr.includes('safe.bareRepository')) {
+    throw committedRepository(cwd);
+  }
+  return { ok: false, status: typeof code === 'number' ? code : typeof status === 'number' ? status : null, failure: failureText(err) };
+}
+
+/** runGit for the CLI's init, which is synchronous. */
+export function runGitSync(cwd: string, args: readonly string[]): GitRun {
+  refuseCommittedRepository(cwd);
+  try {
+    const stdout = execFileSync('git', [...GIT_PINS, ...args], {
+      cwd,
+      env: gitEnv(),
+      encoding: 'utf8',
+      maxBuffer: MAX_GIT_OUTPUT_BYTES,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    return { ok: true, stdout };
+  } catch (err) {
+    return failedRun(cwd, err);
+  }
+}
+
 // git is always started with an argument array, never through a shell.
 export async function runGit(cwd: string, args: readonly string[]): Promise<GitRun> {
+  refuseCommittedRepository(cwd);
   try {
     const { stdout } = await execFileAsync('git', [...GIT_PINS, ...args], {
       cwd,
@@ -53,7 +173,6 @@ export async function runGit(cwd: string, args: readonly string[]): Promise<GitR
     });
     return { ok: true, stdout };
   } catch (err) {
-    const code = (err as { code?: unknown }).code;
-    return { ok: false, status: typeof code === 'number' ? code : null, failure: failureText(err) };
+    return failedRun(cwd, err);
   }
 }

@@ -1967,8 +1967,9 @@ lockfile; a config file that is present but broken is not an absent one.
 The codes, and what each one means:
 
 - `python-index-invalid` (0.13.0) -- on a `--trust-base` run, the trust
-  base copy of a Python file the run reads is a gitlink or another non-file
-  other than a symlink, or does not parse. Its index declarations are a
+  base copy of a Python file the run reads is a non-file other than a
+  symlink, or does not parse. (A gitlink is refused before that, by the read
+  of the base side, with `git-error`.) Its index declarations are a
   control input, and no declarations is the loosest setting, not the safest
   (`python-trust.ts`; test `a base copy that is a gitlink still stops a
   --trust-base run`, scan-pypi.test.ts). A base copy that is a symlink is
@@ -5932,12 +5933,11 @@ note (`UNKNOWN_EARLIER_ENTRY_CODE` in `delta.ts`), never a finding.
 
 ## dep-guard's git reads the objects refs name, never a replacement (2026-11-08)
 
-Every git process core starts runs with `-c core.useReplaceRefs=false -c
+Every git process dep-guard starts runs with `-c core.useReplaceRefs=false -c
 core.commitGraph=false`, `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE`
 that cannot exist: `GIT_PINS` and `gitEnv` in `packages/core/src/git-env.ts`,
-used by `runGit` there and by `catFileBatch` in `git-source.ts`. The CLI's
-`gitOutput` in `packages/cli/src/init.ts`, which reads no base, sets
-`GIT_NO_REPLACE_OBJECTS` only. The `-c` form holds where repository
+used by `runGit` and `runGitSync` there (the CLI's init uses the second) and
+by `catFileBatch` in `git-source.ts`. The `-c` form holds where repository
 configuration turns replace refs back on. A `refs/replace` ref would
 otherwise make git return another object whenever the
 replaced one is read, so a ref planted for the trust base's commit made
@@ -5956,6 +5956,27 @@ graft change nothing` in `packages/cli/tests/base-name.test.ts`.
   `lockfiles/npm.ts` is anchored at both ends, so `1.2.3x` and `1.2.3 || 2` are
   unread locations. Pinned by the `describe` block `a version with no resolved
   must be plain semver to its end` in the same file.
+
+## A repository made of committed files is never used
+
+Git takes a directory holding `HEAD`, `objects` and `refs` for a repository
+when it looks for one from that directory or below, and all of those, and a
+`config`, can be committed. dep-guard reads the repository a `.git` names, or
+`GIT_DIR`, and no other. Two layers in `packages/core/src/git-env.ts`, for
+every command and mode, `init` included:
+
+- `GIT_PINS` carries `safe.bareRepository=explicit` (git 2.38 and later). Git's
+  refusal is an error in a full scan too, never "not a repository".
+- `refuseCommittedRepository` asks the same question before git runs, whatever
+  its version: it walks up from the real path to the first `.git` and refuses a
+  directory before it that has a `HEAD` with `refs` or `commondir`, or a `HEAD`
+  alone when `GIT_COMMON_DIR` is set. That is wider than git's own test. A
+  dangling link counts. It is skipped only when `GIT_DIR` is set.
+
+Both are exit 2 (`git-error`) with the directory named. Linked worktrees and
+submodules have a `.git` file and are read as before. Pinned by
+`packages/cli/tests/committed-repository.test.ts`; its older-git test runs
+with the first layer taken out.
 
 ## A pnpm entry pnpm can fetch is an entry, whatever its key or tarball spelling (2026-11-08)
 

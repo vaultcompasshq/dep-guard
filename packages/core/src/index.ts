@@ -76,5 +76,7 @@ export type { TestPathCounts, TestPathExclusions, TestPathReport } from './test-
 // The code of the note a --base run carries when that base is HEAD, which the
 // CLI also prints on stderr.
 export { BASE_SAME_AS_HEAD } from './base-ref.js';
+// How init asks git, so that it reads a repository the way a scan does.
+export { runGitSync } from './git-env.js';
 export { DepGuardError } from './types.js';
 export type { Diagnostic, FailOn, Finding, RuleId, Severity } from './types.js';

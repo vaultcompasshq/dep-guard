@@ -441,7 +441,7 @@ describe.each(FLAGS)('%s takes one commit from one name', (flag) => {
         expect(call).not.toMatch(/HEAD/);
       }
       for (const call of calls()) {
-        expect(call).toContain('-c core.useReplaceRefs=false -c core.commitGraph=false ');
+        expect(call).toContain('-c core.useReplaceRefs=false -c core.commitGraph=false -c safe.bareRepository=explicit ');
       }
     }
   });
