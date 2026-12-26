@@ -525,7 +525,8 @@ dep-guard scan              # audit the whole tree
 dep-guard check <name>      # is this one safe to add
 dep-guard init              # install the pre-commit hook
 
-dep-guard scan --base origin/main --trust-base origin/main   # judging a pull request
+# judging a pull request
+dep-guard scan --base refs/remotes/origin/main --trust-base refs/remotes/origin/main
 ```
 
 `--corpus-dir <dir>` is optional on every command: it points at a corpus you
@@ -538,6 +539,13 @@ is also a comparison side for the lockfile set rule, and when it is a
 different tree from the `--base` ref its dependency state is read too. It
 is a different question from `--base`, which decides what the change is
 compared against. See [Pull-request mode](docs/pull-request-mode.md).
+
+Both flags take a full ref name (`refs/remotes/origin/main`,
+`refs/tags/v1.2.0`), a full commit id, a short name that is one branch and
+that no tag has (`main`, `origin/main`), or `HEAD`, each with parent steps
+such as `~1` if needed. Anything else, a bare tag name and a shortened
+commit id included, is exit 2 with a line that says what to pass. See
+[How a base is named](docs/pull-request-mode.md#how-a-base-is-named).
 
 `--format json` prints a single result object on stdout with diagnostics on
 stderr, so a consumer can parse stdout alone. `--format sarif` does the

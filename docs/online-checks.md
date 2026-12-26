@@ -84,7 +84,9 @@ scanned root, which is the complete answer there and is not reported. A
 `local-name-listing-unread` diagnostic is raised only when there is a gap:
 the directory is a repository and `git ls-files` failed anyway (the walk is
 used then too), or the walk could not read a directory. It says a name
-defined in a file the walk did not reach is not withheld.
+defined in a file the walk did not reach is not withheld. The reference side
+of a `--base` or `--trust-base` run has no such fallback: a git call that
+fails there is exit 2.
 
 On a `--base` or `--trust-base` run, who says the name is local matters. A
 name confirmed by data the run trusts keeps the reason `local-name`: a read
