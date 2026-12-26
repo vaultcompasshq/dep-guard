@@ -5984,9 +5984,19 @@ with the first layer taken out.
 run (`git-error`, exit 2) when a component of the given path is a symlink
 inside a repository, or when the path is in a submodule checkout. Both are
 content of the head and decide which directory, or which repository's base, is
-read. The path is taken as typed: the shell's `PWD` stands for a working
-directory entered through a link. A symlink outside any repository is not
-refused, and neither is any run without a trust base.
+read. A symlink outside any repository is not refused by itself, and neither
+is any run without a trust base.
+
+Two routes are checked, each one hop at a time (`refuseMovedPath`): the path
+itself and the shell's `PWD`. A symlink outside every working tree is replaced
+by its target and the target's parts are checked like the rest; more than 40
+of them is exit 2. The Action checks every part of its `path` input in its own
+script as well, before the scanner starts.
+
+**NOT claimed**: a run started in a directory that was entered through a
+symlink, with no `PWD` that says so (a CI step whose working directory is that
+link), looks like a run in the real directory, and is judged as one. Name the
+path as an argument from the root of the checkout to have it checked.
 
 dep-guard compares two tips and never asks git for a merge base, so several
 merge bases or a shallow clone cannot make a change look smaller: a commit

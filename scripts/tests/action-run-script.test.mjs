@@ -17,7 +17,7 @@
 // under the right shell flags with a failing stub. Hence this file rather
 // than another text guard in action-path-validation.test.mjs.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -587,6 +587,41 @@ describe('action.yml runs the installed scanner and nothing else', () => {
       // And nothing was written through the link, including by mkdir -p,
       // which used to run before the check.
       expect([target, readdirSync(outside)]).toEqual([target, []]);
+    }
+  });
+
+  test('refuses a scan path that goes through a symlink on a pull request', () => {
+    // Every component, and whatever way the path is spelled.
+    const pull = { GITHUB_BASE_REF: 'main' };
+    for (const spelling of ['app', 'app/', './app', 'app/in', 'app//in/.', 'dir/app/in']) {
+      const attempt = (extraEnv, inputs = {}) => {
+        const runner = makeRunner({ path: spelling, ...inputs });
+        installStubScanner(runner, {});
+        const real = path.join(runner.workspace, 'sample');
+        mkdirSync(path.join(real, 'in'), { recursive: true });
+        mkdirSync(path.join(runner.workspace, 'dir'));
+        symlinkSync(real, path.join(runner.workspace, spelling.startsWith('dir/') ? 'dir/app' : 'app'));
+        const outputFile = path.join(runner.dir, 'github-output');
+        writeFileSync(outputFile, '');
+        const scriptFile = path.join(runner.dir, 'step.sh');
+        writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+        const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+          encoding: 'utf8',
+          cwd: cwdForStep('Run dep-guard', runner.ctx),
+          env: {
+            PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+            GITHUB_WORKSPACE: runner.workspace,
+            GITHUB_OUTPUT: outputFile,
+            ...runner.env,
+            ...extraEnv,
+          },
+        });
+        return { spelling, status: run.status, said: run.stdout.includes('goes through a symlink'), ran: existsSync(runner.cwdRecord) };
+      };
+      expect(attempt(pull)).toEqual({ spelling, status: 1, said: true, ran: false });
+      expect(attempt({}, { 'trust-base': 'refs/remotes/origin/main' })).toEqual({ spelling, status: 1, said: true, ran: false });
+      // With no trust base the tree is taken as it is.
+      expect(attempt({})).toEqual({ spelling, status: 0, said: false, ran: true });
     }
   });
 

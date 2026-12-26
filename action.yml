@@ -810,6 +810,23 @@ runs:
         # the base branch with fetch-depth: 0, which they already did. A
         # permanently red required check, explained by advice that cannot fix
         # it. The two halves ship together or not at all.
+        #
+        # On a pull request the change must not decide which directory that is,
+        # so no part of the input may be a symlink. Part by part from the
+        # workspace down: `-L` on a path that ends in a slash looks through
+        # the link.
+        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_TRUST_BASE}" ]]; then
+          CURSOR="${ROOT}"
+          IFS='/' read -r -a PATH_PARTS <<< "${DG_PATH}"
+          for PATH_PART in "${PATH_PARTS[@]}"; do
+            CURSOR="${CURSOR}/${PATH_PART}"
+            if [[ -n "${PATH_PART}" && -L "${CURSOR}" ]]; then
+              printf '::error::dep-guard: `path` goes through a symlink at %q, so the pull request could decide what is scanned: %q\n' "${CURSOR}" "${DG_PATH}"
+              printf '::error::Set `path` to the directory it points to.\n'
+              exit 1
+            fi
+          done
+        fi
         ARGS=(scan "${ROOT}/${DG_PATH}" --format sarif)
         if [[ "${DG_ONLINE}" == "true" ]]; then
           ARGS+=(--online)

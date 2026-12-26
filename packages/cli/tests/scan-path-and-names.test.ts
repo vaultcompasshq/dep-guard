@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,32 @@ describe('the path of a --trust-base run', () => {
     );
     // Without a trust base the tree is taken as it is.
     expect((await run(dir, ['scan', 'app', '--base', base, ...OUT])).code).toBe(0);
+  }, TIMEOUT);
+
+  test('is checked on every route to it', async () => {
+    const { dir, base } = initRepo({ 'app/package.json': CLEAN, 'sample/in/package.json': CLEAN });
+    git(dir, ['mv', 'app', 'moved']);
+    writeAt(dir, 'moved/package.json', RISKY);
+    symlinkSync('sample/in', path.join(dir, 'app'));
+    commitAll(dir, 'link');
+    // A path above a working directory that was entered through the link.
+    const inside = path.join(dir, 'app');
+    const env = { ...process.env, PWD: inside };
+    expectStopped(await run(inside, ['scan', '..', ...trusted(base)], env), 'app is a symlink');
+    // A symlink outside the repository that leads to the one inside it: by an
+    // absolute target, by a relative one, and through a second link.
+    const outside = tmpDir();
+    symlinkSync(inside, path.join(outside, 'one'));
+    symlinkSync(path.relative(realpathSync(outside), path.join(realpathSync(dir), 'app')), path.join(outside, 'two'));
+    symlinkSync('two', path.join(outside, 'three'));
+    for (const name of ['one', 'two', 'three']) {
+      expectStopped(await run(dir, ['scan', path.join(outside, name), ...trusted(base)]), 'app is a symlink');
+    }
+    // A working directory with no PWD, or another one, is taken as it is.
+    for (const PWD of [undefined, outside]) {
+      const plain = await run(path.join(dir, 'moved'), ['scan', '.', ...trusted(base)], { ...process.env, PWD });
+      expect({ PWD, code: plain.code }).toEqual({ PWD, code: 1 });
+    }
   }, TIMEOUT);
 
   test('may lead to the repository through a symlink outside it', async () => {

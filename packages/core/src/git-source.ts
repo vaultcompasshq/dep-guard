@@ -4132,24 +4132,75 @@ export async function resolveScanRoot(repoRoot: string, mode: ScanMode, trustBas
   return resolveRepoRoot(repoRoot);
 }
 
-// The path as it was typed. process.cwd() has every symlink resolved; a shell
-// keeps the way it came in PWD.
-async function pathAsGiven(named: string): Promise<string> {
-  const cwd = process.cwd();
-  const shell = process.env.PWD;
-  const inside = path.relative(cwd, path.resolve(named));
-  if (!shell || !path.isAbsolute(shell) || inside.startsWith('..') || path.isAbsolute(inside)) {
-    return path.resolve(named);
+const MAX_LINK_HOPS = 40;
+
+// Whether `dir`, a path with no symlink left in it, is in a git working tree:
+// a .git above it, or the working tree this run reads (which GIT_DIR and
+// GIT_WORK_TREE can place anywhere).
+async function workingTreeOf(dir: string, toplevel: string): Promise<string | null> {
+  const below = path.relative(toplevel, dir);
+  if (below === '' || !(below.startsWith('..') || path.isAbsolute(below))) {
+    return toplevel;
   }
-  return (await resolveOrKeep(shell)) === (await resolveOrKeep(cwd)) ? path.join(shell, inside) : path.resolve(named);
+  for (let at = dir; ; at = path.dirname(at)) {
+    if (await isOnDisk(path.join(at, '.git'))) {
+      return at;
+    }
+    if (path.dirname(at) === at) {
+      return null;
+    }
+  }
+}
+
+// The first symlink inside a git working tree on the way to `given`, or null.
+// One hop at a time: a symlink outside is replaced by its target, whose parts
+// are then looked at like the rest.
+async function linkInWorkingTree(given: string, toplevel: string, tooDeep: () => DepGuardError): Promise<string | null> {
+  const partsOf = (target: string): string[] => target.split(path.sep).filter((part) => part !== '' && part !== '.');
+  let at = path.parse(given).root;
+  let rest = partsOf(given.slice(at.length));
+  let hops = 0;
+  while (rest.length > 0) {
+    const [part, ...after] = rest;
+    rest = after;
+    if (part === '..') {
+      at = path.dirname(at);
+      continue;
+    }
+    const next = path.join(at, part);
+    if (!(await lstat(next)).isSymbolicLink()) {
+      at = next;
+      continue;
+    }
+    const tree = await workingTreeOf(at, toplevel);
+    if (tree !== null) {
+      return path.relative(tree, next).split(path.sep).join('/');
+    }
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) {
+      throw tooDeep();
+    }
+    const target = await readlink(next);
+    if (path.isAbsolute(target)) {
+      at = path.parse(target).root;
+      rest = [...partsOf(target.slice(at.length)), ...rest];
+    } else {
+      rest = [...partsOf(target), ...rest];
+    }
+  }
+  return null;
 }
 
 /**
  * Refuses a --trust-base run whose path the change can point somewhere else.
  *
- * A symlink inside the repository, or a submodule, is content of the head: it
+ * A symlink inside a working tree, or a submodule, is content of the head: it
  * decides which directory, or which repository and so which base, is read. A
  * symlink outside any repository (a temp directory, a linked home) is not.
+ *
+ * Two routes are looked at: the path itself, and the way the shell came to the
+ * working directory. process.cwd() has every symlink resolved, so PWD is the
+ * only trace of a link there, and only when it names the same directory.
  */
 async function refuseMovedPath(named: string): Promise<void> {
   const refuse = (why: string, fix: string): DepGuardError =>
@@ -4158,19 +4209,17 @@ async function refuseMovedPath(named: string): Promise<void> {
         `${fix} Nothing was checked.`,
       'git-error'
     );
-  const given = await pathAsGiven(named);
-  const { root: top } = path.parse(given);
-  let at = top;
-  for (const part of given.slice(top.length).split(path.sep).filter((segment) => segment !== '')) {
-    const parent = at;
-    at = path.join(at, part);
-    if (!(await lstat(at)).isSymbolicLink()) {
-      continue;
-    }
-    const holder = await resolveOrKeep(parent);
-    const toplevel = await runGit(holder, ['rev-parse', '--show-toplevel']);
-    if (toplevel.ok && toplevel.stdout.trim() !== '') {
-      const link = path.relative(toplevel.stdout.trim(), path.join(holder, part)).split(path.sep).join('/');
+  const toplevel = await realpath(await resolveRepoRoot(named));
+  const routes = [path.resolve(named)];
+  const shell = process.env.PWD;
+  if (shell && path.isAbsolute(shell) && (await resolveOrKeep(shell)) === (await realpath(process.cwd()))) {
+    routes.push(shell);
+  }
+  for (const route of routes) {
+    const link = await linkInWorkingTree(route, toplevel, () =>
+      refuse(`the path to it goes through more than ${MAX_LINK_HOPS} symlinks`, 'Pass the real directory.')
+    );
+    if (link !== null) {
       throw refuse(`${link} is a symlink in the repository`, 'Pass the directory it points to.');
     }
   }

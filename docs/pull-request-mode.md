@@ -203,6 +203,9 @@ or are given has a symlink inside the repository in it, or is in a submodule
 checkout: the pull request could then decide which directory or repository is
 read. Pass the real directory, or run in a clone of the submodule's own
 repository. A symlink outside the repository, such as a linked home, is fine.
+In CI, name the path as an argument from the root of the checkout: a step that
+starts inside a linked directory leaves nothing to check. The Action checks its
+`path` input on a pull request.
 
 The base and the head are compared tip against tip, never from a merge base,
 so a shallow clone that has both commits gives the same answer as a full one.
