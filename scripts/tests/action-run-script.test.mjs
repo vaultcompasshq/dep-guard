@@ -279,10 +279,9 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     // A push or schedule run: no base ref, no flag, behaviour unchanged.
     expect(invoke({})).not.toContain('--trust-base');
 
-    // A pull_request run: the base branch's remote-tracking ref. Bare
-    // "main" would not resolve after a detached-HEAD checkout, so the
-    // origin/ prefix is part of what this asserts.
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base origin/main');
+    // A pull_request run: the base branch's remote-tracking ref by its full
+    // name. Bare "main" would not resolve after a detached-HEAD checkout.
+    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base refs/remotes/origin/main');
 
     // An explicit input REDIRECTS pull-request mode; it never disables it.
     // There is no value that disables it, which the validate step enforces
@@ -306,9 +305,9 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     expect(invoke({})).not.toContain('--base');
 
     // A pull_request run with no explicit `base`: the base branch's
-    // remote-tracking ref, same origin/ prefix reasoning as --trust-base
+    // remote-tracking ref by its full name, same reasoning as --trust-base
     // (a bare "main" would not resolve after a detached-HEAD checkout).
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--base origin/main');
+    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--base refs/remotes/origin/main');
 
     // An explicit `base` input redirects comparison off a pull_request
     // event, same as `trust-base` does off that event. On a pull_request
@@ -799,7 +798,7 @@ describe('action.yml "Validate inputs", base', () => {
     const run = runValidateWith({ base: 'origin/release' }, { GITHUB_BASE_REF: 'main' });
     expect(run.status).not.toBe(0);
     expect(run.stdout).toContain('base');
-    expect(run.stdout).toContain('origin/$GITHUB_BASE_REF');
+    expect(run.stdout).toContain('refs/remotes/origin/$GITHUB_BASE_REF');
     expect(run.stdout).toContain('pull_request');
     expect(run.stdout).toContain('cannot be redirected');
   });

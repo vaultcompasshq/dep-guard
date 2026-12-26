@@ -79,9 +79,11 @@ inputs:
       against it either.
 
       Left at the default, this is decided by the event: on a
-      `pull_request` event the action passes `origin/$GITHUB_BASE_REF`, and
-      on any other event it passes nothing and behaviour is unchanged. Set
-      it to a ref to point pull-request mode at a different base.
+      `pull_request` event the action passes
+      `refs/remotes/origin/$GITHUB_BASE_REF`, and on any other event it
+      passes nothing and behaviour is unchanged. Set it to a full ref name
+      or a full commit id to point pull-request mode at a different base;
+      docs/pull-request-mode.md lists the names that are accepted.
 
       There is deliberately NO value that turns pull-request mode off, and
       `off` is refused with an error rather than ignored. On a
@@ -112,14 +114,16 @@ inputs:
       the base branch is both the state you diverged from and the state
       whose rules were approved, but either can be set without the other.
 
-      On a `pull_request` event `base` is ALWAYS `origin/$GITHUB_BASE_REF`,
-      and unlike `trust-base` this one cannot be redirected there: an
-      explicit value on a `pull_request` event is refused with an error
-      rather than honoured, because a pull request could otherwise point
-      the comparison at its own head or its own branch and empty the delta
-      the gate exists to see. On any other event `base` is unset by
-      default and an explicit ref works, so a push, schedule, or
-      workflow_dispatch run can set one.
+      On a `pull_request` event `base` is ALWAYS
+      `refs/remotes/origin/$GITHUB_BASE_REF`, and unlike `trust-base` this
+      one cannot be redirected there: an explicit value on a
+      `pull_request` event is refused with an error rather than honoured,
+      because a pull request could otherwise point the comparison at its
+      own head or its own branch and empty the delta the gate exists to
+      see. On any other event `base` is unset by
+      default and an explicit ref works, by the same naming rule as
+      `trust-base`, so a push, schedule, or workflow_dispatch run can set
+      one.
 
       Without a base, the scan has no earlier revision to compare
       dependencies against, so the lockfile-tamper signals that work by
@@ -508,7 +512,7 @@ runs:
         case "${DG_BASE}" in
           [Oo][Ff][Ff])
             printf '::error::dep-guard: `base: off` is not supported. There is no value that disables comparison: on a same-repository pull_request event the workflow file runs from the pull request head, so an opt-out input would be settable by the pull request it governs.\n'
-            printf '::error::Leave `base` unset to use the default (origin/$GITHUB_BASE_REF on a pull_request event, nothing on any other event), or set it to a real ref.\n'
+            printf '::error::Leave `base` unset to use the default (refs/remotes/origin/$GITHUB_BASE_REF on a pull_request event, nothing on any other event), or set it to a real ref.\n'
             exit 1
             ;;
         esac
@@ -529,13 +533,13 @@ runs:
         # its own head or its own branch and make every one of its
         # dependency changes read as unchanged, emptying the delta the gate
         # exists to see. So on a pull_request event `base` is always
-        # `origin/$GITHUB_BASE_REF`, exactly like the default, and an
+        # `refs/remotes/origin/$GITHUB_BASE_REF`, exactly like the default, and an
         # explicit value is refused rather than honoured. GITHUB_BASE_REF
         # non-empty is the same pull-request test used above and in the run
         # step's own default.
         if [[ -n "${GITHUB_BASE_REF:-}" && -n "${DG_BASE}" ]]; then
           printf '::error::dep-guard: `base` cannot be set on a pull_request event: %q\n' "${DG_BASE}"
-          printf '::error::On a pull_request event base is always origin/$GITHUB_BASE_REF and cannot be redirected, because a pull request could otherwise point the comparison at its own head or branch and empty the delta. Leave `base` unset on this event; set it on a push, schedule, or workflow_dispatch run instead.\n'
+          printf '::error::On a pull_request event base is always refs/remotes/origin/$GITHUB_BASE_REF and cannot be redirected, because a pull request could otherwise point the comparison at its own head or branch and empty the delta. Leave `base` unset on this event; set it on a push, schedule, or workflow_dispatch run instead.\n'
           exit 1
         fi
 
@@ -824,9 +828,10 @@ runs:
         # being judged is written by someone who is not yet trusted. So the
         # event decides the default and no workflow has to remember to.
         #
-        # origin/ prefixed, not bare: GITHUB_BASE_REF is a branch NAME
-        # ("main"), and after actions/checkout only the remote-tracking ref
-        # exists locally. A bare "main" would resolve to nothing on a
+        # The full ref name, not a short one: GITHUB_BASE_REF is a branch
+        # NAME ("main"), and after actions/checkout only the
+        # remote-tracking ref exists locally. The full name can mean that
+        # ref and nothing else. A bare "main" would resolve to nothing on a
         # detached-HEAD checkout and dep-guard would exit 2, which is safe
         # but for the wrong reason and with a message about fetching that
         # the user has already done.
@@ -839,7 +844,7 @@ runs:
         if [[ -n "${DG_TRUST_BASE}" ]]; then
           ARGS+=(--trust-base "${DG_TRUST_BASE}")
         elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-          ARGS+=(--trust-base "origin/${GITHUB_BASE_REF}")
+          ARGS+=(--trust-base "refs/remotes/origin/${GITHUB_BASE_REF}")
         fi
 
         # --base, same event-driven default as --trust-base immediately
@@ -871,7 +876,7 @@ runs:
         if [[ -n "${DG_BASE}" ]]; then
           ARGS+=(--base "${DG_BASE}")
         elif [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-          ARGS+=(--base "origin/${GITHUB_BASE_REF}")
+          ARGS+=(--base "refs/remotes/origin/${GITHUB_BASE_REF}")
         fi
 
         # SARIF goes to stdout and nothing else does, so this redirects

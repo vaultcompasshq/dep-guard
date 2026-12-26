@@ -390,7 +390,7 @@ async function runCase({ caseId, actionFile, scenario, packages, version, root, 
     // system directories.
     //
     // GITHUB_BASE_REF is set because pull_request is the run this boundary is
-    // about, and it is what makes the run step pass --trust-base origin/main.
+    // about, and it is what makes the run step pass --trust-base refs/remotes/origin/main.
     // Like GITHUB_WORKSPACE and GITHUB_OUTPUT it comes from the runner rather
     // than from a step's env: mapping. Everything a STEP declares comes out of
     // action.yml and nowhere else.

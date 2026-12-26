@@ -243,7 +243,7 @@ function hostileScript(markerPath, marker) {
 // by somebody who is not trusted yet, which is the whole reason the scanner
 // has to come from outside the tree. So the fixture is shaped like one: two
 // commits, a remote-tracking ref at the base, and GITHUB_BASE_REF set, which
-// is what makes the run step pass `--trust-base origin/main`.
+// is what makes the run step pass `--trust-base refs/remotes/origin/main`.
 //
 // The head commit adds a name the corpus does not carry and a near-miss of one
 // it does, so the real scanner exits 1. That is the load-bearing half of this
@@ -266,7 +266,7 @@ export function buildCheckout({ dir, version, evilRegistryOrigin, npmrcKey = 'gl
   git(dir, ['commit', '-q', '-m', 'base']);
   // The base branch as actions/checkout leaves it: a remote-tracking ref, not
   // a local branch. A bare "main" would not resolve on a detached-HEAD
-  // checkout, which is why the run step prefixes origin/.
+  // checkout, which is why the run step passes refs/remotes/origin/main.
   git(dir, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
 
   const headManifest = {
