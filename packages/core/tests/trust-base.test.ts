@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { fingerprintFinding } from '../src/fingerprint.js';
 import { scan, checkSingle } from '../src/scan.js';
+import { loadTrustedControls, readControlFileAtRef } from '../src/trust-base.js';
 import { DepGuardError } from '../src/types.js';
 
 // Pull-request mode. Every test here is the same shape: a base branch that
@@ -545,6 +546,69 @@ describe('pull-request mode: .npmrc scope pins are a control input', () => {
     await expect(scanPullRequest()).rejects.toMatchObject({
       message: expect.stringContaining('on the base branch'),
     });
+  });
+
+  // A head tree may hold a file whose own path is the text "main:./.npmrc".
+  // Handed that spec with nothing to say it is a revision, git finds both a
+  // revision and a file, and refuses to choose. The refusal used to become
+  // an empty string, which is a base with no pins at all.
+  test.each(['main', 'refs/heads/main', 'commit id'])(
+    'a head file named like the base read does not empty the base pins (%s)',
+    async (spelling) => {
+      await makePinnedBase();
+      const ref = spelling === 'commit id' ? (await git('rev-parse', 'main')).trim() : spelling;
+      await addPublicScopedDependency();
+      const decoy = path.join(repo, ref + ':.', '.npmrc');
+      await mkdir(path.dirname(decoy), { recursive: true });
+      await writeFile(decoy, 'x\n', 'utf8');
+      await commitAll('add the dependency and a file named like the base read');
+
+      const result = await scanPullRequest({ mode: { kind: 'base', ref }, trustBase: ref });
+
+      expect(result.findings).toHaveLength(1);
+      expect(result.findings[0]).toMatchObject({
+        ruleId: 'dependency-confusion',
+        packageName: SCOPED_PACKAGE,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.trustBase?.npmrcChanged).toBe(false);
+      expect(result.trustBase?.proposals).toEqual([]);
+    }
+  );
+
+  test('a base npmrc whose blob cannot be read is could-not-run, not no-pins', async () => {
+    await makePinnedBase();
+    const blob = (await git('rev-parse', 'main:.npmrc')).trim();
+    await addPublicScopedDependency();
+    await rm(path.join(repo, '.npmrc'));
+    await commitAll('add the dependency and drop the npmrc');
+    // The tree still lists the entry; only its contents are gone.
+    await rm(path.join(repo, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+
+    // Asked of the control reader itself: a scan with --base also reads the
+    // comparison side's npmrc, and stops there first.
+    await expect(loadTrustedControls(repo, 'main')).rejects.toMatchObject({
+      code: 'git-error',
+      message: expect.stringContaining('Nothing was checked'),
+    });
+  });
+
+  test('a listing that fails on a commit that exists is could-not-run, not an absent file', async () => {
+    await makePinnedBase();
+    const tree = (await git('rev-parse', 'main^{tree}')).trim();
+    await rm(path.join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)), { force: true });
+
+    await expect(readControlFileAtRef(repo, 'main', '.npmrc')).rejects.toMatchObject({
+      code: 'git-error',
+    });
+  });
+
+  test('HEAD before the first commit carries no control file and is not an error', async () => {
+    repo = await mkdtemp(path.join(tmpdir(), 'dep-guard-trust-'));
+    tempDirs.push(repo);
+    await git('init', '-q', '-b', 'main');
+
+    await expect(readControlFileAtRef(repo, 'HEAD', '.npmrc')).resolves.toBeNull();
   });
 
   test('an npmrc the head turned into a symlink is reported', async () => {

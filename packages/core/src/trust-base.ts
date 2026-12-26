@@ -22,7 +22,7 @@
  * the family's other gates hold to:
  *
  *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git rev-parse`,
- *    `git ls-tree` and `git show`, all of which only read. No checkout
+ *    `git ls-tree` and `git cat-file`, all of which only read. No checkout
  *    switch, no stash, no temporary worktree, no write of any kind. A gate
  *    that moved the user's HEAD to do its job would be a worse bug than
  *    the one it fixes.
@@ -380,17 +380,14 @@ export async function assertBaseNotHeadUnderTrustBase(root: string, baseRef: str
   }
 }
 
-/**
- * One file's contents at a ref, or null when the ref does not carry it.
- *
- * The `./` is load-bearing. It makes git resolve the path relative to the
- * working directory rather than to the repository root. Every caller here
- * passes the repository toplevel, so today the two are the same path --
- * but git-source.ts anchors this tool at the toplevel deliberately, and a
- * spelling that keeps working if that ever changes is free.
- */
-async function readFileAtRef(root: string, ref: string, relativePath: string): Promise<string | null> {
-  return git(root, ['show', `${ref}:./${relativePath}`]);
+/** Could-not-run for a control file git lists, or should list, and cannot read. */
+function unreadableControlFile(ref: string, relativePath: string): DepGuardError {
+  return new DepGuardError(
+    `git could not read ${relativePath} at "${ref}", so what it says there is not known. ` +
+      'Nothing was checked. In CI, check out the full history (actions/checkout with ' +
+      'fetch-depth: 0); locally, git fsck names a missing or damaged object.',
+    'git-error'
+  );
 }
 
 /**
@@ -400,25 +397,37 @@ async function readFileAtRef(root: string, ref: string, relativePath: string): P
  * ls-tree rather than `git show` alone, because `git show ref:path` on a
  * symlink prints the link target and says nothing about the entry being a
  * link. The mode is the only place that fact lives.
+ *
+ * The `./` makes git resolve the path relative to the working directory
+ * rather than to the repository root. Every caller passes the toplevel, so
+ * today the two are the same path.
+ *
+ * Null means the listing ran and has no such path, or that the ref names no
+ * commit at all: HEAD before the first commit, or a `--base` that loadStates
+ * refuses with its own message. A listing that fails on a commit that does
+ * exist is an error, never an absent file.
  */
 async function treeEntry(
   root: string,
   ref: string,
   relativePath: string
-): Promise<{ mode: string; type: string } | null> {
+): Promise<{ mode: string; type: string; id: string } | null> {
   const out = await git(root, ['ls-tree', ref, '--', `./${relativePath}`]);
   if (out === null) {
-    return null;
+    if ((await resolve(root, ref, 'commit')) === null) {
+      return null;
+    }
+    throw unreadableControlFile(ref, relativePath);
   }
   const line = out.split('\n').find((candidate) => candidate.trim().length > 0);
   if (line === undefined) {
     return null;
   }
-  const [mode, type] = line.split(/\s+/);
-  if (!mode || !type) {
-    return null;
+  const [mode, type, id] = line.split(/\s+/);
+  if (!mode || !type || !id) {
+    throw unreadableControlFile(ref, relativePath);
   }
-  return { mode, type };
+  return { mode, type, id };
 }
 
 /**
@@ -431,6 +440,12 @@ async function treeEntry(
  * and a pull request that turned .dep-guard.json into a symlink would be
  * reported as having changed no control input at all. One reader for both
  * sides is the only way the two can be compared on equal terms.
+ *
+ * The contents are read by the object id the listing gave, not by a
+ * `ref:path` spec. The tree being judged can hold a file whose own path is
+ * that spec, and git then refuses the spec as ambiguous. A listed file that
+ * cannot be read is an error: read as empty, a base .npmrc has no pins, and
+ * no pins turns the pin-mismatch rule off.
  */
 export async function readControlFileAtRef(
   root: string,
@@ -444,7 +459,10 @@ export async function readControlFileAtRef(
   // A non-blob (a directory, a submodule) has no contents to read, and the
   // empty string keeps it distinguishable from a missing entry while the
   // mode carries what it actually is.
-  const text = entry.type === 'blob' ? ((await readFileAtRef(root, ref, relativePath)) ?? '') : '';
+  const text = entry.type === 'blob' ? await git(root, ['cat-file', 'blob', entry.id]) : '';
+  if (text === null) {
+    throw unreadableControlFile(ref, relativePath);
+  }
   return { path: relativePath, text, mode: entry.mode, type: entry.type };
 }
 
