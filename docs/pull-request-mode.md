@@ -370,7 +370,9 @@ updated.** The rules are:
   `url` in it, in any case, or with a pip index option such as
   `-i` or `-f`. Those lines are compared as they are and in order;
 - the same lines in a file of any other name, when it has a pip index option,
-  since a requirements file that another one includes can have any name.
+  since a requirements file that another one includes can have any name;
+- the `workspaces` field of a `package.json` and the `packages` of a
+  `pnpm-workspace.yaml`, and nothing else in those two files.
 
 An ordinary version bump or a new dependency on the base branch does not affect
 an open pull request. This is a word filter and errs on the side of stopping: a

@@ -84,8 +84,8 @@ inputs:
       commit the event names when that merge is not what is checked out.
       On any other event it passes nothing and behaviour is unchanged. The
       run exits 2, and asks for the branch to be updated, when a rule
-      dep-guard reads from its base (the config, the baseline, `.npmrc`, or
-      where a Python manifest says packages come from) has changed on the
+      dep-guard reads from its base (the config, the baseline, `.npmrc`,
+      the workspaces, or where a Python manifest says packages come from) has changed on the
       base branch since that commit. Set it to a full ref name or a full
       commit id to point pull-request mode at a different base;
       docs/pull-request-mode.md lists the names that are accepted.
@@ -1012,6 +1012,35 @@ runs:
               160000) echo 'a gitlink' ;;
             esac
           }
+
+          # The workspaces of one side: the field of a package.json and the
+          # packages block of a pnpm-workspace.yaml, and nothing else of
+          # those files. On the base they decide which packages are its own
+          # and which manifests are projects (packages/core/src/git-source.ts).
+          # $1 is the mode, $2 the blob, $3 the name.
+          WORKSPACE_FILES=(
+            ':(top,glob)**/package.json'
+            ':(top,glob)**/pnpm-workspace.yaml'
+            ':(top,glob,exclude)**/node_modules/**'
+          )
+          workspace_lines() {
+            case "$1:$3" in
+              100*package.json)
+                base_git cat-file blob "$2" | node -e '
+                  let text = require("fs").readFileSync(0, "utf8");
+                  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+                  try {
+                    const field = JSON.parse(text)?.workspaces;
+                    if (field) console.log(JSON.stringify(field.packages ?? field));
+                  } catch {
+                    console.log("does not parse");
+                  }'
+                ;;
+              100*pnpm-workspace.yaml)
+                base_git cat-file blob "$2" | LC_ALL=C awk '/^[^ \t#-]/ { on = /^[^A-Za-z]*packages/ } on'
+                ;;
+            esac
+          }
           BASE_REF_NAME="refs/remotes/origin/${GITHUB_BASE_REF}"
           if ! BASE_REFS="$(base_git for-each-ref --format='%(objectname) %(refname)' "${BASE_REF_NAME}")"; then
             could_not_run 'git could not list the refs of the checkout.'
@@ -1054,6 +1083,23 @@ runs:
                 CHANGED="${CHANGED}${CHANGED:+$NL}${NAME}"
               fi
             done <<< "${BY_NAME}${NL}${BY_LINE}"
+            if ! BY_WORKSPACE="$(base_git -c core.quotePath=false diff-tree -r --no-renames --raw --no-abbrev "${BASE_COMMIT}" "${TIP_ID}" -- "${WORKSPACE_FILES[@]}")"; then
+              could_not_run 'git could not compare the base commit with the base branch.'
+            fi
+            while IFS=$'\t' read -r CHANGE NAME; do
+              if [[ -z "${CHANGE}" ]]; then
+                continue
+              fi
+              read -r OLD_MODE NEW_MODE OLD_ID NEW_ID _ <<< "${CHANGE#:}"
+              # git puts a name with a control character in it in quotes.
+              NAME="${NAME%\"}"
+              if ! OLD_LINES="$(workspace_lines "${OLD_MODE}" "${OLD_ID}" "${NAME}")" || ! NEW_LINES="$(workspace_lines "${NEW_MODE}" "${NEW_ID}" "${NAME}")"; then
+                could_not_run 'the workspaces in a changed file of the base branch could not be read.'
+              fi
+              if [[ "${OLD_LINES}" != "${NEW_LINES}" ]]; then
+                CHANGED="${CHANGED}${CHANGED:+$NL}${NAME}"
+              fi
+            done <<< "${BY_WORKSPACE}"
             if [[ -n "${CHANGED}" ]]; then
               CHANGED="${CHANGED//${NL}/, }"
               could_not_run "rules dep-guard reads from its base have changed on ${GITHUB_BASE_REF} since this pull request was last merged with it (${CHANGED:0:500}). Update this branch from ${GITHUB_BASE_REF} and push."

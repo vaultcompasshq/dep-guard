@@ -1134,6 +1134,32 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     expect(change(entry).r.status).toBe(0);
   });
 
+  test.each([
+    ['package.json', '{"workspaces":["packages/*","apps/*"]}\n', '{"workspaces":["apps/*"]}\n'],
+    ['package.json', '{"name":"x"}\n', '{"name":"x","workspaces":[\n"a"\n]}\n'],
+    ['package.json', '{"workspaces":{"packages":["a"]}}\n', '{"workspaces":{"packages":["b"]}}\n'],
+    ['package.json', '{"workspaces":["a"]}\n', null],
+    ['svc/package.json', null, '{"workspaces":["a"]}\n'],
+    ['package.json', '{"workspaces":["a"]}\n', '{"workspaces":["a"]\n'],
+    ['pnpm-workspace.yaml', 'packages:\n  - "a/*"\n  - "b/*"\n', 'packages:\n  - "b/*"\n'],
+    ['pnpm-workspace.yaml', 'packages:\n- a\n# note\n- b\n', 'packages:\n- a\n# note\n- c\n'],
+    ['svc/pnpm-workspace.yaml', null, 'catalog:\n  a: 1\npackages: [a]\n'],
+  ])('stops when the workspaces have changed: %s %j to %j', (...entry) => {
+    expectStopped(change(entry).r, entry[0]);
+  });
+
+  test.each([
+    ['package.json', '{"version":"1","dependencies":{"a":"1"},"workspaces":["a"]}\n', '{"version":"2","workspaces": [\n"a"],"dependencies":{"a":"2","b":"1"}}\n'],
+    ['package.json', '{"dependencies":{"a":"1"}}\n', '{"dependencies":{"a":"2"}}\n'],
+    ['added/package.json', null, '{"dependencies":{"a":"2"}}\n'],
+    ['pnpm-workspace.yaml', 'packages:\n  - "a/*"\ncatalog:\n  react: 18\n', 'packages:\n  - "a/*"\ncatalog:\n  react: 19\n'],
+    ['node_modules/x/package.json', null, '{"workspaces":["a"]}\n'],
+  ])('passes a change of %s that leaves the workspaces alone', (...entry) => {
+    const { p, r } = change(entry);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+  });
+
   test('stops when a manifest with such a setting is removed', () => {
     expectStopped(change(['Pipfile', pipSource('a', A), null]).r, 'Pipfile');
   });

@@ -3513,8 +3513,19 @@ exit 2.
   file with a changed line that has an index option or `://` in it is looked at,
   read as text whatever the attributes in the checkout say, and compared by the
   same filter when either version has a line with an index option.
-- **Not compared, because they are content and not rules**: what a
-  `package.json`, `setup.cfg` or `setup.py` at the base declares.
+- **The workspaces are compared, and nothing else of their files**: the
+  `workspaces` field of every `package.json` and the `packages` block of every
+  `pnpm-workspace.yaml` outside `node_modules` (`workspace_lines` in the run
+  step). On a run with a trust base the code reads both there: the field decides
+  which linked names are the repository's own (`confirmWorkspaceLocalNames`), and
+  both decide which manifests were projects before the change, which
+  `ignorePaths` depends on (`ProjectClassification`). The workspace of uv is a
+  setting of a Python manifest, above.
+- **Not compared, because it is content and not a rule**: everything else a
+  `package.json`, `setup.cfg` or `setup.py` at the base declares, and which
+  lockfiles are there. A manifest that was a project only through a local path in
+  another one, a link in a lockfile or a lockfile beside it is judged as the base
+  commit has it.
 - **An explicit `trust-base` input is passed as it is.** `--base` is still the
   base commit then, and the comparison still runs: the `--base` side's deny
   list is read too.
@@ -3544,7 +3555,10 @@ A base branch that moves after the checkout is seen by the next run.
 that the head already has, because the event's base commit can be older than the
 commit the branch was last updated from. The default merge checkout has no such
 case. An explicit `trust-base` or `base` input is only as good as the remote it
-was fetched from.
+was fetched from. When a workflow checks out a fork, the comparison that notices
+newer rules looks at the fork's branch: the run still uses the event's base
+commit, but a rule added to the base branch after it is not noticed, a limit the
+default checkout does not have.
 
 Pinned by the block `the base commit of a pull request` in
 `scripts/tests/action-run-script.test.mjs`. Its test `compares every control
