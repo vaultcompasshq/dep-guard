@@ -340,8 +340,12 @@ fork when a workflow checks that out.
 **The checkout has to contain the pull request.** When its head commit is not
 the checked-out commit or in the history of it, the step exits 2. That is what
 happens on `pull_request_target` with `actions/checkout` left at its default,
-which is the base branch, and with `ref: main`: such a run would scan nothing of
-the pull request.
+which is the base branch, and with `ref: main`.
+
+The checkout that counts is the one at the scan path. A workflow can check out
+the base branch at the workspace root and the pull request in `pr/`, and set
+`path: pr`. A path in a submodule is exit 2, and a path that goes through a
+symlink is refused.
 
 **Use the default merge checkout on `pull_request`** (no `ref` on
 `actions/checkout`). With a head checkout the base commit is the one the event

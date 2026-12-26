@@ -37,6 +37,9 @@ import { loadAction } from '../lib/action-steps.mjs';
 import { readActionVersionDefault } from '../lib/release-kind.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// The built CLI, for the tests that need a real verdict.
+const CLI = path.join(ROOT, 'packages', 'cli', 'dist', 'cli.js');
+const CORPUS = path.join(ROOT, 'packages', 'core', 'fixtures', 'corpus');
 // Overridable so a mutation run can point the whole suite at a deliberately
 // weakened copy and watch which assertions go red. Nothing in CI sets it, and
 // the default is the real file. A test that cannot be made to fail on demand
@@ -129,7 +132,7 @@ function makeRunner(inputs = {}, npmVersion = '10.9.2') {
 
 // The scanner the install step would have left behind, at the absolute path
 // action.yml says to call, writing a SARIF body and recording its own cwd.
-function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","runs":[]}', echoArgs = false } = {}) {
+function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","runs":[]}', echoArgs = false, real = false } = {}) {
   const target = runner.env.DG_BIN;
   if (!target || !target.startsWith('/')) {
     throw new Error(`action.yml did not give the run step an absolute DG_BIN (got ${target})`);
@@ -139,8 +142,9 @@ function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","
   writeFileSync(
     target,
     `#!/bin/sh\npwd -P >> ${JSON.stringify(cwdRecord)}\n` +
-      (echoArgs ? 'echo "$@"\n' : `echo '${body}'\n`) +
-      `exit ${exitCode}\n`
+      (real
+        ? `exec node ${JSON.stringify(CLI)} "$@" --corpus-dir ${JSON.stringify(CORPUS)}\n`
+        : (echoArgs ? 'echo "$@"\n' : `echo '${body}'\n`) + `exit ${exitCode}\n`)
   );
   chmodSync(target, 0o755);
   runner.cwdRecord = cwdRecord;
@@ -1027,6 +1031,65 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     const r = run(pull(), { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' });
     expect(r.status).toBe(0);
     expect(r.args).not.toContain('--trust-base');
+  });
+
+  // pull_request_target with two checkouts: the base branch at the workspace
+  // root and the pull request, with `files` in it, in pr/.
+  function twoCheckouts(inputs, files = {}, more = () => {}) {
+    const p = pull(inputs, { 'package.json': '{"name":"x"}\n' });
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    git(p.ws, 'clone', '-q', `file://${p.ws}`, 'pr');
+    const pr = path.join(p.ws, 'pr');
+    git(pr, 'checkout', '-q', '--detach', p.head);
+    for (const [file, text] of Object.entries(files)) {
+      put(pr, file, text);
+    }
+    more(pr);
+    git(pr, 'commit', '-q', '--allow-empty', '-m', 'the change');
+    return { ...p, pr, head: git(pr, 'rev-parse', 'HEAD') };
+  }
+  const TARGET = { DG_EVENT_NAME: 'pull_request_target' };
+
+  test('scans the pull request in a checkout below the one of the base branch', () => {
+    for (const [spec, exitCode] of [['1.0.0', 0], ['git+https://git.example.com/a/b.git', 1]]) {
+      const p = twoCheckouts({ path: 'pr' }, { 'package.json': JSON.stringify({ name: 'x', dependencies: { lodash: spec } }) });
+      expect(run(p, { ...TARGET, DG_EVENT_SHA: p.base }).args).toContain(both(p.base));
+      // The scanner takes a clone inside another checkout too.
+      installStubScanner(p.runner, { real: true });
+      const r = run(p, { ...TARGET, DG_EVENT_SHA: p.base });
+      expect([spec, r.status, r.outputs.includes(`exit_code=${exitCode}\n`), r.stdout.includes('::error::')]).toEqual([spec, 0, true, false]);
+      expect(/"ruleId":\s*"[^"]*non-registry-source"/.test(r.args)).toBe(exitCode === 1);
+    }
+  });
+
+  test('stops in a submodule, which does not contain the pull request', () => {
+    // A submodule with the event's base commit and a main of its own.
+    const submodule = (ws, from) => git(ws, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', `file://${from}`, 'mod');
+    const says = 'the checkout does not contain the pull request';
+    const p = twoCheckouts({ path: 'pr/mod' }, {}, (pr) => submodule(pr, path.dirname(pr)));
+    expectStopped(run(p, { ...TARGET, DG_EVENT_SHA: p.base }), says);
+    expectStopped(run(p, { ...TARGET, GITHUB_BASE_REF: '' }), says);
+    expectStopped(run(p, { ...TARGET, DG_TRUST_BASE: 'refs/remotes/origin/main' }), says);
+    // The scanner refuses it on its own as well.
+    const cli = spawnSync('node', [CLI, 'scan', path.join(p.pr, 'mod'), '--no-online', '--trust-base', p.base, '--base', p.base, '--corpus-dir', CORPUS], { encoding: 'utf8' });
+    expect([cli.status, cli.stderr.includes('is a submodule checkout')]).toEqual([2, true]);
+    // In the only checkout there is.
+    const q = pull({ path: 'mod' });
+    submodule(q.ws, q.ws);
+    git(q.ws, 'commit', '-qm', 'submodule');
+    const head = git(q.ws, 'rev-parse', 'HEAD');
+    expectStopped(run({ ...q, head }), says);
+  });
+
+  test('refuses a symlink in a checkout on every event with a pull request', () => {
+    const p = twoCheckouts({ path: 'pr/link' }, {}, (pr) => {
+      symlinkSync('sub', path.join(pr, 'link'));
+      git(pr, 'add', 'link');
+    });
+    for (const env of [TARGET, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' }]) {
+      const r = run(p, env);
+      expect([r.status, r.stdout.includes('goes through a symlink'), r.ran]).toEqual([1, true, false]);
+    }
   });
 
   test('knows the pull request in a shallow clone of the merge', () => {

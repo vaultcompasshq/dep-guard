@@ -3496,7 +3496,11 @@ exit 2.
 - **The checkout has to contain the pull request**, on any event that names its
   head commit: that commit is HEAD, a parent in the HEAD commit object (which a
   shallow clone still has) or an ancestor of HEAD. Otherwise exit 2, since a scan
-  of the base branch alone says nothing about the pull request.
+  of the base branch alone says nothing about the pull request. HEAD is read in
+  the scan directory, so a workflow can check out the base branch at the
+  workspace root and the pull request below it (`path: pr`). A submodule does not
+  pass: its commit id is part of the tree of the pull request's head commit, so
+  its history cannot have that commit in it.
 
 - **The files compared are the ones the code reads from the trust base**:
   `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
@@ -6080,10 +6084,13 @@ by its target and the target's parts are checked like the rest; more than 40
 of them is exit 2. A submodule is also known by its git directory (under
 `.git/modules/`), and a git call that fails there is exit 2. A clone or linked
 worktree that is only kept inside another checkout is not refused. The Action
-checks every part of its `path` input in its own script as well, before the
-scanner starts, and there a part that holds a `.git` of its own is refused too when a directory above
-it, up to the workspace root, has one. A checkout that `actions/checkout` put
-below the workspace (`path: src`) is not.
+checks every part of its `path` input for a symlink in its own script as well,
+before the scanner starts. When the event names a pull request's head commit,
+the checkout at the scan path has to contain that commit (see "The base commit
+of a pull request"), which a submodule cannot. When it names none and there is a
+trust base, a part that holds a `.git` of its own is refused when a directory
+above it, up to the workspace root, has one; a checkout that `actions/checkout`
+put below the workspace (`path: src`) is not.
 
 **NOT claimed**: a run started in a directory that was entered through a
 symlink, with no `PWD` that says so (a CI step whose working directory is that

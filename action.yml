@@ -828,11 +828,11 @@ runs:
         # it. The two halves ship together or not at all.
         #
         # On a pull request the change must not decide which directory that is,
-        # so no part of the input may be a symlink, or hold a .git of its own
-        # below a directory that has one. Part by part from the
+        # so no part of the input may be a symlink. Part by part from the
         # workspace down: `-L` on a path that ends in a slash looks through
-        # the link.
-        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_TRUST_BASE}" ]]; then
+        # the link. Without a pull request head to look for, no part may hold
+        # a .git of its own below a directory that has one either.
+        if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_PR_HEAD_SHA}" || -n "${DG_TRUST_BASE}" ]]; then
           CURSOR="${ROOT}"
           IN_REPOSITORY=""
           if [[ -e "${ROOT}/.git" || -L "${ROOT}/.git" ]]; then
@@ -849,7 +849,11 @@ runs:
             # A submodule or a clone below the checkout has a base of its own.
             # The first .git on the way is the checkout itself, which
             # actions/checkout puts below the workspace when it has a path.
-            if [[ -n "${PATH_PART}" && "${PATH_PART}" != "." && ( -e "${CURSOR}/.git" || -L "${CURSOR}/.git" ) ]]; then
+            # On an event with a pull request the check below decides, in the
+            # scan directory: the checkout has to contain the head commit. A
+            # clone of the pull request does. A submodule cannot, since its
+            # commit id is part of the tree of that commit.
+            if [[ -z "${DG_PR_HEAD_SHA}" && -n "${PATH_PART}" && "${PATH_PART}" != "." && ( -e "${CURSOR}/.git" || -L "${CURSOR}/.git" ) ]]; then
               if [[ -z "${IN_REPOSITORY}" ]]; then
                 IN_REPOSITORY=1
                 continue
@@ -949,7 +953,7 @@ runs:
           done <<< "${HEAD_OBJECT}"
           if [[ " ${HEAD_ID}${HEAD_PARENTS} " != *" ${DG_PR_HEAD_SHA} "* ]] &&
             ! base_git merge-base --is-ancestor "${DG_PR_HEAD_SHA}" "${HEAD_ID}" 2>/dev/null; then
-            could_not_run "the checkout does not contain the pull request: ${DG_PR_HEAD_SHA} is not in the history of the checked-out commit ${HEAD_ID}. Leave ref unset on actions/checkout on pull_request; on pull_request_target it checks out the base branch unless ref names the pull request."
+            could_not_run "the checkout does not contain the pull request: ${DG_PR_HEAD_SHA} is not in the history of ${HEAD_ID}, the commit checked out at the scan path. Leave ref unset on actions/checkout on pull_request; on pull_request_target it checks out the base branch unless ref names the pull request. The path input has to name a directory in the checkout of the pull request, and not one in a submodule."
           fi
         fi
 
