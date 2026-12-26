@@ -751,7 +751,8 @@ const DECLARATION_SITES = {
 };
 
 // One change of each of those declarations: the file, and its text before and
-// after. A new one in the code has to be added here and to the Action.
+// after. A new one in the code has to be added here, and a word for it to
+// SOURCE_WORDS in the Action.
 const UV = '[tool.uv]\n';
 const uvIndex = (rest) => `[[tool.uv.index]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
 const poetrySource = (rest) => `[[tool.poetry.source]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
@@ -766,6 +767,9 @@ const DECLARATIONS = [
   ['requirements.txt', 'flask==1\n', '--find-links ./wheels\nflask==1\n'],
   ['requirements.txt', '--no-index\nflask==1\n', 'flask==1\n'],
   ['requirements.txt', `--index-url \\\n  ${A}\n`, `--index-url \\\n  ${B}\n`],
+  ['requirements.txt', `# a note \\\n--index-url ${A}\n`, `# a note \\\n--index-url ${B}\n`],
+  // Included with -r, so of any name; the line with the option is the same.
+  ['deps/base.list', `--index-url \\\n  ${A}\n`, `--index-url \\\n  ${B}\n`],
   ['pyproject.toml', UV, `${UV}index-url = "${A}"\n`],
   ['pyproject.toml', `${UV}extra-index-url = [\n  "${A}", # one\n  "${B}",\n]\n`, `${UV}extra-index-url = [\n  "${B}",\n  "${A}",\n]\n`],
   ['pyproject.toml', `${UV}find-links = ["a"]\n`, UV],
@@ -773,27 +777,19 @@ const DECLARATIONS = [
   ['pyproject.toml', `[tool]\nuv = { index-url = "${A}" }\n`, `[tool]\nuv = { index-url = "${B}" }\n`],
   ['pyproject.toml', UV, `${UV}index = [{ name = "a", url = "${A}" }]\n`],
   ['pyproject.toml', uvIndex(''), uvIndex('explicit = true\n')],
-  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
-  ['pyproject.toml', uvIndex(''), uvIndex('').replace('"a"', '"b"')],
   ['pyproject.toml', uvIndex(''), uvIndex('').replace(A, B)],
   ['pyproject.toml', '[tool.uv.sources]\ntorch = { index = "a" }\n', '[tool.uv.sources]\ntorch = { index = "b" }\n'],
   ['pyproject.toml', '[tool.uv.sources]\n', '[tool.uv.sources]\ntorch = [\n  { index = "a", marker = "x" },\n]\n'],
   ['pyproject.toml', '[tool.uv.sources.torch]\nindex = "a"\n', "[tool.uv.sources.torch]\nindex = 'b'\n"],
-  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
-  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a"]\nexclude = ["b"]\n'],
   ['pyproject.toml', poetrySource(''), poetrySource('').replace(A, B)],
-  ['pyproject.toml', poetrySource(''), poetrySource('').replace('"a"', '"b"')],
   ['pyproject.toml', poetrySource(''), poetrySource('priority = "explicit"\n')],
-  ['pyproject.toml', poetrySource(''), poetrySource('default = true\n')],
   ['pyproject.toml', '[tool.poetry.dependencies]\nfoo = { version = "1" }\n', '[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\n'],
   ['pyproject.toml', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "a"\n', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "b"\n'],
-  ['pyproject.toml', pdmSource('a', A), pdmSource('b', A)],
   ['pyproject.toml', pdmSource('a', A), pdmSource('a', B)],
   ['pyproject.toml', pdmSource('a', A) + pdmSource('b', B), pdmSource('b', B) + pdmSource('a', A)],
   ['uv.toml', `index-url = "${A}"\n`, `index-url = "${B}"\n`],
   ['uv.toml', '', `[[index]]\nurl = "${A}"\n`],
   ['Pipfile', pipSource('a', A), pipSource('a', B)],
-  ['Pipfile', pipSource('a', A), pipSource('b', A)],
   ['Pipfile', pipSource('a', A), pipSource('a', A) + pipSource('b', B)],
   ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('b', B) + pipSource('a', A)],
   ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('a', A)],
@@ -803,20 +799,29 @@ const DECLARATIONS = [
 
 // Changes that say nothing about where packages come from.
 const ORDINARY = [
-  ['requirements.txt', `--index-url ${A} # ours\nflask==1\n`, `--index-url  ${A}\n# a note about --no-index\nflask==2 \\\n  --hash=sha256:00\ndjango==5\n`],
+  ['requirements.txt', `--index-url ${A}\nflask==1\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\n`],
   ['added/requirements.txt', null, 'flask==1\n'],
   ['added/pyproject.toml', null, '[project]\nname = "x"\ndependencies = ["flask"]\n'],
   [
     'pyproject.toml',
-    `[project]\nname = "x"\nversion = "1"\ndependencies = [\n  "flask==1", # [x]\n]\n[project.urls]\nsource = "${A}"\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\nbar = "1"\nsource = "1"\n[tool.coverage.run]\nsource = ["x"]\n`,
-    `[project]\nname = "y"\nversion = "2"\ndependencies = [\n  "flask==2",\n  "django @ ${B}/d.whl",\n]\n[project.urls]\nsource = "${B}"\n[tool.uv.sources]\ntorch = {index="a"} # ours\n\n${uvIndex('')}[tool.poetry.dependencies]\nfoo = { version = "2", source = "a" }\nbar = "2"\nsource = "2"\n[tool.coverage.run]\nsource = ["y"]\n`,
+    `[project]\nversion = "1"\ndependencies = [\n  "flask==1",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "1"\n${poetrySource('')}`,
+    `[project]\nversion = "2"\ndependencies = [\n  "flask==2",\n  "django",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "2"\n${poetrySource('')}`,
   ],
   [
     'Pipfile',
-    `${pipSource('a', A)}[packages]\nflask = "==1"\nindex = "==1"\nfoo = {version = "==1", index = "a"}\n`,
-    `${pipSource('a', A)}[packages]\nflask = "==2"\nindex = "==2"\nfoo = {version = "==2", index = "a"}\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==1"\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==2"\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
   ],
   ['uv.toml', 'compile-bytecode = true\n', 'compile-bytecode = false\n'],
+];
+
+// What the word filter misses, from "NOT claimed" in docs/INVARIANTS.md: a
+// change on a line of its own that has none of the words.
+const MISSED = [
+  ['pyproject.toml', '[tool.poetry.dependencies.foo]\nsource = "a"\n', '[tool.poetry.dependencies.bar]\nsource = "a"\n'],
+  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
+  ['pyproject.toml', pdmSource('a', A), pdmSource('b', A)],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
 ];
 
 const REQUIREMENTS_NAMES = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt', 'svc/requirements/base.txt', 'requirements.in'];
@@ -1009,7 +1014,7 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
       const { index, uvWorkspace } = parsePythonManifest(file, text).python;
       return JSON.stringify([index, uvWorkspace]);
     };
-    for (const [file, before, after] of DECLARATIONS) {
+    for (const [file, before, after] of [...DECLARATIONS, ...MISSED]) {
       expect([file, after, read(file, before) === read(file, after)]).toEqual([file, after, false]);
     }
     for (const [file, before, after] of ORDINARY.filter((entry) => entry[1] !== null)) {
@@ -1031,6 +1036,10 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     if (entry[1] === null) {
       expect(change([entry[0], entry[2], null]).r.status).toBe(0);
     }
+  });
+
+  test.each(MISSED)('does not see a change with none of the words: %s %j to %j', (...entry) => {
+    expect(change(entry).r.status).toBe(0);
   });
 
   test('stops when a manifest with such a setting is removed', () => {
@@ -1064,9 +1073,8 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
       expectStopped(r, 'deps/base.list');
     }
     const q = pull({}, { 'deps/base.list': 'flask\n' });
-    // A line that looks like one in prose or a script is read the same way
-    // on both sides, so only a change of the setting counts.
-    moveBase(q, { 'deps/base.list': 'flask\ndjango\n', 'run.sh': 'curl \\\n  -f https://example.com\n', 'list.md': '- use git clean -f\n' });
+    // A changed url in a file with no index option is no rule either.
+    moveBase(q, { 'deps/base.list': 'flask\ndjango\n', 'list.md': '- use git clean -f\n- https://example.com\n' });
     expect(run(q).args).toContain(both(q.base));
   });
 

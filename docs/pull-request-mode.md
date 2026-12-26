@@ -343,19 +343,19 @@ updated.** The rules are:
 
 - `.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json` and
   `.npmrc` at the root of the repository: any change;
-- in a requirements file, the lines with `--index-url`, `--extra-index-url`,
-  `--find-links`, `--no-index` or `--trusted-host`, in a long or short form. A
-  requirements file that another one includes can have any name, so a changed
-  line like this is looked for in every file;
-- in `pyproject.toml` and `uv.toml`, the index settings of uv
-  (`index-url`, `extra-index-url`, `find-links`, `no-index`, `index`), the
-  `members` and `exclude` of a uv workspace, the source tables of Poetry and
-  PDM, and the index or source a dependency is tied to;
-- in a `Pipfile`, the `[[source]]` tables and the `index` of a package.
+- in a Python manifest (`pyproject.toml`, `Pipfile`, `uv.toml` and requirements
+  files), the lines that can say where packages come from: every line with
+  `index`, `find-links`, `trusted`, `source`, `registry`, `priority`,
+  `explicit` or `://` in it, in any case, or with a pip index option such as
+  `-i` or `-f`. Those lines are compared as they are and in order;
+- the same lines in a file of any other name, when it has a pip index option,
+  since a requirements file that another one includes can have any name.
 
-Their order counts. Everything else in a Python manifest does not: a new
-version or a new dependency on the base branch does not affect an open pull
-request, and neither do other changes there.
+An ordinary version bump or a new dependency on the base branch does not affect
+an open pull request. This is a word filter and errs on the side of stopping: a
+changed comment with a url in it stops the run too, and so does a new version on
+a line that also names an index, a source or a url, such as
+`name @ https://...`.
 
 There is deliberately **no value that turns pull-request mode off**, and
 `trust-base: off` is refused with an error rather than quietly ignored. An

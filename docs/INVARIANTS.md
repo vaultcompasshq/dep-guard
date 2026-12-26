@@ -3496,20 +3496,18 @@ there is exit 2.
   `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
   baseline and `.npmrc`, all at the repository root) and `loadPythonControls`
   in `python-trust.ts` (every Python manifest).
-- **The first four are compared whole; a Python manifest by its rules only**:
-  the settings that say where packages come from, in order, as
-  `python_rules` in the run step prints them. Those are the index options of a
-  requirements file, the index settings and workspace of uv, the source tables
-  of Poetry, PDM and Pipenv, and the index or source one dependency is tied to.
-  A dependency's version is not among them. A file added or deleted counts only
-  when it has such a setting.
-- **A requirements file reached only through `-r` can have any name**, so a
-  changed line with an index option is looked for in every file, read as text
-  whatever the attributes in the checkout say, and that file is compared the
-  same way.
+- **The first four are compared whole; a Python manifest by a word filter**
+  (`source_lines` in the run step): every line with `index`, `find-links`,
+  `trusted`, `source`, `registry`, `priority`, `explicit` or `://` in it, in any
+  case, or with a pip index option, as it is and in order. There is no parser,
+  so nothing can differ from the real ones. A file added or deleted counts only
+  when it has such a line.
+- **A requirements file reached only through `-r` can have any name.** Every
+  file with a changed line that has an index option or `://` in it is looked at,
+  read as text whatever the attributes in the checkout say, and compared by the
+  same filter when either version has a line with an index option.
 - **Not compared, because they are content and not rules**: what a
-  `package.json`, `setup.cfg` or `setup.py` at the base declares, and the names,
-  versions and direct urls of a Python manifest's dependencies.
+  `package.json`, `setup.cfg` or `setup.py` at the base declares.
 - **An explicit `trust-base` input is passed as it is.** `--base` is still the
   base commit then, and the comparison still runs: the `--base` side's deny
   list is read too.
@@ -3517,26 +3515,31 @@ there is exit 2.
   `refuseCommittedRepository`** before its own git calls, which carry the same
   pins as dep-guard's.
 
-**NOT claimed**: the filter is a line scanner and no TOML or pip parser. It can
-miss:
+The filter errs on the side of stopping. A changed comment with a url in it
+stops the run, and so does a new version on a line that also has one of the
+words, such as `name @ https://...` or `foo = { version = "2", source = "a" }`.
 
-- an index option that continues on the next line, where only the continued
-  part changed, in a file no Python name matches;
-- a TOML key or table name written with an escape sequence;
-- an option with quotes around the option itself in a requirements file;
-- a file in an encoding other than UTF-8 or ASCII;
-- a base branch that moves after the checkout, which the next run sees.
+**NOT claimed**: a word filter misses a change on a line that has none of the
+words. That is:
 
-It can also stop a run for a change that means nothing: other quotes around the
-same value, another order of settings that do not depend on it, or a line that
-looks like an index option in a file that is no requirements file.
+- a package renamed in a table whose index line did not change
+  (`[tool.poetry.dependencies.foo]` above `source = "a"`);
+- the `name` or `default` of an index or source table, and the `members` and
+  `exclude` of a uv workspace;
+- an entry with no `://` on a line of its own, in a list or after a line that
+  ends in a backslash, such as a local `find-links` directory;
+- a key written with an escape sequence, or a file in an encoding other than
+  UTF-8 or ASCII.
+
+A base branch that moves after the checkout is seen by the next run.
 
 Pinned by the block `the base commit of a pull request` in
 `scripts/tests/action-run-script.test.mjs`. Its test `compares every control
 file the code reads from the trust base` takes the names from the source and
 runs the step once for each, so it fails when the code reads a file the Action
 does not compare. Its test `the declarations below are the ones the code reads`
-holds the list of settings to `python-manifest.ts` in the same way.
+holds the tested settings to what `python-manifest.ts` reads, and
+`does not see a change with none of the words` pins some of the misses above.
 
 ## The scanner is itself a control input, and comes from outside the tree
 

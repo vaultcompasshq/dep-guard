@@ -372,8 +372,8 @@ scanning enabled).
 On a pull request the Action compares against, and reads its rules from, the
 commit GitHub merged the pull request onto. When one of those rules (its config
 or baseline, `.npmrc`, or where a Python manifest says packages come from) has
-changed on the base branch since, the run exits 2 until the pull request is updated from
-that branch. See [Pull-request mode](docs/pull-request-mode.md#in-the-action).
+changed on the base branch since, the run exits 2 until the pull request is
+updated from that branch. See [Pull-request mode](docs/pull-request-mode.md#in-the-action).
 
 The SARIF is uploaded *before* the run is failed, so a scan that found
 something still gets its findings into code scanning. `security-events:
