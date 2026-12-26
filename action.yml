@@ -85,9 +85,10 @@ inputs:
       On any other event it passes nothing and behaviour is unchanged. The
       run exits 2, and asks for the branch to be updated, when a rule
       dep-guard reads from its base (the config, the baseline, `.npmrc`,
-      the workspaces, or where a Python manifest says packages come from) has changed on the
-      base branch since that commit. Set it to a full ref name or a full
-      commit id to point pull-request mode at a different base;
+      the workspaces, or where a Python manifest says packages come from)
+      has changed on the base branch since that commit. Set it to a full
+      ref name or a full commit id to point pull-request mode at a
+      different base;
       docs/pull-request-mode.md lists the names that are accepted.
 
       There is deliberately NO value that turns pull-request mode off, and
