@@ -3498,10 +3498,11 @@ there is exit 2.
   in `python-trust.ts` (every Python manifest).
 - **The first four are compared whole; a Python manifest by a word filter**
   (`source_lines` in the run step): every line with `index`, `find-links`,
-  `trusted`, `source`, `registry`, `priority`, `explicit` or `://` in it, in any
-  case, or with a pip index option, as it is and in order. There is no parser,
-  so nothing can differ from the real ones. A file added or deleted counts only
-  when it has such a line.
+  `trusted`, `source`, `registry`, `priority`, `explicit`, `default`, `workspace`,
+  `members`, `exclude`, `://` or the word `url` in it, in any case, or with a
+  pip index option, as it is and in order. There is no parser, so nothing can
+  differ from the real ones. A file added or deleted counts only when it has
+  such a line.
 - **A requirements file reached only through `-r` can have any name.** Every
   file with a changed line that has an index option or `://` in it is looked at,
   read as text whatever the attributes in the checkout say, and compared by the
@@ -3524,10 +3525,10 @@ words. That is:
 
 - a package renamed in a table whose index line did not change
   (`[tool.poetry.dependencies.foo]` above `source = "a"`);
-- the `name` or `default` of an index or source table, and the `members` and
-  `exclude` of a uv workspace;
+- the `name` of an index or source table;
 - an entry with no `://` on a line of its own, in a list or after a line that
-  ends in a backslash, such as a local `find-links` directory;
+  ends in a backslash, such as a local `find-links` directory or a member of a
+  uv workspace;
 - a key written with an escape sequence, or a file in an encoding other than
   UTF-8 or ASCII.
 

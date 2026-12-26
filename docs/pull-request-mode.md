@@ -346,7 +346,8 @@ updated.** The rules are:
 - in a Python manifest (`pyproject.toml`, `Pipfile`, `uv.toml` and requirements
   files), the lines that can say where packages come from: every line with
   `index`, `find-links`, `trusted`, `source`, `registry`, `priority`,
-  `explicit` or `://` in it, in any case, or with a pip index option such as
+  `explicit`, `default`, `workspace`, `members`, `exclude`, `://` or the word
+  `url` in it, in any case, or with a pip index option such as
   `-i` or `-f`. Those lines are compared as they are and in order;
 - the same lines in a file of any other name, when it has a pip index option,
   since a requirements file that another one includes can have any name.

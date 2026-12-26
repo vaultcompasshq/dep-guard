@@ -783,6 +783,10 @@ const DECLARATIONS = [
   ['pyproject.toml', '[tool.uv.sources.torch]\nindex = "a"\n', "[tool.uv.sources.torch]\nindex = 'b'\n"],
   ['pyproject.toml', poetrySource(''), poetrySource('').replace(A, B)],
   ['pyproject.toml', poetrySource(''), poetrySource('priority = "explicit"\n')],
+  ['pyproject.toml', poetrySource(''), poetrySource('default = true\n')],
+  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a"]\nexclude = ["b"]\n'],
   ['pyproject.toml', '[tool.poetry.dependencies]\nfoo = { version = "1" }\n', '[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\n'],
   ['pyproject.toml', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "a"\n', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "b"\n'],
   ['pyproject.toml', pdmSource('a', A), pdmSource('a', B)],
@@ -799,18 +803,18 @@ const DECLARATIONS = [
 
 // Changes that say nothing about where packages come from.
 const ORDINARY = [
-  ['requirements.txt', `--index-url ${A}\nflask==1\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\n`],
+  ['requirements.txt', `--index-url ${A}\nflask==1\nurllib3==1\npycurl==7\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\nurllib3==2\npycurl==8\n`],
   ['added/requirements.txt', null, 'flask==1\n'],
   ['added/pyproject.toml', null, '[project]\nname = "x"\ndependencies = ["flask"]\n'],
   [
     'pyproject.toml',
-    `[project]\nversion = "1"\ndependencies = [\n  "flask==1",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "1"\n${poetrySource('')}`,
-    `[project]\nversion = "2"\ndependencies = [\n  "flask==2",\n  "django",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "2"\n${poetrySource('')}`,
+    `[project]\nversion = "1"\ndependencies = [\n  "flask==1",\n  "urllib3>=1",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "1"\n${poetrySource('')}`,
+    `[project]\nversion = "2"\ndependencies = [\n  "flask==2",\n  "urllib3>=2",\n  "django",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "2"\n${poetrySource('')}`,
   ],
   [
     'Pipfile',
-    `${pipSource('a', A)}[packages]\nflask = "==1"\n`,
-    `${pipSource('a', A)}[packages]\nflask = "==2"\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==1"\nurllib3 = "==1"\npycurl = "==7"\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==2"\nurllib3 = "==2"\npycurl = "==8"\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
   ],
   ['uv.toml', 'compile-bytecode = true\n', 'compile-bytecode = false\n'],
 ];
@@ -819,9 +823,8 @@ const ORDINARY = [
 // change on a line of its own that has none of the words.
 const MISSED = [
   ['pyproject.toml', '[tool.poetry.dependencies.foo]\nsource = "a"\n', '[tool.poetry.dependencies.bar]\nsource = "a"\n'],
-  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
   ['pyproject.toml', pdmSource('a', A), pdmSource('b', A)],
-  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = [\n  "a",\n]\n', '[tool.uv.workspace]\nmembers = [\n  "a",\n  "b",\n]\n'],
 ];
 
 const REQUIREMENTS_NAMES = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt', 'svc/requirements/base.txt', 'requirements.in'];
