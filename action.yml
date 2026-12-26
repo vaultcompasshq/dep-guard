@@ -827,12 +827,16 @@ runs:
         # it. The two halves ship together or not at all.
         #
         # On a pull request the change must not decide which directory that is,
-        # so no part of the input may be a symlink or hold a .git of its own
-        # (the checkout root is not a part). Part by part from the
+        # so no part of the input may be a symlink, or hold a .git of its own
+        # below a directory that has one. Part by part from the
         # workspace down: `-L` on a path that ends in a slash looks through
         # the link.
         if [[ -n "${GITHUB_BASE_REF:-}" || -n "${DG_TRUST_BASE}" ]]; then
           CURSOR="${ROOT}"
+          IN_REPOSITORY=""
+          if [[ -e "${ROOT}/.git" || -L "${ROOT}/.git" ]]; then
+            IN_REPOSITORY=1
+          fi
           IFS='/' read -r -a PATH_PARTS <<< "${DG_PATH}"
           for PATH_PART in "${PATH_PARTS[@]}"; do
             CURSOR="${CURSOR}/${PATH_PART}"
@@ -842,7 +846,13 @@ runs:
               exit 1
             fi
             # A submodule or a clone below the checkout has a base of its own.
+            # The first .git on the way is the checkout itself, which
+            # actions/checkout puts below the workspace when it has a path.
             if [[ -n "${PATH_PART}" && "${PATH_PART}" != "." && ( -e "${CURSOR}/.git" || -L "${CURSOR}/.git" ) ]]; then
+              if [[ -z "${IN_REPOSITORY}" ]]; then
+                IN_REPOSITORY=1
+                continue
+              fi
               printf '::error::dep-guard: `path` is in a repository of its own at %q, so the pull request could decide which base is read: %q\n' "${CURSOR}" "${DG_PATH}"
               printf '::error::Scan that repository in a workflow of its own.\n'
               exit 1

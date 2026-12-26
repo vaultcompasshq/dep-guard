@@ -656,6 +656,34 @@ describe('action.yml runs the installed scanner and nothing else', () => {
     }
   });
 
+  test('takes a checkout below the workspace, and refuses a repository inside it', () => {
+    // actions/checkout with path: src leaves the only .git there.
+    for (const [spelling, inner, refused] of [['src', false, false], ['./src/app', false, false], ['src/app', true, true], ['src', true, false]]) {
+      const runner = makeRunner({ path: spelling, 'trust-base': 'refs/remotes/origin/main' });
+      installStubScanner(runner, {});
+      mkdirSync(path.join(runner.workspace, 'src', '.git'), { recursive: true });
+      mkdirSync(path.join(runner.workspace, 'src', 'app'));
+      if (inner) {
+        writeFileSync(path.join(runner.workspace, 'src', 'app', '.git'), 'gitdir: ../.git/modules/app\n');
+      }
+      const outputFile = path.join(runner.dir, 'github-output');
+      writeFileSync(outputFile, '');
+      const scriptFile = path.join(runner.dir, 'step.sh');
+      writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+      const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+        encoding: 'utf8',
+        cwd: cwdForStep('Run dep-guard', runner.ctx),
+        env: {
+          PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+          GITHUB_WORKSPACE: runner.workspace,
+          GITHUB_OUTPUT: outputFile,
+          ...runner.env,
+        },
+      });
+      expect([spelling, inner, run.stdout.includes('is in a repository of its own'), existsSync(runner.cwdRecord)]).toEqual([spelling, inner, refused, !refused]);
+    }
+  });
+
   test('publishes no results file when the scan wrote nothing', () => {
     // dep-guard exits before writing SARIF when it could not run, and the
     // redirect has already created the target, so the file exists and is
