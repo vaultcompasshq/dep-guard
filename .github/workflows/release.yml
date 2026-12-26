@@ -221,15 +221,15 @@ jobs:
           # origin/main and no origin/main ref at all yet. Unshallow first
           # (only when the repo actually is shallow -- calling --unshallow
           # on a complete repo is a hard error, and nothing above this step
-          # promises which one this checkout is), then fetch main by name
-          # into an explicit local ref, since a tag-triggered checkout
+          # promises which one this checkout is), then fetch main into an
+          # explicit local ref, both sides by full ref name, since a tag-triggered checkout
           # never sets one up on its own.
           if [[ "$(git rev-parse --is-shallow-repository)" == "true" ]]; then
             git fetch --unshallow origin
           fi
-          git fetch origin main:refs/remotes/origin/main
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
 
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
             echo "::error::Tag ${GITHUB_REF_NAME} points at ${GITHUB_SHA}, which is not an ancestor of origin/main. A tag pushed at a commit off main would otherwise walk straight into an OIDC trusted publish around branch protection, and an action-only tag at such a commit would ship that commit's action.yml to everyone who pins the tag. Refusing to release."
             exit 1
           fi
