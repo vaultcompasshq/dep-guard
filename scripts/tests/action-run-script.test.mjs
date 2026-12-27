@@ -1249,13 +1249,32 @@ describe('action.yml "Run dep-guard", the base commit of a pull request', () => 
     writeFileSync(path.join(p.runner.pathDir, 'node'), '#!/bin/sh\nexit 1\n');
     chmodSync(path.join(p.runner.pathDir, 'node'), 0o755);
     expectStopped(run(p), 'the workspaces in a changed file of the base branch could not be read');
-    // A blob that is not in the checkout, on either side.
-    for (const commit of [p.base, tip]) {
+    // A blob that is not in the checkout, on either side, with the real node.
+    writeFileSync(path.join(p.runner.pathDir, 'node'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    // The reader meets the base's; git's own comparison meets the tip's first.
+    const stops = [
+      [p.base, 'the workspaces in a changed file of the base branch could not be read'],
+      [tip, 'git could not compare the base commit with the base branch'],
+    ];
+    for (const [commit, says] of stops) {
       const id = git(p.ws, 'rev-parse', `${commit}:package.json`);
       const object = path.join(p.ws, '.git', 'objects', id.slice(0, 2), id.slice(2));
       renameSync(object, `${object}.away`);
-      expectStopped(run(p), 'dep-guard could not run');
+      expectStopped(run(p), says);
       renameSync(`${object}.away`, object);
+    }
+    // The reader's own two stops: git answers that a blob is missing, or
+    // sends fewer bytes than the size it gave.
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    for (const answer of ['0000000000000000000000000000000000000000 missing\n', 'blob 100 old package.json\n{"version":"1"}\n']) {
+      const answerFile = path.join(p.runner.dir, 'batch-answer');
+      writeFileSync(answerFile, answer);
+      writeFileSync(
+        path.join(p.runner.pathDir, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do case "$a" in --batch=*) cat > /dev/null; cat ${JSON.stringify(answerFile)}; exit 0;; esac; done\nexec ${JSON.stringify(realGit)} "$@"\n`,
+      );
+      chmodSync(path.join(p.runner.pathDir, 'git'), 0o755);
+      expectStopped(run(p), 'the workspaces in a changed file of the base branch could not be read');
     }
   });
 
