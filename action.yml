@@ -38,8 +38,12 @@ inputs:
       admits most of what a dist-tag would, and the version deciding a pull
       request is not the place to widen a pattern for the convenience of
       testing one.
+
+      A value below `0.24.0` is refused on every event. 0.24.0 is the first
+      scanner with the checks this action relies on, and an older one chosen
+      here would run without them. Remove the input, or raise it.
     required: false
-    default: 0.23.1
+    default: 0.24.0
   path:
     description: |
       Path to scan, relative to the workspace root. Must be 1..256 characters
@@ -244,8 +248,9 @@ runs:
           exit 1
         fi
 
-        # A FLOOR ON ONE EVENT ONLY: on a pull request, `version` may not name
-        # a scanner OLDER than the one this action tag ships with.
+        # A RULE FOR ONE EVENT ONLY: on a pull request, `version` may not name
+        # a scanner OLDER than the one this action tag ships with. (The floor
+        # that holds on every event is a separate constant, further down.)
         #
         # THE HOLE. On a same-repo `pull_request` event GitHub runs the workflow
         # file from the HEAD, so the `version:` input is written by the pull
@@ -307,30 +312,49 @@ runs:
         # those in this file to end in a 40-character sha, and it cannot tell
         # prose from a step.)
         DG_TAG_SCANNER_MAJOR=0
-        DG_TAG_SCANNER_MINOR=23
-        DG_TAG_SCANNER_PATCH=1
+        DG_TAG_SCANNER_MINOR=24
+        DG_TAG_SCANNER_PATCH=0
         DG_TAG_SCANNER="${DG_TAG_SCANNER_MAJOR}.${DG_TAG_SCANNER_MINOR}.${DG_TAG_SCANNER_PATCH}"
+
+        # A SECOND CONSTANT, WHICH DOES NOT MOVE WITH EACH RELEASE: the oldest
+        # scanner this action runs at all, on EVERY event. It is the first
+        # release that carries the checks the action relies on (0.24.0: the
+        # closed list of names a base may be given, and a base read by the
+        # object ids its own listing gives). An older scanner chosen through
+        # the `version` input would run without them, on a push as much as on
+        # a pull request, so it is refused further down and not run.
+        #
+        # It is raised only when a release adds a check an older scanner must
+        # not be allowed to skip, and it may never pass DG_TAG_SCANNER: the
+        # default has to clear it. A test holds that. A patch release moves the
+        # tag scanner and leaves this where it is, so a push run may still pin
+        # anything from here up to the tag scanner; a pull request may not,
+        # which is the rule above.
+        DG_SCANNER_FLOOR_MAJOR=0
+        DG_SCANNER_FLOOR_MINOR=24
+        DG_SCANNER_FLOOR_PATCH=0
+        DG_SCANNER_FLOOR="${DG_SCANNER_FLOOR_MAJOR}.${DG_SCANNER_FLOOR_MINOR}.${DG_SCANNER_FLOOR_PATCH}"
+
+        # Matched again rather than read out of `BASH_REMATCH` from the shape
+        # check above. That array does survive the `!` there, but a reader
+        # repairing the shape check has no way to know the two comparisons
+        # below are downstream of it, and a silently emptied capture would
+        # compare against zeroes. The pattern is the same one deliberately, so
+        # the two cannot drift into disagreeing about what a version is. It
+        # sits outside the pull-request gate because both comparisons read it.
+        if [[ ! "${DG_VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          printf '::error::dep-guard: internal: %q passed the version shape check and then did not parse. Refusing rather than guessing.\n' "${DG_VERSION}"
+          exit 1
+        fi
+        DG_MAJOR="${BASH_REMATCH[1]}"
+        DG_MINOR="${BASH_REMATCH[2]}"
+        DG_PATCH="${BASH_REMATCH[3]}"
 
         # GITHUB_BASE_REF being non-empty IS the pull-request test, and it is the
         # same one the run step uses to decide whether to pass `--trust-base`
         # under `auto`. A second detector for the same event is a second thing to
         # keep in step.
         if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
-          # Matched again rather than read out of `BASH_REMATCH` from the shape
-          # check above. That array does survive the `!` there, but a reader
-          # repairing the shape check has no way to know this block is
-          # downstream of it, and a silently emptied capture would compare
-          # against zeroes and let everything through. The pattern is the same
-          # one deliberately, so the two cannot drift into disagreeing about
-          # what a version is.
-          if [[ ! "${DG_VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            printf '::error::dep-guard: internal: %q passed the version shape check and then did not parse. Refusing rather than guessing.\n' "${DG_VERSION}"
-            exit 1
-          fi
-          DG_MAJOR="${BASH_REMATCH[1]}"
-          DG_MINOR="${BASH_REMATCH[2]}"
-          DG_PATCH="${BASH_REMATCH[3]}"
-
           # WRITTEN AS "ACCEPT ONLY IF PROVABLY NEW ENOUGH", NOT "REFUSE IF OLD".
           #
           # `[` returns 2 on a malformed comparison, and an `if` reads 2 as
@@ -362,6 +386,30 @@ runs:
             printf '::error::REMOVE the `version` input and this cannot happen: the default is the scanner this action tag ships. Pinning FORWARD is still accepted on a pull request: this rule assumes a newer scanner is at least as strict, and it does not bound how far forward you pin.\n'
             exit 1
           fi
+        fi
+
+        # THE FLOOR, ON EVERY EVENT. It comes after the pull-request rule so a
+        # pull request below the tag scanner is told about pull requests, which
+        # is the sharper answer there; the tag scanner is never below the
+        # floor, so nothing the rule above accepts is below it either way.
+        # Written accept-only-if for the reason given above: a comparison that
+        # errors leaves the flag at 0 and the step refuses.
+        DG_FLOOR_OK=0
+        if [ "${DG_MAJOR}" -gt "${DG_SCANNER_FLOOR_MAJOR}" ] 2>/dev/null; then
+          DG_FLOOR_OK=1
+        elif [ "${DG_MAJOR}" -eq "${DG_SCANNER_FLOOR_MAJOR}" ] 2>/dev/null; then
+          if [ "${DG_MINOR}" -gt "${DG_SCANNER_FLOOR_MINOR}" ] 2>/dev/null; then
+            DG_FLOOR_OK=1
+          elif [ "${DG_MINOR}" -eq "${DG_SCANNER_FLOOR_MINOR}" ] 2>/dev/null && [ "${DG_PATCH}" -ge "${DG_SCANNER_FLOOR_PATCH}" ] 2>/dev/null; then
+            DG_FLOOR_OK=1
+          fi
+        fi
+
+        if [ "${DG_FLOOR_OK}" -ne 1 ]; then
+          printf '::error::dep-guard: the `version` input asks for scanner %s, and this action runs no scanner older than %s, on any event.\n' "${DG_VERSION}" "${DG_SCANNER_FLOOR}"
+          printf '::error::%s is the first scanner with the checks this action relies on, among them the closed list of names a base may be given. An older scanner chosen through the `version` input would run without them, so it is refused and not run.\n' "${DG_SCANNER_FLOOR}"
+          printf '::error::REMOVE the `version` input, since the default is the scanner this action tag ships, or raise it to %s or newer.\n' "${DG_SCANNER_FLOOR}"
+          exit 1
         fi
 
         case "${DG_ONLINE}" in

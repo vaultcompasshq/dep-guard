@@ -10,20 +10,36 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
-JSON now appears on stdout on one kind of exit 2 that used to write nothing:
-a scan where the only manifests that do not parse are strays. A script that
-treats any JSON on stdout as a complete run must check the exit code or
-`run.couldNotRun`. The JSON output also gains a field, `run.manifests`, and
-the text report gains a first line, so this is a minor release, not a patch.
-That change moves no finding, severity or fingerprint.
+## [0.24.0] - 2027-01-03
 
-A rule id is also split. A git or url source written in a manifest
+This is a minor release, not a patch. Three of its changes can turn a run
+that passed into a failed one, or change what a consumer filters on, so they
+open this summary and are described in full under Changed.
+
+`--base` and `--trust-base` accept a closed list of names: a full ref name, a
+full commit id, a short name that is one branch and that no tag has, and
+`HEAD`. A shortened commit id, a bare tag name, `FETCH_HEAD` and the other
+forms listed under Changed are now exit 2, with a line that says what to pass.
+
+On a pull request the Action passes a commit id for both flags, and an open
+pull request goes red when a rule dep-guard reads from its base has changed on
+the base branch, until the pull request is updated from that branch. The
+Action also refuses a `version` input below 0.24.0, on every event.
+
+A rule id is split. A git or url source written in a manifest
 (`package.json`, or a Python requirement or source table) is now reported
 under its own rule id, `non-registry-source`, instead of `lockfile-tamper`.
 The same source read from a lockfile entry stays `lockfile-tamper`, at the
 severity it had. One severity is lowered, only on a scan with no comparison
 base and no trust base, and entries already accepted in a baseline carry
 over with nothing to regenerate.
+
+JSON now appears on stdout on one kind of exit 2 that used to write nothing:
+a scan where the only manifests that do not parse are strays. A script that
+treats any JSON on stdout as a complete run must check the exit code or
+`run.couldNotRun`. The JSON output also gains a field, `run.manifests`, and
+the text report gains a first line. That change moves no finding, severity or
+fingerprint.
 
 ### Added
 
@@ -37,6 +53,7 @@ over with nothing to regenerate.
 - A run that names a base and has no commit at HEAD is exit 2 with plain `--base` too, as it was with `--trust-base`.
 - **On a pull request the Action passes a commit id for both flags**, where it passed `origin/<base branch>`: the commit GitHub merged the pull request onto, or the event's base commit when that merge is not checked out. Its reports show the commit id, and the log shows the branch beside it. If a rule dep-guard reads from its base has changed on the base branch since (`.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json`, `.npmrc`, the lines of a Python manifest that can say where packages come from, or the workspaces in a `package.json` or `pnpm-workspace.yaml`), the step exits 2 and asks for the branch to be updated. **An open pull request goes red when one of those rules changes on its base branch, until it is updated from that branch.** An ordinary version bump or a new dependency there does not count. An explicit `trust-base` input is still passed as it is, and events with no base branch are unchanged.
 - **On an event with a pull request the Action exits 2 when the checkout at the scan path does not contain its head commit.** On `pull_request_target`, give `actions/checkout` a `ref` that names the pull request.
+- **The Action refuses a `version` input below 0.24.0 on every event**, where it refused one below the scanner the tag ships on a pull request only. 0.24.0 is the first scanner with the checks above, and an older one chosen through the input would run without them. The validate step exits 1 and names both numbers. Remove the `version` input, since the default is the scanner the tag ships, or raise it to 0.24.0 or newer. The pull-request rule is unchanged. A workflow that stays on an older Action tag is not affected.
 - The docs and samples name a branch by its full ref name.
 - **New rule id `non-registry-source`** for a dependency whose manifest points it at a git or url source instead of the registry. These findings were `lockfile-tamper`, including in a repository with no lockfile. What it means for a consumer (issue 216):
   - One severity is lowered, only on a scan with no comparison base and no trust base (a full scan with no `--base` and no `--trust-base`, or `--staged` before the first commit). There, a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. A run that names `--trust-base` and no `--base` is not such a scan: an unpinned source stays `critical` there, as in 0.23.1, and a pinned one stays `low`. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.

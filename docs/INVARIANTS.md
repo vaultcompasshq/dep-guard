@@ -3695,8 +3695,8 @@ control for version choice: it admits every published version. On a same-repo
 is written by the pull request being judged. Once a second scanner version
 exists, that is a bypass with an innocent shape: deleting a security step reads
 as deleting a security step, while `version: 0.11.0` reads as version
-management. Thirty-four scanners are published below the tag scanner, 0.1.0
-through 0.23.0, so the shape check admits thirty-four versions below it. What stops those today is
+management. Thirty-five scanners are published below the tag scanner, 0.1.0
+through 0.23.1, so the shape check admits thirty-five versions below it. What stops those today is
 not the shape check but a FLAG: `--trust-base` arrived in 0.6.0, the run step
 appends it on every pull-request run with no opt-out, and a scanner at or below
 0.5.0 answers `error: unknown option '--trust-base'`. A backward pin therefore
@@ -3720,9 +3720,12 @@ Four properties, each load-bearing:
   constants sit next to each other and mean different things; it does have an
   undeclared one, because the run step passes `--trust-base` on every
   pull-request run and no scanner below 0.6.0 knows that flag, which puts a de
-  facto floor at 0.6.0 on exactly the event this rule governs. Here the tag
-  scanner is the only scanner-version constant in the file, so the check
-  follows the version shape check directly.
+  facto floor at 0.6.0 on exactly the event this rule governs. Since 0.24.0
+  the file has a second scanner-version constant, `DG_SCANNER_FLOOR_*`, which
+  is a floor on every event and has its own section below; the two mean
+  different things and the tag scanner is never below the floor. Both
+  comparisons read one re-match of the input, which follows the version shape
+  check directly.
 - The comparison is against that hardcoded constant, never against anything
   derived from an input. `inputs.version` looks identical whether a consumer
   pinned the current version or the default supplied it, so the step cannot
@@ -3789,24 +3792,28 @@ else.
   that as scope, not as safety: a push to an UNPROTECTED feature branch runs
   that branch's own workflow file, written by the same author, with
   `GITHUB_BASE_REF` empty, so it is as author-controlled as a pull request and
-  the rule does not cover it.
-- It is not free today. Thirty-four scanners are published below the tag scanner,
-  so a consumer pinning any of 0.1.0 through 0.23.0 passes the shape check on a
+  the rule does not cover it. Since 0.24.0 a push run is held to the floor in
+  the next section, which is a different rule with a different constant.
+- It is not free today. Thirty-five scanners are published below the tag scanner,
+  so a consumer pinning any of 0.1.0 through 0.23.1 passes the shape check on a
   pull request now and is
   refused, with a message telling them to remove the input or raise it. A pin
   below 0.6.0 is already broken on that event, because no scanner below 0.6.0
   knows `--trust-base` and the run step always passes it; the rule changes
   that failure from the scan to a named refusal at validate. A pin of 0.6.0
-  through 0.23.0 fails on version alone, since each knows `--trust-base` and
-  would otherwise run cleanly. Pins at or above 0.23.1, the scanner this
+  through 0.23.1 fails on version alone, since each knows `--trust-base` and
+  would otherwise run cleanly. Pins at or above 0.24.0, the scanner this
   tag ships (`DG_TAG_SCANNER` in `action.yml`), are unaffected.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
 `scripts/tests/action-run-script.test.mjs`. One case drives the SHIPPED,
 unmodified step with `version: 0.5.9` and `GITHUB_BASE_REF` set, and asserts
-the refusal names both 0.5.9 and 0.23.1, with the same input accepted when
-`GITHUB_BASE_REF` is unset: the rule is observable on the real file, because
-thirty-four published versions sit below the tag scanner. The cases that need a
+the refusal names both 0.5.9 and 0.24.0 and speaks of a pull request, while the
+same input with `GITHUB_BASE_REF` unset is refused by the floor in the next
+section, in that floor's words: the rule is observable on the real file, because
+thirty-five published versions sit below the tag scanner. That the rule is a
+property of the event is shown on a pin between the floor and a future tag
+scanner, accepted on a push and refused on a pull request. The cases that need a
 version below a FUTURE tag scanner, to exercise the comparison as it will
 behave once a second scanner in the 0.11.1-or-newer family ships, drive the real
 step text with the tag-scanner constant advanced one minor version and assert
@@ -3827,6 +3834,58 @@ so that a future SECOND use of the variable inside the validate step, below the
 flag initialisation, could not satisfy the assertion in a deleted gate's place.
 Deleting the gate turns the case red today.
 
+## On every event, `version` may not be below 0.24.0
+
+The pull-request rule above compares with the scanner the tag ships and holds
+on one event. It leaves a push, a schedule or a manual run free to pin any
+published scanner. 0.24.0 is the first scanner that carries the checks the
+action relies on: the closed list of names `--base` and `--trust-base` accept,
+and a base read by the object ids its own listing gives. An older scanner
+chosen through the `version` input runs without them, whatever the event and
+whatever the action tag. So the Validate inputs step refuses a `version` below
+`DG_SCANNER_FLOOR` (0.24.0) on every event, and nothing is installed or
+scanned.
+
+- `DG_SCANNER_FLOOR_*` is a constant of its own and does not move with each
+  release. It is raised only when a release adds a check an older scanner must
+  not be allowed to skip. A patch release moves `DG_TAG_SCANNER_*` and leaves
+  the floor, so after 0.24.1 a push run may pin 0.24.0 and a pull request may
+  not.
+- The floor is never above the tag scanner. If it were, the `version` default
+  would be refused and every consumer with no `version` input would go red.
+- The comparison is accept-only-if and component by component, for the reasons
+  given for the pull-request rule, and it reads the same re-match of the input.
+- It comes after the pull-request rule in the step. A pull request below the
+  tag scanner is therefore answered by that rule, in its words, and the floor
+  answers every other event. Since the tag scanner is at or above the floor,
+  nothing the pull-request rule accepts is below the floor.
+- The refusal names the version asked for and the floor, says an older scanner
+  would run without the checks, and gives both remedies: remove the `version`
+  input, or raise it to the floor or newer.
+
+**What it costs.** A consumer that pins any of the thirty-five versions from
+0.1.0 through 0.23.1 and moves to an action tag at or above v0.24.0 fails at
+validate on every event, where it failed only on a pull request before. A
+consumer that stays on an older action tag is not reached by this at all: the
+floor is in `action.yml`, so it protects the runs of this tag and later ones
+only.
+
+**What it does NOT cover.** The workflow file itself. A workflow can still name
+an older action tag, or drop the step, and the control for that is review of
+`.github/workflows/**`. A LOCAL-PATH reference reads `action.yml` from the
+tree being judged, so the constant is author-controlled there, as for the rule
+above.
+
+**Enforced by:** the `the scanner floor on every event` cases in
+`scripts/tests/action-run-script.test.mjs`, on the shipped step: versions
+below the floor are refused with no `GITHUB_BASE_REF`, among them 0.9.0, which
+sorts above 0.24.0 as text, and the message is asserted to name both numbers,
+the reason and both remedies; the floor, the default and higher versions are
+accepted; with the tag scanner advanced one minor the floor still refuses
+0.23.1 and still names 0.24.0; the floor is compared with the tag scanner as
+numbers and may not exceed it; and a text case holds the accept-only-if shape
+and that the floor's refusal sits after the pull-request rule's.
+
 ## The action tag and the scanner version are two numbers, and both get bumped
 
 0.6.1 was the first release where they came apart, and the release commit that
@@ -3845,6 +3904,10 @@ one or the other, as of 0.6.1:
   goes on admitting the very pin it exists to refuse, and it does it quietly.
   `scripts/tests/action-run-script.test.mjs` ties it to the `default:` and to
   both package versions, so this one cannot be forgotten in silence.
+- `action.yml`, the `DG_SCANNER_FLOOR_*` constants in the same step. Added in
+  0.24.0. These do NOT move with a release: see the floor section above for
+  when they are raised. The message, the `version` input's description, the
+  README and that section name the number.
 - `action.yml`, the `version` input's description, which names an example
 - `README.md`, the `uses: vaultcompasshq/dep-guard@vX.Y.Z` example (the tag)
 - `README.md`, the prose about which scanner a tag installs (both numbers)

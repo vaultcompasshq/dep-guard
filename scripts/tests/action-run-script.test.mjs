@@ -56,7 +56,7 @@ const actionYml = action.text;
 const { extractRunScript, evaluateStepEnv, cwdForStep } = action;
 
 const DEFAULT_INPUTS = {
-  version: '0.23.1',
+  version: '0.24.0',
   path: '.',
   online: 'false',
   'fail-on': '',
@@ -351,7 +351,7 @@ describe('action.yml "Install dep-guard outside the workspace"', () => {
   test('installs the pinned version globally, and nothing else', () => {
     const run = runInstall();
     expect(run.status).toBe(0);
-    expect(run.record).toContain('argv=install -g --ignore-scripts @vaultcompass/dep-guard@0.23.1');
+    expect(run.record).toContain('argv=install -g --ignore-scripts @vaultcompass/dep-guard@0.24.0');
   });
 
   test('installs the version the input asked for, not a hardcoded one', () => {
@@ -1474,7 +1474,7 @@ describe('action.yml "Validate inputs", trust-base', () => {
   test('takes an exact version and refuses a dist-tag or a path', () => {
     // `latest` used to be the DEFAULT here. It is refused now: a tag hands the
     // choice of scanner to the registry on the morning of the run.
-    expect(runValidateWith({ version: '0.6.0' }).status).toBe(0);
+    expect(runValidateWith({ version: '0.24.0' }).status).toBe(0);
     for (const bad of ['latest', 'next', 'beta', '0.6', '^0.6.0', '.', '..', 'payload.tgz', '-0.6.0']) {
       const run = runValidateWith({ version: bad });
       expect([bad, run.status]).not.toEqual([bad, 0]);
@@ -1534,7 +1534,7 @@ describe('action.yml "Validate inputs", trust-base', () => {
       const run = runValidateWith({ version: bad });
       expect([bad, run.status]).not.toEqual([bad, 0]);
     }
-    expect(runValidateWith({ version: '0.6.0' }).status).toBe(0);
+    expect(runValidateWith({ version: '0.24.0' }).status).toBe(0);
     expect(runValidateWith({ version: '10.20.30' }).status).toBe(0);
   });
 
@@ -1607,12 +1607,12 @@ function tagScannerPart(part) {
 }
 
 // The same step, with the tag's scanner constant advanced by one minor
-// version: the action as it will be the day a 0.24.0 scanner ships and this tag
+// version: the action as it will be the day a 0.25.0 scanner ships and this tag
 // starts shipping it.
 //
 // This is NOT here because the rule is invisible on the shipped file. It is
-// visible: thirty-four scanners are published below the tag scanner (0.1.0 through
-// 0.23.0), and the first case in the block below drives the unmodified step with
+// visible: thirty-five scanners are published below the tag scanner (0.1.0 through
+// 0.23.1), and the first case in the block below drives the unmodified step with
 // `version: 0.5.9` and watches it refuse. The future constant exists to exercise the comparison
 // at a boundary the published set cannot reach today, one where the refused
 // version is itself in the 0.10.x family and so the minor leg of the
@@ -1635,7 +1635,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   test('refuses a below-tag pin on a pull request, on the SHIPPED file', () => {
     // The rule is observable on the unmodified action, so this case proves it
     // there rather than on a future-constant copy. Scanners are published,
-    // 0.1.0 through 0.23.0, and this tag ships 0.23.1, so all of them sit below the tag scanner and every
+    // 0.1.0 through 0.23.1, and this tag ships 0.24.0, so all of them sit below the tag scanner and every
     // one clears the shape check. `0.5.9` stands in for that whole family: a
     // well-formed version, below the constant, refused.
     //
@@ -1648,13 +1648,20 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     expect(refused.status).not.toBe(0);
     // Both numbers, for the same reason the npm floor names both.
     expect(refused.stdout).toContain('0.5.9');
-    expect(refused.stdout).toContain('0.23.1');
+    expect(refused.stdout).toContain('0.24.0');
     expect(refused.stdout).toContain('pull request');
     expect(refused.stdout).toContain('REMOVE the `version` input');
 
-    // And the same input off the pull-request event is accepted, which is what
-    // makes the refusal above a property of the EVENT and not of the value.
-    expect(runValidateWith({ version: '0.5.9' }, {}).status).toBe(0);
+    // Off the pull-request event the same input is refused too since 0.24.0,
+    // by the floor that holds on every event and not by this rule: its message
+    // is the floor's and says nothing about pull requests. That the
+    // pull-request rule itself is a property of the EVENT and not of the value
+    // is shown by the push case below, on a pin between the floor and a future
+    // tag scanner.
+    const offPullRequest = runValidateWith({ version: '0.5.9' }, {});
+    expect(offPullRequest.status).not.toBe(0);
+    expect(offPullRequest.stdout).toContain('on any event');
+    expect(offPullRequest.stdout).not.toContain('pull request');
   });
 
   test('refuses a pull request that asks for an older scanner than the tag ships', () => {
@@ -1674,7 +1681,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // that does not say which two values disagree sends the reader away to work
     // it out.
     expect(run.stdout).toContain('0.10.1');
-    expect(run.stdout).toContain('0.24.0');
+    expect(run.stdout).toContain('0.25.0');
     expect(run.stdout).toContain('pull request');
     // And the remedy, which is to stop pinning at all.
     expect(run.stdout).toContain('REMOVE the `version` input');
@@ -1683,27 +1690,39 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   test('leaves push events alone, where GITHUB_BASE_REF is not set', () => {
     // The event test is GITHUB_BASE_REF being non-empty, which is exactly how
     // the run step decides to pass `--trust-base` under `auto`. With it unset
-    // the same low pin is accepted: push runs are out of this rule's scope.
-    // That is scope, not safety -- a push to an unprotected branch runs that
-    // branch's own workflow file and is as author-controlled as a pull request.
+    // a pin below the tag scanner is accepted: push runs are out of this
+    // rule's scope. That is scope, not safety -- a push to an unprotected
+    // branch runs that branch's own workflow file and is as author-controlled
+    // as a pull request.
+    //
+    // The pins are 0.24.0 and 0.24.1 against a future tag scanner of 0.25.0:
+    // below the tag scanner, and at or above the floor that holds on every
+    // event (0.24.0), which does not move with the tag scanner. The same two
+    // pins are refused on a pull request, so the event is what decides. A pin
+    // below the floor, such as the 0.6.0 this case used before 0.24.0, is
+    // refused on a push as well; the floor cases below cover that.
     const future = scriptWithFutureTagScanner();
-    expect(runValidateScript(future, { version: '0.6.0' }, {}).status).toBe(0);
-    expect(runValidateScript(future, { version: '0.6.1' }, {}).status).toBe(0);
+    for (const pin of ['0.24.0', '0.24.1']) {
+      expect([pin, runValidateScript(future, { version: pin }, {}).status]).toEqual([pin, 0]);
+      const onPullRequest = runValidateScript(future, { version: pin }, { GITHUB_BASE_REF: 'main' });
+      expect([pin, onPullRequest.status]).not.toEqual([pin, 0]);
+      expect(onPullRequest.stdout).toContain('pull request');
+    }
   });
 
   test('allows pinning forward on a pull request, and orders numerically', () => {
     // Pinning FORWARD stays allowed, on the rule's unenforced assumption that a
     // newer scanner is at least as strict; forward pins are not bounded.
-    // The future constant itself is `0.24.0` this cycle, and the shipped tag
-    // scanner is `0.23.1`: both are two-digit minors, which sort below a
+    // The future constant itself is `0.25.0` this cycle, and the shipped tag
+    // scanner is `0.24.0`: both are two-digit minors, which sort below a
     // single-digit minor like `0.9.0` as text despite being the larger
     // version. This forward-only test does not distinguish numeric from text
     // ordering on its own, since every value listed is above the constant either
     // way; the trap is caught by the shipped-file refusal case (0.5.9 against
-    // 0.23.1 must be refused, which a text comparison would allow, since
-    // "0.5.9" sorts above "0.23.1" as text).
+    // 0.24.0 must be refused, which a text comparison would allow, since
+    // "0.5.9" sorts above "0.24.0" as text).
     const future = scriptWithFutureTagScanner();
-    for (const ok of ['0.24.0', '0.24.1', '0.25.0', '1.0.0', '10.0.0']) {
+    for (const ok of ['0.25.0', '0.25.1', '0.26.0', '1.0.0', '10.0.0']) {
       expect([
         ok,
         runValidateScript(future, { version: ok }, { GITHUB_BASE_REF: 'main' }).status,
@@ -1718,11 +1737,12 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const shipped = `${tagScannerPart('MAJOR')}.${tagScannerPart('MINOR')}.${tagScannerPart('PATCH')}`;
     expect(runValidateWith({ version: shipped }, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
     expect(runValidateWith({}, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
-    // 0.11.0 is the withdrawn release, and 0.23.0 is the release this tag
+    // 0.11.0 is the withdrawn release, and 0.23.1 is the release this tag
     // replaces, so both sit below the tag scanner and are refused on a pull
-    // request like any older pin. 0.23.0 is also the one published version
-    // with the tag's own major.minor and a lower patch, so its refusal is the
-    // patch leg of the comparison deciding, on the unmodified step.
+    // request like any older pin. This tag is the first patch of its minor,
+    // so no published version shares its major.minor with a lower patch:
+    // every refusal here is the minor leg of the comparison deciding, on the
+    // unmodified step.
     expect(runValidateWith({ version: '0.11.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.12.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.13.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
@@ -1742,7 +1762,8 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     expect(runValidateWith({ version: '0.22.1' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.22.2' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.23.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
-    for (const ok of ['0.23.1', '0.23.2', '1.0.0']) {
+    expect(runValidateWith({ version: '0.23.1' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
+    for (const ok of ['0.24.0', '0.24.1', '1.0.0']) {
       expect([ok, runValidateWith({ version: ok }, { GITHUB_BASE_REF: 'main' }).status]).toEqual([
         ok,
         0,
@@ -1788,9 +1809,9 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   });
 
   test('keeps the shape check and the re-match byte-identical', () => {
-    // The re-match inside the pull-request gate exists so a reader repairing
-    // the shape check cannot silently empty BASH_REMATCH out from under this
-    // block. Its "internal error" branch is UNREACHABLE, and the reason is
+    // The re-match above the pull-request gate exists so a reader repairing
+    // the shape check cannot silently empty BASH_REMATCH out from under the
+    // two comparisons that read it, the pull-request rule and the floor. Its "internal error" branch is UNREACHABLE, and the reason is
     // precisely that the two patterns are the same program run on the same
     // unchanged variable. Nothing but this assertion enforces "the same".
     // Change one character of either and the branch becomes reachable, which
@@ -1836,6 +1857,89 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const gateAt = code.indexOf('-n "${GITHUB_BASE_REF:-}"', shapeAt);
     expect(gateAt).toBeGreaterThan(shapeAt);
     expect(gateAt).toBeLessThan(initAt);
+  });
+});
+
+// The three numbers DG_SCANNER_FLOOR is built from, read out of action.yml for
+// the same reason as the tag scanner's.
+function scannerFloorPart(part) {
+  const found = new RegExp(`DG_SCANNER_FLOOR_${part}=([0-9]+)`).exec(actionYml);
+  expect([part, found === null]).toEqual([part, false]);
+  return Number(found[1]);
+}
+
+describe('action.yml "Validate inputs", the scanner floor on every event', () => {
+  // 0.24.0 is the first scanner with the checks the action relies on. An
+  // older one chosen through the `version` input runs without them, on a push
+  // as much as on a pull request, so the step refuses it whatever the event.
+
+  test('refuses a version below the floor off a pull request, and says what to do', () => {
+    // 0.23.1 is the release just below the floor. 0.9.0 is the ordering trap:
+    // as text "0.9.0" sorts above "0.24.0", so a text comparison accepts it.
+    for (const old of ['0.1.0', '0.5.9', '0.9.0', '0.11.1', '0.23.0', '0.23.1']) {
+      const run = runValidateWith({ version: old }, {});
+      expect([old, run.status]).not.toEqual([old, 0]);
+      expect(run.stdout).toContain(`asks for scanner ${old}`);
+      expect(run.stdout).toContain('no scanner older than 0.24.0, on any event');
+      // Why, and both ways out.
+      expect(run.stdout).toContain('would run without them');
+      expect(run.stdout).toContain('REMOVE the `version` input');
+      expect(run.stdout).toContain('raise it to 0.24.0 or newer');
+    }
+  });
+
+  test('refuses a version below the floor on a pull request as well', () => {
+    // On the shipped file the pull-request rule answers first there, because
+    // the tag scanner is at or above the floor. What matters is that no event
+    // lets the pin through.
+    for (const old of ['0.5.9', '0.23.1']) {
+      expect([old, runValidateWith({ version: old }, { GITHUB_BASE_REF: 'main' }).status]).not.toEqual([old, 0]);
+    }
+  });
+
+  test('accepts the floor, the default and anything above, off a pull request', () => {
+    expect(runValidateWith({}, {}).status).toBe(0);
+    for (const ok of ['0.24.0', '0.24.1', '0.100.0', '1.0.0', '10.0.0']) {
+      expect([ok, runValidateWith({ version: ok }, {}).status]).toEqual([ok, 0]);
+    }
+  });
+
+  test('does not move with the tag scanner', () => {
+    // With the tag scanner one minor ahead, the floor is where it was: a push
+    // pinning 0.23.1 is still refused by it, and its message still names
+    // 0.24.0 and not the future tag scanner.
+    const future = scriptWithFutureTagScanner();
+    const run = runValidateScript(future, { version: '0.23.1' }, {});
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toContain('no scanner older than 0.24.0, on any event');
+    expect(run.stdout).not.toContain('0.25.0');
+  });
+
+  test('is never above the scanner this tag ships', () => {
+    // A floor above the tag scanner would refuse the default, and every
+    // consumer with no `version` input would go red. Compared as numbers.
+    const floor = ['MAJOR', 'MINOR', 'PATCH'].map(scannerFloorPart);
+    const tag = ['MAJOR', 'MINOR', 'PATCH'].map((part) => Number(tagScannerPart(part)));
+    const firstDifference = floor.map((n, i) => n - tag[i]).find((d) => d !== 0) ?? 0;
+    expect([floor.join('.'), tag.join('.'), firstDifference <= 0]).toEqual([floor.join('.'), tag.join('.'), true]);
+  });
+
+  test('is written accept-only-if, outside the pull-request gate', () => {
+    // The same failure direction as the pull-request rule: the flag starts at
+    // 0 and only a comparison that succeeded raises it. And the refusal is
+    // below the pull-request rule's own, which ends that gate, so it is not
+    // inside it: the behaviour cases above show it firing with no base ref.
+    const code = extractRunScript(VALIDATE_STEP)
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+    const initAt = code.indexOf('DG_FLOOR_OK=0');
+    const refuseAt = code.indexOf('"${DG_FLOOR_OK}" -ne 1');
+    const pullRequestRefuseAt = code.indexOf('"${DG_PR_SCANNER_OK}" -ne 1');
+    expect([initAt, refuseAt, pullRequestRefuseAt].every((i) => i !== -1)).toBe(true);
+    expect(initAt).toBeGreaterThan(pullRequestRefuseAt);
+    expect(refuseAt).toBeGreaterThan(initAt);
+    expect(code.split('DG_FLOOR_OK=1').length - 1).toBe(3);
   });
 });
 

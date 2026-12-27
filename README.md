@@ -406,8 +406,8 @@ refused with a message saying so.
 
 **On a pull request, `version` may not pin BACKWARD.** The shape check above
 proves the value names a version and says nothing about which one, so every
-published version clears it, and thirty-four are published below the tag scanner
-(0.1.0 through 0.23.0).
+published version clears it, and thirty-five are published below the tag scanner
+(0.1.0 through 0.23.1).
 What stops a backward pin today is not that check but a flag: `--trust-base`
 arrived in the 0.6.0 scanner, the run step appends it on every pull-request run
 with no opt-out, and a scanner at or below 0.5.0 answers `error: unknown option
@@ -427,7 +427,7 @@ allowed there, on an assumption the rule does not enforce: that a newer scanner
 is at least as strict. That assumption has already failed once: 0.11.0 could
 skip a workspace member or a lockfile under a directory named `build`,
 `dist`, `vendor`, `vendored`, `venv` or `.venv`, and is deprecated on npm.
-Use 0.23.1 or newer; do not pin 0.11.0. Nothing bounds a forward
+Use 0.24.0 or newer; do not pin 0.11.0. Nothing bounds a forward
 pin. The comparison is against a constant in `action.yml`, which comes from the ref your workflow's `uses:`
 names rather than from the pull request's tree. That holds when your workflow
 names this action by owner and ref; if it names a LOCAL PATH instead, the
@@ -437,20 +437,36 @@ Self-testing workflows inside this repository are the usual reason to
 reference it that way.
 
 The rule fires exactly where `GITHUB_BASE_REF` is set, which is `pull_request`
-and `pull_request_target`. Push runs are out of scope. That is a statement of
-scope, not a safety argument: a push to an unprotected branch runs that
-branch's own workflow file, written by the same author, so it is as
-author-controlled as a pull request and is not covered.
+and `pull_request_target`. Push runs are out of this rule's scope. That is a
+statement of scope, not a safety argument: a push to an unprotected branch runs
+that branch's own workflow file, written by the same author, so it is as
+author-controlled as a pull request and is not covered. What a push run does
+get is the floor described below, which holds on every event.
 
 The refusal names both numbers and the fix, which is to **remove the `version`
-input**. What it costs: thirty-four scanners are published below the tag scanner,
-so a workflow pinning any of `0.1.0` through `0.23.0` passes the shape check on a pull request today and
+input**. What it costs: thirty-five scanners are published below the tag scanner,
+so a workflow pinning any of `0.1.0` through `0.23.1` passes the shape check on a pull request today and
 is refused by this rule. A pin below `0.6.0` is already broken on that event,
 since those scanners do not know `--trust-base`; the change there is that the
 job fails at the validate step with a message saying why. A pin of `0.6.0`,
-`0.7.0`, `0.8.0`, `0.9.0`, `0.10.0`, `0.10.1`, `0.11.0`, `0.11.1`, `0.12.0`, `0.13.0`, `0.14.0`, `0.15.0`, `0.16.0`, `0.16.1`, `0.17.0`, `0.18.0`, `0.18.1`, `0.18.2`, `0.19.0`, `0.20.0`, `0.20.1`, `0.21.0`, `0.22.0`, `0.22.1`, `0.22.2`, or `0.23.0` fails on version alone: it
+`0.7.0`, `0.8.0`, `0.9.0`, `0.10.0`, `0.10.1`, `0.11.0`, `0.11.1`, `0.12.0`, `0.13.0`, `0.14.0`, `0.15.0`, `0.16.0`, `0.16.1`, `0.17.0`, `0.18.0`, `0.18.1`, `0.18.2`, `0.19.0`, `0.20.0`, `0.20.1`, `0.21.0`, `0.22.0`, `0.22.1`, `0.22.2`, `0.23.0`, or `0.23.1` fails on version alone: it
 knows `--trust-base` and would otherwise run cleanly. **Remove the `version` input,
-or raise it to `0.23.1` or newer.**
+or raise it to `0.24.0` or newer.**
+
+**On every event, `version` may not be below `0.24.0`.** 0.24.0 is the first
+scanner with the checks this Action relies on: the closed list of names a base
+may be given, and a base read by the object ids its own listing gives. An
+older scanner chosen through the `version` input would run without them, on a
+push or a schedule as much as on a pull request, so the validate step refuses
+it and nothing is scanned. This floor is a second constant in `action.yml`,
+and it does not move with each release: after a later patch release a push run
+may still pin anything from `0.24.0` up, while a pull request may not pin below
+the scanner the tag ships. What it costs: a workflow that pins any of the
+thirty-five versions from `0.1.0` through `0.23.1` and moves to this Action tag
+fails at the validate step on every event, where it used to fail only on a
+pull request. The refusal names both numbers and says why. **Remove the
+`version` input, or raise it to `0.24.0` or newer.** A workflow that stays on
+an older Action tag is not changed by this.
 
 **What it does not cover, and what it costs on forks.** A fork's
 `pull_request` run uses the base repository's workflow file, so a fork author
