@@ -47,7 +47,26 @@ fingerprint.
 
 ### Changed
 
-- **`--base` and `--trust-base` accept a closed list of names.** Accepted: a full ref name (`refs/remotes/origin/main`, `refs/tags/v1.2.0`), a full commit id, a short name that is one branch and that no tag has (`main`, `origin/main`), and `HEAD`, each with parent steps such as `~1`. These become exit 2, with a line that says what to pass: a shortened commit id, a bare tag name (`--base v1.2.0`), `FETCH_HEAD`, `ORIG_HEAD`, `@`, `@{u}` and reflog positions, `origin` alone, `heads/main`, `remotes/origin/main`, a local branch written like a remote one, and a name that more than one ref has. The same rule holds for a caller of `scan()` and `checkSingle()`. See [How a base is named](docs/pull-request-mode.md#how-a-base-is-named).
+- **`--base` and `--trust-base` accept a closed list of names.** Accepted: a full ref name (`refs/remotes/origin/main`, `refs/tags/v1.2.0`), a full commit id, a short name that is one branch and that no tag has (`main`, `origin/main`), and `HEAD`, each with parent steps such as `~1`. Everything else is exit 2, with a line that says what to pass. The same rule holds for a caller of `scan()` and `checkSingle()`. See [How a base is named](docs/pull-request-mode.md#how-a-base-is-named). **If you pass one of these, change it.** This is every spelling the two flags refuse, with an example of each:
+  - A bare tag name: `v1.2.0`. Pass `refs/tags/v1.2.0`.
+  - A shortened commit id: `3f2a91c`. Pass the full id.
+  - A `git describe` name: `v1.2.0-3-g3f2a91c`. Pass the full commit id.
+  - `FETCH_HEAD`, `ORIG_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD` and every other name made of capital letters and underscores that ends in `_HEAD`. Pass the full commit id; `git rev-parse FETCH_HEAD` prints it.
+  - `@` alone. Pass `HEAD`.
+  - Anything with `@{` in it, which covers upstreams and reflog positions: `@{u}`, `main@{upstream}`, `main@{1}`, `@{-1}`.
+  - The name of a remote alone: `origin`, which counts as one also where no remote is configured. Pass `refs/remotes/origin/main`.
+  - A name that starts with `heads/`, `tags/` or `remotes/`: `heads/main`, `tags/v1.2.0`, `remotes/origin/main`. Put `refs/` in front.
+  - A short branch name that only a remote has in this checkout: `main` where there is `refs/remotes/origin/main` and no local branch `main`. Pass `refs/remotes/origin/main`.
+  - A name written like a remote branch that is a local branch only: `origin/x` where the one match is `refs/heads/origin/x`. Pass `refs/heads/origin/x` if that branch is the one you mean.
+  - `origin/HEAD` or `refs/remotes/origin/HEAD` when it is an ordinary ref and not a symbolic one. Pass the full ref name of the branch.
+  - A short name more than one ref has: `release` where both `refs/heads/release` and `refs/tags/release` exist. The message lists them; pass the full ref name of one.
+  - A range, or anything else with `..` in it: `main..HEAD`, `origin/main...HEAD`.
+  - Anything with a colon in it: `main:package.json`, `:/fix typo`.
+  - Anything after the name other than parent steps (`~1`, `^2`) and `^{commit}`: `v1.2.0^{}`, `main^{tree}`, `main^{/fix}`, `main^@`, `main^!`.
+  - A name that starts with a dash: `-main`.
+  - A name with a blank, a control character or a backslash in it: `origin/ main`, `origin\main`.
+  - A commit id of the other hash length: 64 hex digits in a repository whose commit ids have 40, or 40 where they have 64.
+  - An empty value: `--base ""`.
 - The name is resolved once per run, to a commit id, and every read of that side goes by that id. Reports, JSON and SARIF still show the name you gave.
 - `--base` alone may still be HEAD, or a commit with HEAD's tree. The report now says so with a new diagnostic, `base-same-as-head`, which is also printed on stderr. It changes no exit code.
 - A run that names a base and has no commit at HEAD is exit 2 with plain `--base` too, as it was with `--trust-base`.
