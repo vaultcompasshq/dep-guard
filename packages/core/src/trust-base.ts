@@ -262,6 +262,21 @@ export async function readControlFileAtRef(
 }
 
 /**
+ * Promise.all for reads started together, except that when several fail the
+ * error is that of the first one in the list, not of whichever failed first.
+ * One broken repository then gives the same message on every run.
+ */
+export async function allInOrder<T extends readonly unknown[] | []>(
+  reads: T
+): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  await Promise.allSettled(reads);
+  for (const read of reads) {
+    await read;
+  }
+  return Promise.all(reads);
+}
+
+/**
  * Whether two control files differ in what they SAY.
  *
  * Compared as parsed documents rather than as bytes, so a reindented file
@@ -705,7 +720,7 @@ function tryBaseline(text: string | null): Set<string> | null {
  */
 export async function loadConfigAtRef(root: string, ref: string | NamedCommit): Promise<ResolvedConfig> {
   const at = await namedCommit(root, ref);
-  const [config, local] = await Promise.all([
+  const [config, local] = await allInOrder([
     readControlFileAtRef(root, at, CONFIG_FILE),
     readControlFileAtRef(root, at, LOCAL_CONFIG_FILE),
   ]);
@@ -728,7 +743,7 @@ export async function loadTrustedControls(root: string, trustBase: string | Reso
     headLocal,
     headBaselineFile,
     headNpmrcFile,
-  ] = await Promise.all([
+  ] = await allInOrder([
     readControlFileAtRef(root, base, CONFIG_FILE),
     readControlFileAtRef(root, base, LOCAL_CONFIG_FILE),
     readControlFileAtRef(root, base, BASELINE_FILE),
