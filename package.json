@@ -29,10 +29,10 @@
     "@jest/globals": "^30.5.2",
     "@types/jest": "^30.0.0",
     "@types/node": "^22.20.8",
-    "@vaultcompass/conductor": "1.5.0",
+    "@vaultcompass/conductor": "1.6.0",
     "@vaultcompass/dep-guard": "0.24.0",
-    "@vaultcompass/intent-guard": "1.14.0",
-    "@vaultcompass/vault-guard": "1.16.0",
+    "@vaultcompass/intent-guard": "1.15.0",
+    "@vaultcompass/vault-guard": "1.17.0",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.3"
