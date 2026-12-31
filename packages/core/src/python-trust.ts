@@ -21,6 +21,7 @@
 // simply absent means no declarations for that path (a file the pull
 // request adds has its index lines ignored, so its names are looked up).
 
+import type { NamedCommit } from './base-ref.js';
 import type { ParsedManifest } from './manifest.js';
 import { parsePythonManifest } from './python-manifest.js';
 import type { PythonControls, UvWorkspaceSpec } from './python-sources.js';
@@ -67,7 +68,7 @@ function pathList(paths: readonly string[]): string {
  */
 export async function loadPythonControls(
   root: string,
-  ref: string,
+  at: NamedCommit,
   label: string,
   judged: readonly ParsedManifest[]
 ): Promise<{ controls: PythonControls; proposal: string | null; diagnostics: Diagnostic[] }> {
@@ -83,7 +84,7 @@ export async function loadPythonControls(
     if (info === undefined) {
       continue;
     }
-    const file = await readControlFileAtRef(root, ref, manifest.path);
+    const file = await readControlFileAtRef(root, at, manifest.path);
     let base: PythonIndexDeclarations = emptyIndexDeclarations();
     if (file !== null && file.mode === '120000') {
       // Ruled: a base copy that is a symlink does not stop a pull request
@@ -103,16 +104,16 @@ export async function loadPythonControls(
       });
     } else if (file !== null) {
       if (file.mode === '160000') {
-        throw unreadableBase(ref, manifest.path, 'is a gitlink (a submodule)');
+        throw unreadableBase(at.name, manifest.path, 'is a gitlink (a submodule)');
       }
       if (!isRegularFileMode(file.mode)) {
-        throw unreadableBase(ref, manifest.path, `is not a regular file (git mode ${file.mode})`);
+        throw unreadableBase(at.name, manifest.path, `is not a regular file (git mode ${file.mode})`);
       }
       let parsed: ParsedManifest;
       try {
         parsed = parsePythonManifest(manifest.path, file.text, info.constraint === true ? { constraint: true } : {});
       } catch {
-        throw unreadableBase(ref, manifest.path, 'does not parse');
+        throw unreadableBase(at.name, manifest.path, 'does not parse');
       }
       base = parsed.python?.index ?? emptyIndexDeclarations();
       baseHas.add(manifest.path);

@@ -969,7 +969,7 @@ describe('N7: the lockfile set may not lose coverage or gain unread bytes', () =
       await write(relPath, content);
     }
     await commitAll('first');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
 
   const NPM_BASE = { 'package-lock.json': npmLock({ 'node_modules/lodash': CLEAN_LODASH }, L) };
@@ -1050,7 +1050,7 @@ describe('N7: the lockfile set may not lose coverage or gain unread bytes', () =
     await baseWith(NPM_BASE);
     await writeFile(path.join(repo, 'bun.lockb'), Buffer.from([0x62, 0x75, 0x6e, 0xff, 0x00]));
     await commitAll('bun added');
-    await git('tag', '-f', 'base');
+    await git('branch', '-f', 'base');
     await writeFile(path.join(repo, 'bun.lockb'), Buffer.from([0x62, 0x75, 0x6e, 0xfe, 0x00]));
 
     await expect(scanStaged()).rejects.toMatchObject({ code: 'lockfile-downgrade' });
@@ -1319,7 +1319,7 @@ describe('N9: a .npmrc that differs from the comparison side makes every integri
       await write(relPath, content);
     }
     await commitAll('first');
-    await git('tag', 'base');
+    await git('branch', 'base');
     for (const [relPath, content] of Object.entries(head)) {
       await write(relPath, content);
     }
@@ -1367,10 +1367,10 @@ describe('N9: a .npmrc that differs from the comparison side makes every integri
     await write('package.json', manifestJson(L));
     await write('package-lock.json', sha1Lock);
     await commitAll('trusted');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await write('.npmrc', 'registry=https://evil.example.com/\n');
     await commitAll('add an npmrc');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('package-lock.json', npmLock({ 'node_modules/lodash': { ...CLEAN_LODASH, integrity: 'sha512-forged' } }, L));
     await commitAll('rehash');
 
@@ -1394,7 +1394,7 @@ describe('N11: the lockfile downgrade rule is evaluated against every comparison
     await write('package.json', manifestJson(L));
     await write('package-lock.json', NPM_LOCK);
     await commitAll('first');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await rm(path.join(repo, 'package-lock.json'));
     await write('yarn.lock', YARN);
     await commitAll('head');
@@ -1408,7 +1408,7 @@ describe('N11: the lockfile downgrade rule is evaluated against every comparison
     await write('package.json', manifestJson(L));
     await write('package-lock.json', NPM_LOCK);
     await commitAll('first');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await write('package.json', manifestJson({ ...L, chalk: '^5.0.0' }));
     await commitAll('head');
 
@@ -1420,10 +1420,10 @@ describe('N11: the lockfile downgrade rule is evaluated against every comparison
     await write('package.json', manifestJson(L));
     await write('package-lock.json', NPM_LOCK);
     await commitAll('trusted state');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await write('yarn.lock', YARN);
     await commitAll('yarn.lock added');
-    await git('tag', 'weaker');
+    await git('branch', 'weaker');
     await write('package.json', manifestJson({ ...L, chalk: '^5.0.0' }));
     await commitAll('head');
 
@@ -1436,7 +1436,7 @@ describe('N11: the lockfile downgrade rule is evaluated against every comparison
     await write('package.json', manifestJson(L));
     await write('package-lock.json', NPM_LOCK);
     await commitAll('trusted state');
-    await git('tag', 'trusted');
+    await git('branch', 'trusted');
     await rm(path.join(repo, 'package-lock.json'));
     await write('yarn.lock', YARN);
     await write('package.json', manifestJson({}));
@@ -1499,7 +1499,7 @@ describe('N13: an acknowledgement on the comparison side lets exactly the named 
       await write(relPath, content);
     }
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
 
   function pullRequest(): Promise<ScanResult> {
@@ -1788,7 +1788,7 @@ describe('N10: a scope pinned to a private registry is read from the trust base 
       await write(relPath, content);
     }
     await commitAll('first');
-    await git('tag', 'base');
+    await git('branch', 'base');
     for (const [relPath, content] of Object.entries(head)) {
       if (content === null) {
         await rm(path.join(repo, relPath));
@@ -1831,7 +1831,7 @@ describe('N8: a lockfile below the repository root', () => {
       await write(relPath, content);
     }
     await commitAll('first');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
 
   async function scanBase(ref: string, trustBase?: string): Promise<ScanResult> {
@@ -2040,7 +2040,7 @@ describe('N15: a symlinked root lockfile or manifest is not parsed on any side',
     await write('package.json', manifestJson(L));
     await linkTo(DECOY, 'pnpm-lock.yaml', EVIL);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'pnpm-lock.yaml'));
     await rm(path.join(repo, DECOY));
   }
@@ -2071,11 +2071,11 @@ describe('N15: a symlinked root lockfile or manifest is not parsed on any side',
 
   test('a symlinked pnpm-lock.yaml on the trust base alone is noted, not refused', async () => {
     await baseWithLinkedLockfile();
-    await git('tag', 'trusted', 'base');
-    await git('tag', '-d', 'base');
+    await git('branch', 'trusted', 'base');
+    await git('branch', '-D', 'base');
     await write('pnpm-lock.yaml', CLEAN);
     await commitAll('regular file');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'head\n');
     await commitAll('head');
 
@@ -2102,7 +2102,7 @@ describe('N15: a symlinked root lockfile or manifest is not parsed on any side',
     await write('package.json', manifestJson(L));
     await write('pnpm-lock.yaml', CLEAN);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await linkTo(DECOY, 'pnpm-lock.yaml', CLEAN);
     await commitAll('link');
 
@@ -2113,7 +2113,7 @@ describe('N15: a symlinked root lockfile or manifest is not parsed on any side',
     await linkTo('misc/root.json', 'package.json', manifestJson(L));
     await write('pnpm-lock.yaml', CLEAN);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'package.json'));
   }
 
@@ -2142,7 +2142,7 @@ describe('N15: a symlinked root lockfile or manifest is not parsed on any side',
   test('a symlinked root package.json on the head side of a pull request is refused', async () => {
     await write('package.json', manifestJson(L));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await linkTo('misc/root.json', 'package.json', manifestJson(L));
     await commitAll('link');
 
@@ -2256,14 +2256,14 @@ describe('N17: what a comparison side cannot read is refused only on the side be
     await write('packages/a/package.json', JSON.stringify({ name: 'a', version: '1.0.0' }));
     await write('packages/b/package.json', JSON.stringify({ name: 'b', version: '1.0.0' }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
 
   async function baseWithLockfile(lock: string): Promise<void> {
     await write('package.json', manifestJson(L));
     await write('package-lock.json', lock);
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
   }
 
   test('a pull request that rewrites an unexpandable base workspace pattern passes, with a note', async () => {
@@ -2290,11 +2290,11 @@ describe('N17: what a comparison side cannot read is refused only on the side be
 
   test('an unexpandable workspace pattern on a trust base that is a different tree is noted, not refused', async () => {
     await baseWithPattern(BAD_PATTERN);
-    await git('tag', 'trusted', 'base');
-    await git('tag', '-d', 'base');
+    await git('branch', 'trusted', 'base');
+    await git('branch', '-D', 'base');
     await write('package.json', workspaceRoot('packages/*'));
     await commitAll('rewrite the pattern');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'head\n');
     await commitAll('head');
 
@@ -2351,11 +2351,11 @@ describe('N17: what a comparison side cannot read is refused only on the side be
 
   test('an npm lockfile with no packages map on a trust base that is a different tree is noted, not refused', async () => {
     await baseWithLockfile(BAD_NPM);
-    await git('tag', 'trusted', 'base');
-    await git('tag', '-d', 'base');
+    await git('branch', 'trusted', 'base');
+    await git('branch', '-D', 'base');
     await write('package-lock.json', GOOD_NPM);
     await commitAll('regenerate');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await write('README.md', 'head\n');
     await commitAll('head');
 
@@ -2394,7 +2394,7 @@ describe('N17: what a comparison side cannot read is refused only on the side be
     await write('pnpm-lock.yaml', pnpm);
     await write('.dep-guard.json', JSON.stringify({ acknowledgedLockfiles: [`package-lock.json:${badBlob}`] }));
     await commitAll('base');
-    await git('tag', 'base');
+    await git('branch', 'base');
     await rm(path.join(repo, 'package-lock.json'));
     await rm(path.join(repo, 'pnpm-lock.yaml'));
     await commitAll('stop committing lockfiles');

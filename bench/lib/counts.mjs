@@ -47,6 +47,8 @@ export const DIAGNOSTIC_CODES = Object.freeze([
   'audit-anchor-differs',
   'audit-limits',
   'audit-no-tamper-comparison',
+  // --base alone names HEAD, or a commit with HEAD's tree. Changes no exit code.
+  'base-same-as-head',
   'check-single-name-only',
   'classification-input-unread',
   'delta-ambiguous-lock-entry',

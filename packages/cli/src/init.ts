@@ -30,9 +30,9 @@
 // for both of these, rather than string-matching the script, because
 // neither bug is visible in the text.
 
-import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { runGitSync } from '@vaultcompass/dep-guard-core';
 
 export type HookManager = 'native' | 'husky' | 'lefthook' | 'precommit';
 
@@ -192,18 +192,8 @@ export interface InitResult {
 }
 
 function gitOutput(cwd: string, args: string[]): string | null {
-  try {
-    return execFileSync('git', args, {
-      cwd,
-      // The same setting core uses for its own git (git-env.ts): read the
-      // objects refs name, never a refs/replace substitute.
-      env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1' },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {
-    return null;
-  }
+  const run = runGitSync(cwd, args);
+  return run.ok ? run.stdout.trim() : null;
 }
 
 /**

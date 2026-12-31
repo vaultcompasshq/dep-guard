@@ -501,7 +501,7 @@ describe('delta mode: a change of pin provenance is a change', () => {
   ])('%s is reported, unpinned and blocking', async (_label, before, after) => {
     await write('pyproject.toml', before);
     await commitAll('base');
-    await execFileAsync('git', ['tag', 'base'], { cwd: repo });
+    await execFileAsync('git', ['branch', 'base'], { cwd: repo });
     await write('pyproject.toml', after);
     await commitAll('head');
 
@@ -515,7 +515,7 @@ describe('delta mode: a change of pin provenance is a change', () => {
   test('an unchanged pinned poetry table is still skipped', async () => {
     await write('pyproject.toml', poetryWidget(`{ git = "${GIT}", rev = "${SHA1}" }`));
     await commitAll('base');
-    await execFileAsync('git', ['tag', 'base'], { cwd: repo });
+    await execFileAsync('git', ['branch', 'base'], { cwd: repo });
     await commitAll('head');
 
     expect(widgetFindings(await againstBase())).toEqual([]);

@@ -1853,7 +1853,7 @@ a gap, and a gap with no code is a bug even when the code that has the gap
 is correct.
 
 Current diagnostic codes: `audit-anchor-differs`,
-`audit-no-tamper-comparison`, `check-single-name-only`,
+`audit-no-tamper-comparison`, `base-same-as-head`, `check-single-name-only`,
 `classification-input-unread`, `delta-ambiguous-lock-entry`,
 `delta-new-lock-entries`, `delta-unknown-earlier-entry`,
 `deny-entries-unread`, `deny-entry-kept-from-comparison-side`,
@@ -1967,8 +1967,9 @@ lockfile; a config file that is present but broken is not an absent one.
 The codes, and what each one means:
 
 - `python-index-invalid` (0.13.0) -- on a `--trust-base` run, the trust
-  base copy of a Python file the run reads is a gitlink or another non-file
-  other than a symlink, or does not parse. Its index declarations are a
+  base copy of a Python file the run reads is a non-file other than a
+  symlink, or does not parse. (A gitlink is refused before that, by the read
+  of the base side, with `git-error`.) Its index declarations are a
   control input, and no declarations is the loosest setting, not the safest
   (`python-trust.ts`; test `a base copy that is a gitlink still stops a
   --trust-base run`, scan-pypi.test.ts). A base copy that is a symlink is
@@ -2058,7 +2059,8 @@ The codes, and what each one means:
   A path nobody looked at must not report a clean result.
 - `read-error` -- a path exists but cannot be read.
 - `git-error` -- git could not resolve what a delta mode needs, including a
-  base ref that is not a usable ref.
+  `--base` the naming rule refuses, or could not list or read a side it was
+  asked for (see "A base is named by one rule and resolved once" below).
 - `name-invalid` -- `checkSingle` was asked about an empty name, which has
   no meaningful answer and must not be answered "safe".
 - `severity-invalid` -- a finding or threshold carried a severity outside
@@ -3351,7 +3353,7 @@ Three consequences hold and are each pinned by a test:
   rather than trusting the head because it is the only copy there is.
 - Both sides of the base-versus-head comparison are read through git, never
   one through git and one off disk. `readFileSync` follows a symlink and
-  `git show` does not, so a mixed pair compares a link's target text
+  git does not, so a mixed pair compares a link's target text
   against the linked file's contents and reports a symlinked control input
   as unchanged. That is the first half of a two-step whose second half
   never shows the control path in its diff at all.
@@ -3424,9 +3426,9 @@ union of both sides rather than either one.
 
 **The composite Action's `base` input (action.yml, around line 101, wired
 to `DG_BASE` and appended as `--base` in the run step's ARGS block, around
-line 856).** A `pull_request` run always passes `--base
-origin/$GITHUB_BASE_REF`: this is the default and, unlike `trust-base`, it
-cannot be redirected there, since the validate step refuses an explicit
+line 1020).** A `pull_request` run always passes `--base` with the base
+commit ("The base commit of a pull request", below): this is the default and,
+unlike `trust-base`, it cannot be redirected there, since the validate step refuses an explicit
 `base` on that event (issue #62). A push, schedule, or workflow_dispatch
 run passes no `--base` unless the `base` input is set, and scans in audit
 mode when it is not, so the comparison-based lockfile-tamper signals
@@ -3438,6 +3440,138 @@ Action never passed `--base` on any event, so every CI run, `pull_request`
 included, scanned in audit mode; that gap was pre-existing in 0.5.0 and
 not introduced by pull-request mode, and is recorded here because the
 trust-boundary work is what made it legible.
+
+## A base is named by one rule and resolved once
+
+`--trust-base` and `--base` (`trustBase` and `mode.ref` for a caller of
+`scan`, `trustBase` for `checkSingle`) go through `resolveRunBases` and
+`resolveTrustBase` in `packages/core/src/base-ref.ts` before anything else is
+read. After that only the commit id reaches git: `NamedCommit` carries the id
+for reads and the name for messages, reports, JSON and SARIF. One name given
+to both flags is one lookup. HEAD is resolved once in the same place, for a
+staged run too (`resolveHead`).
+
+- **A closed list is accepted**: `HEAD`; a full commit id of the repository's
+  own length; a full ref name that `git for-each-ref` lists under exactly that
+  name; a short name that matches one branch or remote branch and no tag. Each
+  may carry parent steps or `^{commit}`, applied to the object id found and
+  never to the name. The rest is refused, and the message names what to pass.
+  `docs/pull-request-mode.md` lists the refused forms.
+- **Reserved names are refused before any ref is listed** (`@`, `*_HEAD`,
+  `heads/`, `tags/`, `remotes/`, the name of a remote), so a branch that
+  carries one is not what it means.
+- **A failed git call is exit 2**, never "no such ref" and never "no commit
+  yet".
+- **HEAD.** `--trust-base` that is HEAD or has HEAD's tree is refused
+  (`trust-base-is-head`, `trust-base-same-tree`), and so is `--base` beside
+  `--trust-base` (`base-is-head`, `base-same-tree`). `--base` alone may be
+  HEAD; the report carries `base-same-as-head` and the CLI prints it on stderr
+  in every format.
+- **Reads go by object id.** A side is listed once and its files, the text of a
+  symlink included, are read with `git cat-file` by the ids the listing gives
+  (`readBlob` and `readLink` in `git-source.ts`, `readControlFileAtRef` in
+  `trust-base.ts`). A listed file that cannot be read is `git-error`.
+- **No advice uses a character the Action's inputs refuse**, so no message
+  suggests a `~`, `^` or `@` form.
+
+Known limits: a disk that ignores case, where only a full commit id is safe;
+two remotes where one name begins with the other; `HEAD~1` on a pull request,
+which the pull request chose.
+
+Pinned by `packages/cli/tests/base-name.test.ts`, which drives the built
+command line, runs every row for both flags and asserts which commit was used,
+and by `packages/core/tests/trust-base.test.ts`.
+
+## The base commit of a pull request
+
+On an event with a base branch the composite Action passes a full commit id
+for `--trust-base` and `--base`. On `pull_request` with GitHub's own merge
+checked out (HEAD is `github.sha`, two parents, the second the pull request's
+head) it is the first parent; otherwise it is the event's base commit. A ref in
+the checkout never chooses it, since `origin` is the author's fork when a
+workflow checks that out: `refs/remotes/origin/<base>` is only compared with it.
+That ref has to be in the checkout, and a control file that differs there is
+exit 2.
+
+- **The checkout has to contain the pull request**, on any event that names its
+  head commit: that commit is HEAD, a parent in the HEAD commit object (which a
+  shallow clone still has) or an ancestor of HEAD. Otherwise exit 2, since a scan
+  of the base branch alone says nothing about the pull request. HEAD is read in
+  the scan directory, so a workflow can check out the base branch at the
+  workspace root and the pull request below it (`path: pr`). A submodule does not
+  pass: its commit id is part of the tree of the pull request's head commit, so
+  its history cannot have that commit in it.
+
+- **The files compared are the ones the code reads from the trust base**:
+  `loadTrustedControls` in `trust-base.ts` (the config, the local config, the
+  baseline and `.npmrc`, all at the repository root) and `loadPythonControls`
+  in `python-trust.ts` (every Python manifest).
+- **The first four are compared whole; a Python manifest by a word filter**
+  (`source_lines` in the run step): every line with `index`, `find-links`,
+  `trusted`, `registry`, `priority`, `explicit`, `default`, `workspace`,
+  `members`, `exclude`, `://` or one of the words `url`, `source` and `sources`
+  in it, in any case, or with a pip index option, as it is and in order. There is no parser, so nothing can
+  differ from the real ones. A file added or deleted counts only when it has
+  such a line.
+- **A requirements file reached only through `-r` can have any name.** Every
+  file with a changed line that has an index option or `://` in it is looked at,
+  read as text whatever the attributes in the checkout say, and compared by the
+  same filter when either version has a line with an index option.
+- **The workspaces are compared, and nothing else of their files**: the
+  `workspaces` field of every `package.json` and the `packages` block of every
+  `pnpm-workspace.yaml` outside `node_modules` (`changed_workspaces` and
+  `pnpm_packages` in the run step). On a run with a trust base the code reads both there: the field decides
+  which linked names are the repository's own (`confirmWorkspaceLocalNames`), and
+  both decide which manifests were projects before the change, which
+  `ignorePaths` depends on (`ProjectClassification`). The workspace of uv is a
+  setting of a Python manifest, above.
+- **Not compared, because it is content and not a rule**: everything else a
+  `package.json`, `setup.cfg` or `setup.py` at the base declares, and which
+  lockfiles are there. A manifest that was a project only through a local path in
+  another one, a link in a lockfile or a lockfile beside it is judged as the base
+  commit has it.
+- **An explicit `trust-base` input is passed as it is.** `--base` is still the
+  base commit then, and the comparison still runs: the `--base` side's deny
+  list is read too.
+- **The step looks for the repository by the rule of
+  `refuseCommittedRepository`** before its own git calls, which carry the same
+  pins as dep-guard's.
+
+The filter errs on the side of stopping. A changed comment with a url in it
+stops the run, and so does a new version on a line that also has one of the
+words, such as `name @ https://...` or `foo = { version = "2", source = "a" }`,
+or a new version of a package with `index` in its name.
+
+**NOT claimed**: a word filter misses a change on a line that has none of the
+words. That is:
+
+- a package renamed in a table whose index line did not change
+  (`[tool.poetry.dependencies.foo]` above `source = "a"`);
+- the `name` of an index or source table;
+- an entry with no `://` on a line of its own, in a list or after a line that
+  ends in a backslash, such as a local `find-links` directory or a member of a
+  uv workspace;
+- a key written with an escape sequence, or a file in an encoding other than
+  UTF-8 or ASCII.
+
+A base branch that moves after the checkout is seen by the next run.
+
+**Known limit**: a head checkout can be stopped for a change of the base branch
+that the head already has, because the event's base commit can be older than the
+commit the branch was last updated from. The default merge checkout has no such
+case. An explicit `trust-base` or `base` input is only as good as the remote it
+was fetched from. When a workflow checks out a fork, the comparison that notices
+newer rules looks at the fork's branch: the run still uses the event's base
+commit, but a rule added to the base branch after it is not noticed, a limit the
+default checkout does not have.
+
+Pinned by the block `the base commit of a pull request` in
+`scripts/tests/action-run-script.test.mjs`. Its test `compares every control
+file the code reads from the trust base` takes the names from the source and
+runs the step once for each, so it fails when the code reads a file the Action
+does not compare. Its test `the declarations below are the ones the code reads`
+holds the tested settings to what `python-manifest.ts` reads, and
+`does not see a change with none of the words` pins some of the misses above.
 
 ## The scanner is itself a control input, and comes from outside the tree
 
@@ -3561,8 +3695,8 @@ control for version choice: it admits every published version. On a same-repo
 is written by the pull request being judged. Once a second scanner version
 exists, that is a bypass with an innocent shape: deleting a security step reads
 as deleting a security step, while `version: 0.11.0` reads as version
-management. Thirty-four scanners are published below the tag scanner, 0.1.0
-through 0.23.0, so the shape check admits thirty-four versions below it. What stops those today is
+management. Thirty-five scanners are published below the tag scanner, 0.1.0
+through 0.23.1, so the shape check admits thirty-five versions below it. What stops those today is
 not the shape check but a FLAG: `--trust-base` arrived in 0.6.0, the run step
 appends it on every pull-request run with no opt-out, and a scanner at or below
 0.5.0 answers `error: unknown option '--trust-base'`. A backward pin therefore
@@ -3586,9 +3720,12 @@ Four properties, each load-bearing:
   constants sit next to each other and mean different things; it does have an
   undeclared one, because the run step passes `--trust-base` on every
   pull-request run and no scanner below 0.6.0 knows that flag, which puts a de
-  facto floor at 0.6.0 on exactly the event this rule governs. Here the tag
-  scanner is the only scanner-version constant in the file, so the check
-  follows the version shape check directly.
+  facto floor at 0.6.0 on exactly the event this rule governs. Since 0.24.0
+  the file has a second scanner-version constant, `DG_SCANNER_FLOOR_*`, which
+  is a floor on every event and has its own section below; the two mean
+  different things and the tag scanner is never below the floor. Both
+  comparisons read one re-match of the input, which follows the version shape
+  check directly.
 - The comparison is against that hardcoded constant, never against anything
   derived from an input. `inputs.version` looks identical whether a consumer
   pinned the current version or the default supplied it, so the step cannot
@@ -3655,24 +3792,28 @@ else.
   that as scope, not as safety: a push to an UNPROTECTED feature branch runs
   that branch's own workflow file, written by the same author, with
   `GITHUB_BASE_REF` empty, so it is as author-controlled as a pull request and
-  the rule does not cover it.
-- It is not free today. Thirty-four scanners are published below the tag scanner,
-  so a consumer pinning any of 0.1.0 through 0.23.0 passes the shape check on a
+  the rule does not cover it. Since 0.24.0 a push run is held to the floor in
+  the next section, which is a different rule with a different constant.
+- It is not free today. Thirty-five scanners are published below the tag scanner,
+  so a consumer pinning any of 0.1.0 through 0.23.1 passes the shape check on a
   pull request now and is
   refused, with a message telling them to remove the input or raise it. A pin
   below 0.6.0 is already broken on that event, because no scanner below 0.6.0
   knows `--trust-base` and the run step always passes it; the rule changes
   that failure from the scan to a named refusal at validate. A pin of 0.6.0
-  through 0.23.0 fails on version alone, since each knows `--trust-base` and
-  would otherwise run cleanly. Pins at or above 0.23.1, the scanner this
+  through 0.23.1 fails on version alone, since each knows `--trust-base` and
+  would otherwise run cleanly. Pins at or above 0.24.0, the scanner this
   tag ships (`DG_TAG_SCANNER` in `action.yml`), are unaffected.
 
 **Enforced by:** the `pinning the scanner backward on a pull request` cases in
 `scripts/tests/action-run-script.test.mjs`. One case drives the SHIPPED,
 unmodified step with `version: 0.5.9` and `GITHUB_BASE_REF` set, and asserts
-the refusal names both 0.5.9 and 0.23.1, with the same input accepted when
-`GITHUB_BASE_REF` is unset: the rule is observable on the real file, because
-thirty-four published versions sit below the tag scanner. The cases that need a
+the refusal names both 0.5.9 and 0.24.0 and speaks of a pull request, while the
+same input with `GITHUB_BASE_REF` unset is refused by the floor in the next
+section, in that floor's words: the rule is observable on the real file, because
+thirty-five published versions sit below the tag scanner. That the rule is a
+property of the event is shown on a pin between the floor and a future tag
+scanner, accepted on a push and refused on a pull request. The cases that need a
 version below a FUTURE tag scanner, to exercise the comparison as it will
 behave once a second scanner in the 0.11.1-or-newer family ships, drive the real
 step text with the tag-scanner constant advanced one minor version and assert
@@ -3693,6 +3834,58 @@ so that a future SECOND use of the variable inside the validate step, below the
 flag initialisation, could not satisfy the assertion in a deleted gate's place.
 Deleting the gate turns the case red today.
 
+## On every event, `version` may not be below 0.24.0
+
+The pull-request rule above compares with the scanner the tag ships and holds
+on one event. It leaves a push, a schedule or a manual run free to pin any
+published scanner. 0.24.0 is the first scanner that carries the checks the
+action relies on: the closed list of names `--base` and `--trust-base` accept,
+and a base read by the object ids its own listing gives. An older scanner
+chosen through the `version` input runs without them, whatever the event and
+whatever the action tag. So the Validate inputs step refuses a `version` below
+`DG_SCANNER_FLOOR` (0.24.0) on every event, and nothing is installed or
+scanned.
+
+- `DG_SCANNER_FLOOR_*` is a constant of its own and does not move with each
+  release. It is raised only when a release adds a check an older scanner must
+  not be allowed to skip. A patch release moves `DG_TAG_SCANNER_*` and leaves
+  the floor, so after 0.24.1 a push run may pin 0.24.0 and a pull request may
+  not.
+- The floor is never above the tag scanner. If it were, the `version` default
+  would be refused and every consumer with no `version` input would go red.
+- The comparison is accept-only-if and component by component, for the reasons
+  given for the pull-request rule, and it reads the same re-match of the input.
+- It comes after the pull-request rule in the step. A pull request below the
+  tag scanner is therefore answered by that rule, in its words, and the floor
+  answers every other event. Since the tag scanner is at or above the floor,
+  nothing the pull-request rule accepts is below the floor.
+- The refusal names the version asked for and the floor, says an older scanner
+  would run without the checks, and gives both remedies: remove the `version`
+  input, or raise it to the floor or newer.
+
+**What it costs.** A consumer that pins any of the thirty-five versions from
+0.1.0 through 0.23.1 and moves to an action tag at or above v0.24.0 fails at
+validate on every event, where it failed only on a pull request before. A
+consumer that stays on an older action tag is not reached by this at all: the
+floor is in `action.yml`, so it protects the runs of this tag and later ones
+only.
+
+**What it does NOT cover.** The workflow file itself. A workflow can still name
+an older action tag, or drop the step, and the control for that is review of
+`.github/workflows/**`. A LOCAL-PATH reference reads `action.yml` from the
+tree being judged, so the constant is author-controlled there, as for the rule
+above.
+
+**Enforced by:** the `the scanner floor on every event` cases in
+`scripts/tests/action-run-script.test.mjs`, on the shipped step: versions
+below the floor are refused with no `GITHUB_BASE_REF`, among them 0.9.0, which
+sorts above 0.24.0 as text, and the message is asserted to name both numbers,
+the reason and both remedies; the floor, the default and higher versions are
+accepted; with the tag scanner advanced one minor the floor still refuses
+0.23.1 and still names 0.24.0; the floor is compared with the tag scanner as
+numbers and may not exceed it; and a text case holds the accept-only-if shape
+and that the floor's refusal sits after the pull-request rule's.
+
 ## The action tag and the scanner version are two numbers, and both get bumped
 
 0.6.1 was the first release where they came apart, and the release commit that
@@ -3711,6 +3904,10 @@ one or the other, as of 0.6.1:
   goes on admitting the very pin it exists to refuse, and it does it quietly.
   `scripts/tests/action-run-script.test.mjs` ties it to the `default:` and to
   both package versions, so this one cannot be forgotten in silence.
+- `action.yml`, the `DG_SCANNER_FLOOR_*` constants in the same step. Added in
+  0.24.0. These do NOT move with a release: see the floor section above for
+  when they are raised. The message, the `version` input's description, the
+  README and that section name the number.
 - `action.yml`, the `version` input's description, which names an example
 - `README.md`, the `uses: vaultcompasshq/dep-guard@vX.Y.Z` example (the tag)
 - `README.md`, the prose about which scanner a tag installs (both numbers)
@@ -4230,7 +4427,7 @@ the base's entry erased its findings, exit 0, "no control input changed".
   built by `classifySide` in `git-source.ts` over the whole listing whatever
   the scan prefix, on every side the run loads, including the trust base of
   a `--staged --trust-base` run (`loadRefProjects`, a classification-only
-  load that never throws). The rules are classifySide's 1 to 5 plus
+  load that throws only when a git call fails). The rules are classifySide's 1 to 5 plus
   requirements-include: a requirements file another requirements file
   includes with `-r` or `-c`, followed over the whole listing with the
   loader's rules (relative to the including file, at most eight levels,
@@ -5060,7 +5257,7 @@ A private monorepo's package names are confidential.
   defines (a file it adds, or a name it changes) is
   `local-name-unconfirmed` and exits 2 under `"onlineUnchecked": "note"`,
   exactly as for a pyproject.toml project name. A ref that cannot be
-  listed confirms nothing and raises `local-name-listing-unread`.
+  listed, or a listed file git cannot read, stops the run (`git-error`).
 - **Per name, not per anchor.** One local anchor withholds a Python name
   for every anchor it has, since the request would carry the same name.
 - **Cost, accepted.** A public package that shares a local name (a fixture
@@ -5129,12 +5326,11 @@ an untracked pyproject.toml: its name is withheld`, `P15 a tracked file
 deleted from the working tree defines nothing there and is not reported`,
 `P16 a symlinked setup.cfg is reported as not a regular file inside a
 repository and outside one`. The two readers are pinned case by case in
-`python-setup-files.test.ts`. An unlistable reference ref is pinned in
+`python-setup-files.test.ts`. An unlistable reference side is pinned in
 `online-local-names-ref-unlisted.test.ts`, which calls the real
-`listSetupFileNamesAtRef` with a ref that does not exist: `U1 the reader
-itself: no name is confirmed, and the note names the ref` and `U2 a
-setup.cfg name the base defines too is then local-name-unconfirmed: exit 2
-under "note"`. Mutation, applied
+`listSetupFileNamesAtRef` with a commit that does not exist: `U1 the reader
+itself throws, and does not answer with no names` and `U2 the scan stops
+with git-error, also under "note"`. Mutation, applied
 alone and reverted: `LOCAL_NAME_FILES` without `setup.cfg` and `setup.py`
 (the 0.22.0 behaviour) turns every P test red except P11 and P13 (run
 before P12b and P12c were added).
@@ -5891,11 +6087,13 @@ note (`UNKNOWN_EARLIER_ENTRY_CODE` in `delta.ts`), never a finding.
 
 ## dep-guard's git reads the objects refs name, never a replacement (2026-11-08)
 
-Every git process dep-guard starts runs with `GIT_NO_REPLACE_OBJECTS=1`:
-`gitEnv` in `packages/core/src/git-env.ts`, passed by `runGit` and
-`catFileBatch` in `git-source.ts` and by `git` in `trust-base.ts`; the CLI's
-`gitOutput` in `packages/cli/src/init.ts` sets the same variable. A
-`refs/replace` ref would otherwise make git return another object whenever the
+Every git process dep-guard starts runs with `-c core.useReplaceRefs=false -c
+core.commitGraph=false`, `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE`
+that cannot exist: `GIT_PINS` and `gitEnv` in `packages/core/src/git-env.ts`,
+used by `runGit` and `runGitSync` there (the CLI's init uses the second) and
+by `catFileBatch` in `git-source.ts`. The `-c` form holds where repository
+configuration turns replace refs back on. A `refs/replace` ref would
+otherwise make git return another object whenever the
 replaced one is read, so a ref planted for the trust base's commit made
 `--trust-base` read another tree's config while the base still named the real
 commit (2026-11-08 audit, measured: exit 0 with the ref, exit 1 without it or
@@ -5905,12 +6103,84 @@ commit, not the object a replace ref swaps in for it` (trust-base.ts),
 `--base reads the real base commit, not a commit a replace ref swaps in for
 it` (runGit) and `--base reads the real base files, not blobs a replace ref
 swaps in for them` (catFileBatch), all in
-`packages/core/tests/audit-2026-11-08.test.ts`.
+`packages/core/tests/audit-2026-11-08.test.ts`, and by `a replace ref and a
+graft change nothing` in `packages/cli/tests/base-name.test.ts`.
 
 - **A no-resolved version is plain semver to its end.** `PLAIN_SEMVER` in
   `lockfiles/npm.ts` is anchored at both ends, so `1.2.3x` and `1.2.3 || 2` are
   unread locations. Pinned by the `describe` block `a version with no resolved
   must be plain semver to its end` in the same file.
+
+## A repository made of committed files is never used
+
+Git takes a directory holding `HEAD`, `objects` and `refs` for a repository
+when it looks for one from that directory or below, and all of those, and a
+`config`, can be committed. dep-guard reads the repository a `.git` names, or
+`GIT_DIR`, and no other. Two layers in `packages/core/src/git-env.ts`, for
+every command and mode, `init` included:
+
+- `GIT_PINS` carries `safe.bareRepository=explicit` (git 2.38 and later). Git's
+  refusal is an error in a full scan too, never "not a repository".
+- `refuseCommittedRepository` asks the same question before git runs, whatever
+  its version: it walks up from the real path to the first `.git` and refuses a
+  directory before it that has a `HEAD` with `refs` or `commondir`, or a `HEAD`
+  alone when `GIT_COMMON_DIR` is set. That is wider than git's own test. A
+  dangling link counts. It is skipped only when `GIT_DIR` is set.
+
+Both are exit 2 (`git-error`) with the directory named. Linked worktrees and
+submodules have a `.git` file and are read as before. Pinned by
+`packages/cli/tests/committed-repository.test.ts`; its older-git test runs
+with the first layer taken out.
+
+## A pull request does not choose where a --trust-base run reads
+
+`resolveScanRoot` in `packages/core/src/git-source.ts` refuses a `--trust-base`
+run (`git-error`, exit 2) when a component of the given path is a symlink
+inside a repository, or when the path is in a submodule checkout. Both are
+content of the head and decide which directory, or which repository's base, is
+read. A symlink outside any repository is not refused by itself, and neither
+is any run without a trust base.
+
+Two routes are checked, each one hop at a time (`refuseMovedPath`): the path
+itself and the shell's `PWD`. A symlink outside every working tree is replaced
+by its target and the target's parts are checked like the rest; more than 40
+of them is exit 2. A submodule is also known by its git directory (under
+`.git/modules/`), and a git call that fails there is exit 2. A clone or linked
+worktree that is only kept inside another checkout is not refused. The Action
+checks every part of its `path` input for a symlink in its own script as well,
+before the scanner starts. When the event names a pull request's head commit,
+the checkout at the scan path has to contain that commit (see "The base commit
+of a pull request"), which a submodule cannot. When it names none and there is a
+trust base, a part that holds a `.git` of its own is refused when a directory
+above it, up to the workspace root, has one; a checkout that `actions/checkout`
+put below the workspace (`path: src`) is not.
+
+**NOT claimed**: a run started in a directory that was entered through a
+symlink, with no `PWD` that says so (a CI step whose working directory is that
+link), looks like a run in the real directory, and is judged as one. Name the
+path as an argument from the root of the checkout to have it checked.
+
+dep-guard compares two tips and never asks git for a merge base, so several
+merge bases or a shallow clone cannot make a change look smaller: a commit
+that is not in the clone does not resolve, which is exit 2. Pinned by
+`packages/cli/tests/scan-path-and-names.test.ts`.
+
+## A file name that is not UTF-8 is never read as another one
+
+Names are strings here, and bytes that are not UTF-8 all decode to one
+replacement character, so two files could become one entry. Any name that is
+not valid UTF-8, in any listing the scan reads, is `git-error`, exit 2, with
+the bytes escaped, whatever its extension or type. A repository that holds one
+is refused in every mode until the file is renamed.
+
+The check is on the bytes, before anything is decoded (`decodeName` in
+`packages/core/src/git-env.ts`). `runGitListing` applies it to every git
+listing and is told whether an entry has fields before the name, since a name
+can hold a TAB. The directory walk and the workspace listing read names as
+bytes too. A name that really holds U+FFFD is valid and is read. A directory
+the walk skips (`node_modules`, `.git`) is not opened, so names in it are not
+checked. Pinned by `packages/cli/tests/scan-path-and-names.test.ts` and, for
+names on disk, `packages/core/tests/raw-names-on-disk.test.ts`.
 
 ## A pnpm entry pnpm can fetch is an entry, whatever its key or tarball spelling (2026-11-08)
 

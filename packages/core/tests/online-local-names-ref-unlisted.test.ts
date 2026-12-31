@@ -1,10 +1,9 @@
-// A trust-base ref whose file listing cannot be read confirms no setup.cfg
-// or setup.py name (git-source.ts, listSetupFileNamesAtRef): the head's
-// claim stays unconfirmed, the run exits 2 under "onlineUnchecked": "note",
-// and a local-name-listing-unread diagnostic says why.
+// A trust base whose file listing git cannot give stops the run (exit 2) when
+// its setup.cfg and setup.py names are read (git-source.ts,
+// listSetupFileNamesAtRef): a failed git call is never "no such file".
 //
-// A ref the scan could load but this one read could not list does not
-// happen by arranging files, so the real function is called with a ref
+// A commit the scan could load but this one read could not list does not
+// happen by arranging files, so the real function is called with a commit
 // that does not exist; everything else in git-source.ts is the real module.
 // The registry clients are substituted as in online-local-names.test.ts, so
 // nothing here touches the network.
@@ -20,7 +19,7 @@ import type { fetchPypiProject } from '../src/online/pypi-client.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_CORPUS = path.join(__dirname, '..', 'fixtures', 'corpus');
-const UNLISTABLE_REF = 'refs/heads/no-such-branch';
+const UNLISTABLE = { name: 'base', commit: '0123456789'.repeat(4) };
 
 const fetchPypiProjectMock: jest.MockedFunction<typeof fetchPypiProject> = jest.fn();
 const fetchPackumentMock: jest.MockedFunction<typeof fetchPackument> = jest.fn();
@@ -37,12 +36,12 @@ jest.unstable_mockModule('../src/online/registry-client.js', () => ({
 }));
 
 const actualGitSource = await import('../src/git-source.js');
-const refsAsked: string[] = [];
+const asked: Array<{ name: string; commit: string }> = [];
 jest.unstable_mockModule('../src/git-source.js', () => ({
   ...actualGitSource,
-  listSetupFileNamesAtRef: (root: string, ref: string, prefix?: string) => {
-    refsAsked.push(ref);
-    return actualGitSource.listSetupFileNamesAtRef(root, UNLISTABLE_REF, prefix);
+  listSetupFileNamesAtRef: (root: string, at: { name: string; commit: string }, prefix?: string) => {
+    asked.push(at);
+    return actualGitSource.listSetupFileNamesAtRef(root, UNLISTABLE, prefix);
   },
 }));
 
@@ -53,12 +52,12 @@ function write(dir: string, rel: string, content: string): void {
   writeFileSync(path.join(dir, rel), content);
 }
 
-function git(dir: string, ...args: string[]): void {
-  execFileSync('git', args, { cwd: dir });
+function git(dir: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
 }
 
 beforeEach(async () => {
-  refsAsked.length = 0;
+  asked.length = 0;
   fetchPypiProjectMock.mockReset().mockResolvedValue('absent');
   fetchPackumentMock.mockReset().mockResolvedValue(null);
   fetchWeeklyDownloadsMock.mockReset().mockResolvedValue({ counts: new Map(), noRecord: new Set() });
@@ -67,54 +66,43 @@ beforeEach(async () => {
 });
 
 describe('a trust-base ref that cannot be listed', () => {
-  test('U1 the reader itself: no name is confirmed, and the note names the ref', async () => {
+  test('U1 the reader itself throws, and does not answer with no names', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'depguard-ref-unlisted-'));
     git(dir, 'init', '-q');
 
-    const listing = await actualGitSource.listSetupFileNamesAtRef(dir, UNLISTABLE_REF);
-
-    expect(listing.manifests).toEqual([]);
-    expect(listing.diagnostics.map((entry) => entry.code)).toEqual(['local-name-listing-unread']);
-    expect(listing.diagnostics[0]?.message).toContain(UNLISTABLE_REF);
-    expect(listing.diagnostics[0]?.message).toContain('stays unconfirmed');
+    await expect(actualGitSource.listSetupFileNamesAtRef(dir, UNLISTABLE)).rejects.toMatchObject({ code: 'git-error' });
   });
 
-  test('U2 a setup.cfg name the base defines too is then local-name-unconfirmed: exit 2 under "note"', async () => {
+  test('U2 the scan stops with git-error, also under "note"', async () => {
     const name = 'acme-internal-auth';
     const dir = mkdtempSync(path.join(tmpdir(), 'depguard-ref-unlisted-'));
     git(dir, 'init', '-q');
     git(dir, 'config', 'user.email', 'test@example.com');
     git(dir, 'config', 'user.name', 'test');
     write(dir, '.dep-guard.json', JSON.stringify({ onlineUnchecked: 'note' }));
-    // The base defines the project, so with a listable ref this is P9 in
-    // online-local-names.test.ts: local-name, exit 0.
+    // With a listable commit this is P9 in online-local-names.test.ts:
+    // local-name, exit 0.
     write(dir, 'libs/acme_auth/setup.cfg', `[metadata]\nname = ${name}\n`);
     write(dir, 'services/api/requirements.txt', 'flask\n');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'base');
-    git(dir, 'tag', 'base');
+    git(dir, 'branch', 'base');
     write(dir, 'services/api/requirements.txt', `flask\n${name}==1.0\n`);
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'head');
 
-    const result = await scan({
-      repoRoot: dir,
-      mode: { kind: 'base', ref: 'base' },
-      trustBase: 'base',
-      corpusDir: FIXTURE_CORPUS,
-      online: true,
-    });
+    await expect(
+      scan({
+        repoRoot: dir,
+        mode: { kind: 'base', ref: 'base' },
+        trustBase: 'base',
+        corpusDir: FIXTURE_CORPUS,
+        online: true,
+      })
+    ).rejects.toMatchObject({ code: 'git-error' });
 
-    // The scan asked for the trust base; the stand-in made that read fail.
-    expect(refsAsked).toEqual(['base']);
-    expect(fetchPypiProjectMock.mock.calls.map(([asked]) => asked)).not.toContain(name);
-    expect(
-      (result.run.online.unchecked?.names ?? []).filter((entry) => entry.name === name).map((entry) => entry.reason)
-    ).toEqual(['local-name-unconfirmed']);
-    expect(result.exitCode).toBe(2);
-    expect(result.run.couldNotRun?.code).toBe('online-local-name-unconfirmed');
-    const note = result.run.diagnostics.find((entry) => entry.code === 'local-name-listing-unread')?.message ?? '';
-    expect(note).toContain(UNLISTABLE_REF);
-    expect(note).toContain('stays unconfirmed');
+    // The scan asked for the resolved trust base; the stand-in failed it.
+    expect(asked).toMatchObject([{ name: 'base', commit: git(dir, 'rev-parse', 'refs/heads/base') }]);
+    expect(fetchPypiProjectMock).not.toHaveBeenCalled();
   });
 });

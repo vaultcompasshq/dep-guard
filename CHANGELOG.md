@@ -10,14 +10,23 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
-JSON now appears on stdout on one kind of exit 2 that used to write nothing:
-a scan where the only manifests that do not parse are strays. A script that
-treats any JSON on stdout as a complete run must check the exit code or
-`run.couldNotRun`. The JSON output also gains a field, `run.manifests`, and
-the text report gains a first line, so this is a minor release, not a patch.
-That change moves no finding, severity or fingerprint.
+## [0.24.0] - 2026-12-30
 
-A rule id is also split. A git or url source written in a manifest
+This is a minor release, not a patch. Three of its changes can turn a run
+that passed into a failed one, or change what a consumer filters on, so they
+open this summary and are described in full under Changed.
+
+`--base` and `--trust-base` accept a closed list of names: a full ref name, a
+full commit id, a short name that is one branch and that no tag has, and
+`HEAD`. A shortened commit id, a bare tag name, `FETCH_HEAD` and the other
+forms listed under Changed are now exit 2, with a line that says what to pass.
+
+On a pull request the Action passes a commit id for both flags, and an open
+pull request goes red when a rule dep-guard reads from its base has changed on
+the base branch, until the pull request is updated from that branch. The
+Action also refuses a `version` input below 0.24.0, on every event.
+
+A rule id is split. A git or url source written in a manifest
 (`package.json`, or a Python requirement or source table) is now reported
 under its own rule id, `non-registry-source`, instead of `lockfile-tamper`.
 The same source read from a lockfile entry stays `lockfile-tamper`, at the
@@ -25,12 +34,46 @@ severity it had. One severity is lowered, only on a scan with no comparison
 base and no trust base, and entries already accepted in a baseline carry
 over with nothing to regenerate.
 
+JSON now appears on stdout on one kind of exit 2 that used to write nothing:
+a scan where the only manifests that do not parse are strays. A script that
+treats any JSON on stdout as a complete run must check the exit code or
+`run.couldNotRun`. The JSON output also gains a field, `run.manifests`, and
+the text report gains a first line. That change moves no finding, severity or
+fingerprint.
+
 ### Added
 
 - The text report now counts the blocking findings that are under test or fixture paths: "71 of 73 blocking findings are under test or fixture paths." Severities under those paths are unchanged, and so is what blocks. On a full scan (no `--base`, `--staged` or `--trust-base`) it also shows `ignorePaths` JSON that would exclude them: one exact entry per manifest, up to ten, or, for more than ten, the test directories that hold only those manifests, with a sentence saying that such an entry also drops findings for files added there later. The line above the JSON says that dep-guard cannot tell whether anything installs from these manifests, and that excluding one stops every check on it. No entry is suggested for a project, for a manifest a denied package or a lockfile entry is reported against, or for a path an entry cannot name exactly; the report says how many findings that leaves. On a run with a comparison side only the count prints, since the manifest may be what the change adds; so too on a run that left out a manifest that does not parse, since that file comes first. A directory counts when its whole name is one of eleven, listed in [Configuration](docs/configuration.md); `spec`, `e2e`, `examples` and `playground` are not among them. The JSON output gains one field, `run.testPathFindings`, with one number: `blocking`, the blocking findings under such paths. The "of 73" in the text is the existing `run.blockingMatches`. The new field is present on every run, at zero too, and never carries the suggested entries. No existing JSON field, finding, severity, fingerprint, rule id or exit code changes, and the SARIF output does not change. A new JSON field makes this a minor release. A consumer that parses the text sees the new lines after the findings (issue 216, first part).
 
 ### Changed
 
+- **`--base` and `--trust-base` accept a closed list of names.** Accepted: a full ref name (`refs/remotes/origin/main`, `refs/tags/v1.2.0`), a full commit id, a short name that is one branch and that no tag has (`main`, `origin/main`), and `HEAD`, each with parent steps such as `~1`. Everything else is exit 2, with a line that says what to pass. The same rule holds for a caller of `scan()` and `checkSingle()`. See [How a base is named](docs/pull-request-mode.md#how-a-base-is-named). **If you pass one of these, change it.** This is every spelling the two flags refuse, with an example of each:
+  - A bare tag name: `v1.2.0`. Pass `refs/tags/v1.2.0`.
+  - A shortened commit id: `3f2a91c`. Pass the full id.
+  - A `git describe` name: `v1.2.0-3-g3f2a91c`. Pass the full commit id.
+  - `FETCH_HEAD`, `ORIG_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD` and every other name made of capital letters and underscores that ends in `_HEAD`. Pass the full commit id; `git rev-parse FETCH_HEAD` prints it.
+  - `@` alone. Pass `HEAD`.
+  - Anything with `@{` in it, which covers upstreams and reflog positions: `@{u}`, `main@{upstream}`, `main@{1}`, `@{-1}`.
+  - The name of a remote alone: `origin`, which counts as one also where no remote is configured. Pass `refs/remotes/origin/main`.
+  - A name that starts with `heads/`, `tags/` or `remotes/`: `heads/main`, `tags/v1.2.0`, `remotes/origin/main`. Put `refs/` in front.
+  - A short branch name that only a remote has in this checkout: `main` where there is `refs/remotes/origin/main` and no local branch `main`. Pass `refs/remotes/origin/main`.
+  - A name written like a remote branch that is a local branch only: `origin/x` where the one match is `refs/heads/origin/x`. Pass `refs/heads/origin/x` if that branch is the one you mean.
+  - `origin/HEAD` or `refs/remotes/origin/HEAD` when it is an ordinary ref and not a symbolic one. Pass the full ref name of the branch.
+  - A short name more than one ref has: `release` where both `refs/heads/release` and `refs/tags/release` exist. The message lists them; pass the full ref name of one.
+  - A range, or anything else with `..` in it: `main..HEAD`, `origin/main...HEAD`.
+  - Anything with a colon in it: `main:package.json`, `:/fix typo`.
+  - Anything after the name other than parent steps (`~1`, `^2`) and `^{commit}`: `v1.2.0^{}`, `main^{tree}`, `main^{/fix}`, `main^@`, `main^!`.
+  - A name that starts with a dash: `-main`.
+  - A name with a blank, a control character or a backslash in it: `origin/ main`, `origin\main`.
+  - A commit id of the other hash length: 64 hex digits in a repository whose commit ids have 40, or 40 where they have 64.
+  - An empty value: `--base ""`.
+- The name is resolved once per run, to a commit id, and every read of that side goes by that id. Reports, JSON and SARIF still show the name you gave.
+- `--base` alone may still be HEAD, or a commit with HEAD's tree. The report now says so with a new diagnostic, `base-same-as-head`, which is also printed on stderr. It changes no exit code.
+- A run that names a base and has no commit at HEAD is exit 2 with plain `--base` too, as it was with `--trust-base`.
+- **On a pull request the Action passes a commit id for both flags**, where it passed `origin/<base branch>`: the commit GitHub merged the pull request onto, or the event's base commit when that merge is not checked out. Its reports show the commit id, and the log shows the branch beside it. If a rule dep-guard reads from its base has changed on the base branch since (`.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json`, `.npmrc`, the lines of a Python manifest that can say where packages come from, or the workspaces in a `package.json` or `pnpm-workspace.yaml`), the step exits 2 and asks for the branch to be updated. **An open pull request goes red when one of those rules changes on its base branch, until it is updated from that branch.** An ordinary version bump or a new dependency there does not count. An explicit `trust-base` input is still passed as it is, and events with no base branch are unchanged.
+- **On an event with a pull request the Action exits 2 when the checkout at the scan path does not contain its head commit.** On `pull_request_target`, give `actions/checkout` a `ref` that names the pull request.
+- **The Action refuses a `version` input below 0.24.0 on every event**, where it refused one below the scanner the tag ships on a pull request only. 0.24.0 is the first scanner with the checks above, and an older one chosen through the input would run without them. The validate step exits 1 and names both numbers. Remove the `version` input, since the default is the scanner the tag ships, or raise it to 0.24.0 or newer. The pull-request rule is unchanged. A workflow that stays on an older Action tag is not affected.
+- The docs and samples name a branch by its full ref name.
 - **New rule id `non-registry-source`** for a dependency whose manifest points it at a git or url source instead of the registry. These findings were `lockfile-tamper`, including in a repository with no lockfile. What it means for a consumer (issue 216):
   - One severity is lowered, only on a scan with no comparison base and no trust base (a full scan with no `--base` and no `--trust-base`, or `--staged` before the first commit). There, a source not pinned to a full commit is now `high`, down from `critical`. It still blocks at the default `failOn` of `medium`, and at `high`. The exit code changes in one configuration only: with `failOn: critical` such a source no longer blocks a scan of that kind. A run that names `--trust-base` and no `--base` is not such a scan: an unpinned source stays `critical` there, as in 0.23.1, and a pinned one stays `low`. On a change (`--base`, `--trust-base` with a base, `--staged`) every such source is still `critical`, pinned or not, and a source pinned to a full commit is still `low` on a full scan.
   - Baselines keep working. An entry recorded under `lockfile-tamper` still accepts the same finding: same package, same manifest, same signal. It does not work the other way, so an entry recorded for `non-registry-source` never accepts a `lockfile-tamper` finding. JSON and SARIF report the new fingerprint, which is the one to record from now on. The lookup for old entries is removed at 1.0.0.
@@ -55,6 +98,12 @@ over with nothing to regenerate.
 
 ### Fixed
 
+- A base side is read by the object ids its own listing gives, symlinks included, and a git call that fails while a base or HEAD is resolved, listed or read is exit 2.
+- Run in a subdirectory, dep-guard no longer uses a repository made of ordinary files in the checkout (a directory holding `HEAD` with `refs` or `commondir`). Every command, `init` included, is exit 2 there and names the directory. Linked worktrees, submodules and `GIT_DIR` work as before.
+- With `--trust-base`, a scan path with a symlink inside the repository in it, or inside a submodule checkout, is exit 2. Every link on the way is followed one at a time, and the shell's working directory is checked too. On a pull request the Action refuses a `path` input that goes through a symlink, and stops with exit 2 for one in a submodule. A checkout below the workspace root (`path: src` on `actions/checkout`) is accepted, also when the base branch is checked out at the root. Pass the real directory, or run in a clone of the submodule's own repository. Runs without `--trust-base` are not changed.
+- A repository with a file name that is not valid UTF-8 is exit 2 in every mode, whatever kind of file it is, with the bytes of the name escaped in the message. Such names could be taken for one another. Rename the file. Valid names outside ASCII are read as before.
+- Every git call is pinned with `core.useReplaceRefs=false`, `core.commitGraph=false` and no graft file, whatever the repository's configuration says.
+- With `--trust-base`, a file added on the head could make the base's `.npmrc` read as empty, so its scope pins were not applied and a `dependency-confusion` finding could be missed. Control files are now read by the object id the base's own listing gives, and a listed file that git cannot read is exit 2, never an empty file. No configuration changes.
 - The `manifest-parse` refusal now says what to do and what was skipped. It names the file `ignorePaths` goes in (`.dep-guard.json` at the repository root: on the base branch when the run has a trust base, and in the branch being scanned otherwise, plain `--base` included, which is where the config is read) and shows the JSON to add for the files it lists, for example `{ "ignorePaths": ["test/configCases/broken/package.json"] }`, and it says how many manifests were found and how many were judged. Only a path an entry can clear is in that JSON: the root `package.json`, a workspace member, a manifest beside a lockfile and the other projects still stop the scan whatever `ignorePaths` says, and the message still says so. Nor is a path the matcher would read as more than that one file, such as one with a `*` in it: the message says instead that it cannot be written as an exact entry, so fix or rename the file. The advice on each listed file names the same place, so a plain `--base` run and a staged run no longer point at the base branch. When more than ten manifests are broken the JSON covers the ten that are listed. The refusal is still exit 2 with the code `manifest-parse`; what is now printed beside it when only strays are broken is under Changed above. A consumer that parses the text sees new sentences after the list of files, and the changed advice on a listed file under plain `--base` or `--staged` (issue 215, first part).
 - A listed manifest whose path cannot be written as an exact `ignorePaths` entry (it has a `*` in it, or the entry would match another path too) is no longer told to "cover it with ignorePaths" just before the message says it cannot be. Its advice now says to fix or rename the file, on the base branch when the broken copy is there, in the same words as the closing sentence. The advice for every other path, the exit code, which manifests are refused and the counts do not change (issue 215).
 - Finding messages and notes now bound the values they quote from a manifest or a lockfile. Whoever writes a change writes those values, so one could carry a newline and a heading, a workflow command or 50,000 characters into the report. A package name is held to the shape npm or PyPI gives a name. Every other quoted value (a lockfile key, a specifier, a version, a URL origin, a package index, a `packageManager` value, a workspace pattern) is bounded in length, kept to one line, and may hold none of the characters the text report removes and no workflow command marker, nor, in the kinds that are not paths, the `](` of a markdown link; otherwise it reads as written, so a version, a specifier or a path can still read as a phrase. A pnpm key that stands in for a name follows this looser rule, with no blank character in it unless it is a local path. A value outside its rule prints as its leading run of name characters, capped, and is said to be "not shaped like an npm package name" (or a lockfile key, a version specifier and so on). The text report's name column is bounded too; it is not told what kind of name it prints, and when it cannot tell it falls back to the rule for a pnpm key. In JSON and SARIF, `packageName` and `details` are the raw values, as before. Repository paths (`manifestPath`, `lockfilePath`) are outside this rule and print as before. Fingerprints, severities and exit codes are the same for every input, so no recorded baseline needs regenerating (issue 209).

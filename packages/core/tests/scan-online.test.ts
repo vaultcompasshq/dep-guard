@@ -281,7 +281,7 @@ describe('scan(): online enrichment', () => {
     } else {
       commitManifest(dir, { react: '1.0.0' });
     }
-    execFileSync('git', ['tag', 'base'], { cwd: dir });
+    execFileSync('git', ['branch', 'base'], { cwd: dir });
     const packages = {
       '': { name: 'x', version: '1.0.0', dependencies: { react: '1.0.0' } },
       'node_modules/react': {

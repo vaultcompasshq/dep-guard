@@ -61,7 +61,7 @@ function commit(dir: string, message = 'update'): void {
 }
 
 function tag(dir: string, name: string): void {
-  execFileSync('git', ['tag', name], { cwd: dir });
+  execFileSync('git', ['branch', name], { cwd: dir });
 }
 
 function lookedUp(): string[] {
@@ -513,8 +513,8 @@ describe('index declarations', () => {
     commit(dir);
 
     await expect(audit(dir, { trustBase: 'base' })).rejects.toMatchObject({
-      code: 'python-index-invalid',
-      message: expect.stringContaining('base:requirements.txt is a gitlink'),
+      code: 'git-error',
+      message: expect.stringContaining('git lists requirements.txt at "base" as a gitlink'),
     });
   });
 });

@@ -17,7 +17,7 @@
 // under the right shell flags with a failing stub. Hence this file rather
 // than another text guard in action-path-validation.test.mjs.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -25,6 +25,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -32,10 +33,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parsePythonManifest } from '../../packages/core/dist/python-manifest.js';
 import { loadAction } from '../lib/action-steps.mjs';
 import { readActionVersionDefault } from '../lib/release-kind.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+// The built CLI, for the tests that need a real verdict.
+const CLI = path.join(ROOT, 'packages', 'cli', 'dist', 'cli.js');
+const CORPUS = path.join(ROOT, 'packages', 'core', 'fixtures', 'corpus');
 // Overridable so a mutation run can point the whole suite at a deliberately
 // weakened copy and watch which assertions go red. Nothing in CI sets it, and
 // the default is the real file. A test that cannot be made to fail on demand
@@ -51,7 +56,7 @@ const actionYml = action.text;
 const { extractRunScript, evaluateStepEnv, cwdForStep } = action;
 
 const DEFAULT_INPUTS = {
-  version: '0.23.1',
+  version: '0.24.0',
   path: '.',
   online: 'false',
   'fail-on': '',
@@ -128,7 +133,7 @@ function makeRunner(inputs = {}, npmVersion = '10.9.2') {
 
 // The scanner the install step would have left behind, at the absolute path
 // action.yml says to call, writing a SARIF body and recording its own cwd.
-function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","runs":[]}', echoArgs = false } = {}) {
+function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","runs":[]}', echoArgs = false, real = false } = {}) {
   const target = runner.env.DG_BIN;
   if (!target || !target.startsWith('/')) {
     throw new Error(`action.yml did not give the run step an absolute DG_BIN (got ${target})`);
@@ -138,8 +143,9 @@ function installStubScanner(runner, { exitCode = 0, body = '{"version":"2.1.0","
   writeFileSync(
     target,
     `#!/bin/sh\npwd -P >> ${JSON.stringify(cwdRecord)}\n` +
-      (echoArgs ? 'echo "$@"\n' : `echo '${body}'\n`) +
-      `exit ${exitCode}\n`
+      (real
+        ? `exec node ${JSON.stringify(CLI)} "$@" --corpus-dir ${JSON.stringify(CORPUS)}\n`
+        : (echoArgs ? 'echo "$@"\n' : `echo '${body}'\n`) + `exit ${exitCode}\n`)
   );
   chmodSync(target, 0o755);
   runner.cwdRecord = cwdRecord;
@@ -268,7 +274,7 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     expect(invoke('true')).not.toContain('--no-online');
   });
 
-  test('passes --trust-base on a pull_request event and nowhere else', () => {
+  test('passes no --trust-base off a pull_request event unless the input is set', () => {
     // Same shape as the online test above, and for the same reason: the
     // argument assembly is proven as executed rather than by reading
     // action.yml. GITHUB_BASE_REF is set by GitHub on, and only on, a
@@ -279,20 +285,13 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     // A push or schedule run: no base ref, no flag, behaviour unchanged.
     expect(invoke({})).not.toContain('--trust-base');
 
-    // A pull_request run: the base branch's remote-tracking ref. Bare
-    // "main" would not resolve after a detached-HEAD checkout, so the
-    // origin/ prefix is part of what this asserts.
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--trust-base origin/main');
-
-    // An explicit input REDIRECTS pull-request mode; it never disables it.
-    // There is no value that disables it, which the validate step enforces
-    // and the describe block below pins.
-    expect(
-      invoke({ GITHUB_BASE_REF: 'main' }, { 'trust-base': 'origin/release' })
-    ).toContain('--trust-base origin/release');
+    // What a pull_request run passes needs a real checkout: see "the base
+    // commit of a pull request" below. Off that event an explicit input is
+    // passed as it is.
+    expect(invoke({}, { 'trust-base': 'origin/release' })).toContain('--trust-base origin/release');
   });
 
-  test('passes --base by default on a pull_request event, and redirects only off it', () => {
+  test('passes no --base off a pull_request event unless the input is set', () => {
     // Unlike --trust-base, an explicit `base` input cannot redirect a
     // pull_request run: the validate step refuses that combination before
     // this step is ever reached (see "Validate inputs, base" below), because
@@ -305,10 +304,8 @@ describe('action.yml "Run dep-guard", under GitHub bash flags', () => {
     // A push or schedule run: no base ref, no flag, behaviour unchanged.
     expect(invoke({})).not.toContain('--base');
 
-    // A pull_request run with no explicit `base`: the base branch's
-    // remote-tracking ref, same origin/ prefix reasoning as --trust-base
-    // (a bare "main" would not resolve after a detached-HEAD checkout).
-    expect(invoke({ GITHUB_BASE_REF: 'main' })).toContain('--base origin/main');
+    // A pull_request run passes the base commit: see "the base commit of a
+    // pull request" below.
 
     // An explicit `base` input redirects comparison off a pull_request
     // event, same as `trust-base` does off that event. On a pull_request
@@ -354,7 +351,7 @@ describe('action.yml "Install dep-guard outside the workspace"', () => {
   test('installs the pinned version globally, and nothing else', () => {
     const run = runInstall();
     expect(run.status).toBe(0);
-    expect(run.record).toContain('argv=install -g --ignore-scripts @vaultcompass/dep-guard@0.23.1');
+    expect(run.record).toContain('argv=install -g --ignore-scripts @vaultcompass/dep-guard@0.24.0');
   });
 
   test('installs the version the input asked for, not a hardcoded one', () => {
@@ -591,6 +588,107 @@ describe('action.yml runs the installed scanner and nothing else', () => {
     }
   });
 
+  test('refuses a scan path that goes through a symlink on a pull request', () => {
+    // Every component, and whatever way the path is spelled.
+    const pull = { GITHUB_BASE_REF: 'main' };
+    for (const spelling of ['app', 'app/', './app', 'app/in', 'app//in/.', 'dir/app/in']) {
+      const attempt = (extraEnv, inputs = {}) => {
+        const runner = makeRunner({ path: spelling, ...inputs });
+        installStubScanner(runner, {});
+        const real = path.join(runner.workspace, 'sample');
+        mkdirSync(path.join(real, 'in'), { recursive: true });
+        mkdirSync(path.join(runner.workspace, 'dir'));
+        symlinkSync(real, path.join(runner.workspace, spelling.startsWith('dir/') ? 'dir/app' : 'app'));
+        const outputFile = path.join(runner.dir, 'github-output');
+        writeFileSync(outputFile, '');
+        const scriptFile = path.join(runner.dir, 'step.sh');
+        writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+        const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+          encoding: 'utf8',
+          cwd: cwdForStep('Run dep-guard', runner.ctx),
+          env: {
+            PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+            GITHUB_WORKSPACE: runner.workspace,
+            GITHUB_OUTPUT: outputFile,
+            ...runner.env,
+            ...extraEnv,
+          },
+        });
+        return { spelling, status: run.status, said: run.stdout.includes('goes through a symlink'), ran: existsSync(runner.cwdRecord) };
+      };
+      expect(attempt(pull)).toEqual({ spelling, status: 1, said: true, ran: false });
+      expect(attempt({}, { 'trust-base': 'refs/remotes/origin/main' })).toEqual({ spelling, status: 1, said: true, ran: false });
+      // With no trust base the tree is taken as it is.
+      expect(attempt({})).toEqual({ spelling, status: 0, said: false, ran: true });
+    }
+  });
+
+  test('refuses a scan path in a repository of its own on a pull request', () => {
+    // A .git below the checkout root: a submodule (a file) or a clone.
+    for (const [spelling, entry, dangling] of [['app', 'app/.git', false], ['app/in/', 'app/.git', false], ['app', 'app/.git', true]]) {
+      for (const [extraEnv, expected] of [
+        [{ GITHUB_BASE_REF: 'main' }, { status: 1, said: true, ran: false }],
+        [{}, { status: 0, said: false, ran: true }],
+      ]) {
+        const runner = makeRunner({ path: spelling });
+        installStubScanner(runner, {});
+        // The checkout's own .git is not one of them.
+        mkdirSync(path.join(runner.workspace, '.git'));
+        mkdirSync(path.join(runner.workspace, 'app', 'in'), { recursive: true });
+        if (dangling) {
+          symlinkSync('nowhere', path.join(runner.workspace, entry));
+        } else {
+          writeFileSync(path.join(runner.workspace, entry), 'gitdir: ../.git/modules/app\n');
+        }
+        const outputFile = path.join(runner.dir, 'github-output');
+        writeFileSync(outputFile, '');
+        const scriptFile = path.join(runner.dir, 'step.sh');
+        writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+        const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+          encoding: 'utf8',
+          cwd: cwdForStep('Run dep-guard', runner.ctx),
+          env: {
+            PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+            GITHUB_WORKSPACE: runner.workspace,
+            GITHUB_OUTPUT: outputFile,
+            ...runner.env,
+            ...extraEnv,
+          },
+        });
+        const said = run.stdout.includes('is in a repository of its own');
+        expect({ status: run.status, said, ran: existsSync(runner.cwdRecord) }).toEqual(expected);
+      }
+    }
+  });
+
+  test('takes a checkout below the workspace, and refuses a repository inside it', () => {
+    // actions/checkout with path: src leaves the only .git there.
+    for (const [spelling, inner, refused] of [['src', false, false], ['./src/app', false, false], ['src/app', true, true], ['src', true, false]]) {
+      const runner = makeRunner({ path: spelling, 'trust-base': 'refs/remotes/origin/main' });
+      installStubScanner(runner, {});
+      mkdirSync(path.join(runner.workspace, 'src', '.git'), { recursive: true });
+      mkdirSync(path.join(runner.workspace, 'src', 'app'));
+      if (inner) {
+        writeFileSync(path.join(runner.workspace, 'src', 'app', '.git'), 'gitdir: ../.git/modules/app\n');
+      }
+      const outputFile = path.join(runner.dir, 'github-output');
+      writeFileSync(outputFile, '');
+      const scriptFile = path.join(runner.dir, 'step.sh');
+      writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+      const run = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+        encoding: 'utf8',
+        cwd: cwdForStep('Run dep-guard', runner.ctx),
+        env: {
+          PATH: `${runner.pathDir}:${process.env.PATH ?? ''}`,
+          GITHUB_WORKSPACE: runner.workspace,
+          GITHUB_OUTPUT: outputFile,
+          ...runner.env,
+        },
+      });
+      expect([spelling, inner, run.stdout.includes('is in a repository of its own'), existsSync(runner.cwdRecord)]).toEqual([spelling, inner, refused, !refused]);
+    }
+  });
+
   test('publishes no results file when the scan wrote nothing', () => {
     // dep-guard exits before writing SARIF when it could not run, and the
     // redirect has already created the target, so the file exists and is
@@ -603,6 +701,692 @@ describe('action.yml runs the installed scanner and nothing else', () => {
     } else {
       expect(run.outputs).toMatch(/results_file=.+/);
     }
+  });
+});
+
+// Every place packages/core/src reads a file of the trust base as a control
+// input, taken from the source: the third argument of each
+// readControlFileAtRef call, with constants resolved to file names.
+const CORE_SRC = path.join(ROOT, 'packages', 'core', 'src');
+
+function controlFileReads() {
+  const texts = readdirSync(CORE_SRC, { recursive: true })
+    .filter((name) => name.endsWith('.ts'))
+    .map((name) => readFileSync(path.join(CORE_SRC, name), 'utf8'));
+  const constants = new Map();
+  for (const text of texts) {
+    for (const match of text.matchAll(/^export const ([A-Z][A-Z0-9_]*) = '([^']+)';$/gm)) {
+      constants.set(match[1], match[2]);
+    }
+  }
+  const files = new Set();
+  const other = new Set();
+  let calls = 0;
+  for (const text of texts) {
+    for (const match of text.matchAll(/(?<!function )\breadControlFileAtRef\(([^()]*)\)/g)) {
+      calls += 1;
+      const argument = match[1].split(',')[2]?.trim() ?? match[0];
+      if (constants.has(argument)) {
+        files.add(constants.get(argument));
+      } else {
+        other.add(argument);
+      }
+    }
+    // Every mention is a call read above, the declaration, an import, or a
+    // comment: one passed around under another name would be missed.
+    for (const line of text.split('\n')) {
+      if (/\breadControlFileAtRef\b(?!\()/.test(line) && !/^\s*(\/\/|\*|import\b)/.test(line)) {
+        other.add(line.trim());
+      }
+    }
+  }
+  return { files: [...files].sort(), other: [...other].sort(), calls };
+}
+
+// The names a Python manifest is read under, from pythonManifestKind.
+function pythonNames() {
+  const text = readFileSync(path.join(CORE_SRC, 'python-manifest.ts'), 'utf8');
+  const body = /export function pythonManifestKind\([\s\S]*?\n}\n/.exec(text)[0];
+  return [...body.matchAll(/base === ([A-Z_]+)\b/g)].map(
+    (match) => new RegExp(`^const ${match[1]} = '([^']+)';$`, 'm').exec(text)[1]
+  );
+}
+
+// Where python-manifest.ts records a declaration of where packages come from,
+// by function: how often, and the keys that function reads off a table.
+function declarationSites() {
+  const text = readFileSync(path.join(CORE_SRC, 'python-manifest.ts'), 'utf8');
+  const sites = {};
+  for (const part of text.split(/^(?=(?:export )?function )/m)) {
+    const name = /^(?:export )?function (\w+)/.exec(part)?.[1];
+    const count = [...part.matchAll(/\baddWide\(info\.index\b|\binfo\.index\.\w+\.push\(|\binfo\.uvWorkspace = /g)].length;
+    const passed = [...part.matchAll(/\binfo\.index\b(?!\.(?:wide|named|perName)\.push\()/g)].length;
+    const wide = [...part.matchAll(/\baddWide\(info\.index\b/g)].length;
+    if (count > 0 || passed !== wide) {
+      const keys = [...part.matchAll(/\b(?:uv|table|source|workspace|record(?=\.(?:index|source)\b))(?:\.(\w+)|\['([\w-]+)'\])/g)].map((match) => match[1] ?? match[2]);
+      const options = [...part.matchAll(/case '(--[\w-]+)':\n\s+(?:addWide|info\.index)/g)].map((match) => match[1]);
+      sites[name] = [count, ...new Set([...options, ...keys])].join(' ');
+    }
+  }
+  return sites;
+}
+
+const DECLARATION_SITES = {
+  parsePipfile: '2 url name toml',
+  parsePyproject: '3 dev dev-dependencies sources workspace members exclude url name',
+  pipfileSection: '1 index',
+  poetryDeps: '1 source',
+  readOptionLine: '4 --index-url --extra-index-url --find-links --no-index',
+  readPoetrySources: '2 name url priority default',
+  readUvIndexTables: '2 url name explicit index default',
+  readUvSettings: '4 index-url extra-index-url find-links no-index index',
+  readUvSources: '1 sources kind value',
+};
+
+// One change of each of those declarations: the file, and its text before and
+// after. A new one in the code has to be added here, and a word for it to
+// SOURCE_WORDS in the Action.
+const UV = '[tool.uv]\n';
+const uvIndex = (rest) => `[[tool.uv.index]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
+const poetrySource = (rest) => `[[tool.poetry.source]]\nname = "a"\nurl = "https://a.example.com"\n${rest}`;
+const pdmSource = (name, url) => `[[tool.pdm.source]]\nname = "${name}"\nurl = "${url}"\n`;
+const pipSource = (name, url) => `[[source]]\nname = "${name}"\nurl = "${url}"\nverify_ssl = true\n`;
+const A = 'https://a.example.com';
+const B = 'https://b.example.com';
+const DECLARATIONS = [
+  ['requirements.txt', `--index-url ${A}\nflask==1\n`, `--index-url ${B}\nflask==1\n`],
+  ['requirements.txt', `-i ${A} --extra-index-url ${A}\n`, `-i ${A} --extra-index-url ${B}\n`],
+  ['requirements.txt', `--extra-index-url ${A}\n--extra-index-url ${B}\n`, `--extra-index-url ${B}\n--extra-index-url ${A}\n`],
+  ['requirements.txt', 'flask==1\n', '--find-links ./wheels\nflask==1\n'],
+  ['requirements.txt', '--no-index\nflask==1\n', 'flask==1\n'],
+  ['requirements.txt', `--index-url \\\n  ${A}\n`, `--index-url \\\n  ${B}\n`],
+  ['requirements.txt', `# a note \\\n--index-url ${A}\n`, `# a note \\\n--index-url ${B}\n`],
+  // Included with -r, so of any name; the line with the option is the same.
+  ['deps/base.list', `--index-url \\\n  ${A}\n`, `--index-url \\\n  ${B}\n`],
+  ['pyproject.toml', UV, `${UV}index-url = "${A}"\n`],
+  ['pyproject.toml', `${UV}extra-index-url = [\n  "${A}", # one\n  "${B}",\n]\n`, `${UV}extra-index-url = [\n  "${B}",\n  "${A}",\n]\n`],
+  ['pyproject.toml', `${UV}find-links = ["a"]\n`, UV],
+  ['pyproject.toml', `${UV}no-index = false\n`, `${UV}no-index = true\n`],
+  ['pyproject.toml', `[tool]\nuv = { index-url = "${A}" }\n`, `[tool]\nuv = { index-url = "${B}" }\n`],
+  ['pyproject.toml', UV, `${UV}index = [{ name = "a", url = "${A}" }]\n`],
+  ['pyproject.toml', uvIndex(''), uvIndex('explicit = true\n')],
+  ['pyproject.toml', uvIndex(''), uvIndex('').replace(A, B)],
+  ['pyproject.toml', '[tool.uv.sources]\ntorch = { index = "a" }\n', '[tool.uv.sources]\ntorch = { index = "b" }\n'],
+  ['pyproject.toml', '[tool.uv.sources]\n', '[tool.uv.sources]\ntorch = [\n  { index = "a", marker = "x" },\n]\n'],
+  ['pyproject.toml', '[tool.uv.sources.torch]\nindex = "a"\n', "[tool.uv.sources.torch]\nindex = 'b'\n"],
+  ['pyproject.toml', poetrySource(''), poetrySource('').replace(A, B)],
+  ['pyproject.toml', poetrySource(''), poetrySource('priority = "explicit"\n')],
+  ['pyproject.toml', poetrySource(''), poetrySource('default = true\n')],
+  ['pyproject.toml', uvIndex(''), uvIndex('default = true\n')],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a", "b"]\n'],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = ["a"]\n', '[tool.uv.workspace]\nmembers = ["a"]\nexclude = ["b"]\n'],
+  ['pyproject.toml', '[tool.poetry.dependencies]\nfoo = { version = "1" }\n', '[tool.poetry.dependencies]\nfoo = { version = "1", source = "a" }\n'],
+  ['pyproject.toml', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "a"\n', '[tool.poetry.group.dev.dependencies.foo]\nversion = "1"\nsource = "b"\n'],
+  ['pyproject.toml', pdmSource('a', A), pdmSource('a', B)],
+  ['pyproject.toml', pdmSource('a', A) + pdmSource('b', B), pdmSource('b', B) + pdmSource('a', A)],
+  ['uv.toml', `index-url = "${A}"\n`, `index-url = "${B}"\n`],
+  ['uv.toml', '', `[[index]]\nurl = "${A}"\n`],
+  ['Pipfile', pipSource('a', A), pipSource('a', B)],
+  ['Pipfile', pipSource('a', A), pipSource('a', A) + pipSource('b', B)],
+  ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('b', B) + pipSource('a', A)],
+  ['Pipfile', pipSource('a', A) + pipSource('b', B), pipSource('a', A)],
+  ['Pipfile', '[packages]\nfoo = {version = "==1", index = "a"}\n', '[packages]\nfoo = {version = "==1", index = "b"}\n'],
+  ['Pipfile', '[dev-packages.foo]\nindex = "a"\n', '[dev-packages.foo]\nversion = "*"\n'],
+];
+
+// Changes that say nothing about where packages come from.
+const ORDINARY = [
+  ['requirements.txt', `--index-url ${A}\nflask==1\nurllib3==1\npycurl==7\nimportlib-resources==6\n`, `--index-url ${A}\nflask==2 \\\n  --hash=sha256:00\ndjango==5\nurllib3==2\npycurl==8\nimportlib-resources==7\n`],
+  ['added/requirements.txt', null, 'flask==1\n'],
+  ['added/pyproject.toml', null, '[project]\nname = "x"\ndependencies = ["flask"]\n'],
+  [
+    'pyproject.toml',
+    `[project]\nversion = "1"\ndependencies = [\n  "flask==1",\n  "urllib3>=1",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "1"\n${poetrySource('')}`,
+    `[project]\nversion = "2"\ndependencies = [\n  "flask==2",\n  "urllib3>=2",\n  "django",\n]\n[tool.uv.sources]\ntorch = { index = "a" }\n${uvIndex('')}[tool.poetry.dependencies]\nbar = "2"\n${poetrySource('')}`,
+  ],
+  [
+    'Pipfile',
+    `${pipSource('a', A)}[packages]\nflask = "==1"\nurllib3 = "==1"\npycurl = "==7"\n`,
+    `${pipSource('a', A)}[packages]\nflask = "==2"\nurllib3 = "==2"\npycurl = "==8"\ndjango = "*"\n[requires]\npython_version = "3.12"\n`,
+  ],
+  ['uv.toml', 'compile-bytecode = true\n', 'compile-bytecode = false\n'],
+];
+
+// What the word filter misses, from "NOT claimed" in docs/INVARIANTS.md: a
+// change on a line of its own that has none of the words.
+const MISSED = [
+  ['pyproject.toml', '[tool.poetry.dependencies.foo]\nsource = "a"\n', '[tool.poetry.dependencies.bar]\nsource = "a"\n'],
+  ['pyproject.toml', pdmSource('a', A), pdmSource('b', A)],
+  ['pyproject.toml', '[tool.uv.workspace]\nmembers = [\n  "a",\n]\n', '[tool.uv.workspace]\nmembers = [\n  "a",\n  "b",\n]\n'],
+];
+
+const REQUIREMENTS_NAMES = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt', 'svc/requirements/base.txt', 'requirements.in'];
+
+// Real checkouts: what the step passes on a pull request, and when it stops.
+describe('action.yml "Run dep-guard", the base commit of a pull request', () => {
+  const git = (cwd, ...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    }).trim();
+
+  const put = (ws, file, text) => {
+    mkdirSync(path.dirname(path.join(ws, file)), { recursive: true });
+    writeFileSync(path.join(ws, file), text);
+    git(ws, 'add', '-f', file);
+  };
+
+  // main at `base`, a pull request at `head`, and GitHub's merge of the two
+  // checked out, as actions/checkout leaves it.
+  function pull(inputs = {}, baseFiles = {}) {
+    const runner = makeRunner({ 'sarif-output': 'args.txt', ...inputs });
+    installStubScanner(runner, { echoArgs: true });
+    const ws = runner.workspace;
+    const commit = (files, message) => {
+      for (const [file, text] of Object.entries(files)) {
+        put(ws, file, text);
+      }
+      git(ws, 'commit', '-qm', message);
+      return git(ws, 'rev-parse', 'HEAD');
+    };
+    git(ws, 'init', '-q', '-b', 'main');
+    const base = commit({ 'a.txt': 'base\n', 'sub/keep': 'x\n', ...baseFiles }, 'base');
+    git(ws, 'checkout', '-q', '-b', 'feature');
+    const head = commit({ 'b.txt': 'head\n' }, 'head');
+    git(ws, 'checkout', '-q', '--detach', base);
+    git(ws, 'merge', '-q', '--no-ff', '-m', 'merge', head);
+    const merge = git(ws, 'rev-parse', 'HEAD');
+    git(ws, 'update-ref', 'refs/remotes/origin/main', base);
+    return { runner, ws, base, head, merge, commit };
+  }
+
+  const run = (p, env = {}) => {
+    const outputFile = path.join(p.runner.dir, 'github-output');
+    writeFileSync(outputFile, '');
+    const scriptFile = path.join(p.runner.dir, 'step.sh');
+    writeFileSync(scriptFile, extractRunScript('Run dep-guard'));
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', scriptFile], {
+      encoding: 'utf8',
+      cwd: cwdForStep('Run dep-guard', p.runner.ctx),
+      env: {
+        PATH: `${p.runner.pathDir}:${process.env.PATH ?? ''}`,
+        GITHUB_WORKSPACE: p.ws,
+        GITHUB_OUTPUT: outputFile,
+        ...p.runner.env,
+        GITHUB_BASE_REF: 'main',
+        DG_EVENT_NAME: 'pull_request',
+        DG_EVENT_SHA: p.merge,
+        DG_PR_HEAD_SHA: p.head,
+        DG_PR_BASE_SHA: p.base,
+        ...env,
+      },
+    });
+    const report = path.join(p.ws, 'args.txt');
+    return {
+      status: result.status,
+      stdout: result.stdout + result.stderr,
+      outputs: readFileSync(outputFile, 'utf8'),
+      args: existsSync(report) ? readFileSync(report, 'utf8') : '',
+      ran: existsSync(p.runner.cwdRecord),
+    };
+  };
+
+  // A newer commit on the base branch.
+  const moveBase = (p, files) => {
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    const tip = p.commit(files, 'newer');
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main', tip);
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    return tip;
+  };
+
+  const both = (id) => `--trust-base ${id} --base ${id}`;
+
+  function expectStopped(r, says) {
+    expect(r.stdout).toContain(says);
+    expect(r.ran).toBe(false);
+    expect(r.outputs).toContain('results_file=\n');
+    expect(r.outputs).toContain('exit_code=2');
+    expect(r.status).toBe(2);
+  }
+
+  test('declares every value it reads from the event', () => {
+    const env = action.extractStepEnv('Run dep-guard');
+    expect(env.GITHUB_BASE_REF).toBe('${{ github.base_ref }}');
+    expect(env.DG_EVENT_NAME).toBe('${{ github.event_name }}');
+    expect(env.DG_EVENT_SHA).toBe('${{ github.sha }}');
+    expect(env.DG_PR_HEAD_SHA).toBe('${{ github.event.pull_request.head.sha }}');
+    expect(env.DG_PR_BASE_SHA).toBe('${{ github.event.pull_request.base.sha }}');
+  });
+
+  test("passes the first parent of GitHub's merge, not the older commit the event names", () => {
+    const p = pull();
+    const older = git(p.ws, 'commit-tree', '-m', 'older', `${p.base}^{tree}`);
+    const r = run(p, { DG_PR_BASE_SHA: older });
+    expect(r.status).toBe(0);
+    expect(r.args).toContain(both(p.base));
+    expect(r.stdout).toContain(`base branch main, read at commit ${p.base}`);
+  });
+
+  test('passes the event base for a head checkout, even a head that is itself a merge', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.head);
+    expect(run(p).args).toContain(both(p.base));
+    // The checked-out merge is the author's own: its first parent is not used.
+    const q = pull();
+    const first = git(q.ws, 'commit-tree', '-m', 'chosen', `${q.base}^{tree}`);
+    const own = git(q.ws, 'commit-tree', '-m', 'own merge', '-p', first, '-p', q.head, `${q.merge}^{tree}`);
+    git(q.ws, 'checkout', '-q', '--detach', own);
+    const r = run(q);
+    expect(r.args).toContain(both(q.base));
+    expect(r.args).not.toContain(first);
+  });
+
+  test('passes the event base on any event but pull_request', () => {
+    const p = pull();
+    const other = git(p.ws, 'commit-tree', '-m', 'event base', `${p.base}^{tree}`);
+    expect(run(p, { DG_EVENT_NAME: 'pull_request_target', DG_PR_BASE_SHA: other }).args).toContain(both(other));
+  });
+
+  test('never takes the base from origin, which can be the fork', () => {
+    // repository: the head repository, so origin/main is the author's.
+    const looser = pull({}, { '.dep-guard.json': '{"failOn":"medium"}\n' });
+    const fork = moveBase(looser, { '.dep-guard.json': '{"failOn":"none"}\n' });
+    git(looser.ws, 'checkout', '-q', '--detach', looser.head);
+    const r = run(looser);
+    expectStopped(r, 'Update this branch from main and push');
+    // With the same rules there, the event's commit is still the base.
+    const same = pull();
+    const other = moveBase(same, { 'c.txt': 'fork\n' });
+    git(same.ws, 'checkout', '-q', '--detach', same.head);
+    const s = run(same);
+    expect(s.args).toContain(both(same.base));
+    expect(r.args + s.args).not.toContain(fork);
+    expect(s.args).not.toContain(other);
+  });
+
+  test('stops when the checkout does not contain the pull request', () => {
+    // The base branch, which is what pull_request_target checks out unless
+    // it is told otherwise, and what ref: main gives on pull_request.
+    const p = pull();
+    const tip = moveBase(p, { 'c.txt': 'newer\n' });
+    git(p.ws, 'checkout', '-q', '--detach', tip);
+    const says = `the checkout does not contain the pull request: ${p.head}`;
+    expectStopped(run(p, { DG_EVENT_NAME: 'pull_request_target', DG_EVENT_SHA: tip }), says);
+    expectStopped(run(p), says);
+    // On an event with a pull request and no base branch in the environment.
+    expectStopped(run(p, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' }), says);
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    expectStopped(run(p), says);
+    // A commit that is not there at all.
+    expectStopped(run(p, { DG_PR_HEAD_SHA: 'a'.repeat(40) }), 'the checkout does not contain the pull request');
+  });
+
+  test('takes a checkout that has the pull request further back', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    p.commit({ 'd.txt': 'a step of the workflow\n' }, 'on top');
+    expect(run(p).args).toContain(both(p.base));
+    const r = run(pull(), { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' });
+    expect(r.status).toBe(0);
+    expect(r.args).not.toContain('--trust-base');
+  });
+
+  // pull_request_target with two checkouts: the base branch at the workspace
+  // root and the pull request, with `files` in it, in pr/.
+  function twoCheckouts(inputs, files = {}, more = () => {}) {
+    const p = pull(inputs, { 'package.json': '{"name":"x"}\n' });
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    git(p.ws, 'clone', '-q', `file://${p.ws}`, 'pr');
+    const pr = path.join(p.ws, 'pr');
+    git(pr, 'checkout', '-q', '--detach', p.head);
+    for (const [file, text] of Object.entries(files)) {
+      put(pr, file, text);
+    }
+    more(pr);
+    git(pr, 'commit', '-q', '--allow-empty', '-m', 'the change');
+    return { ...p, pr, head: git(pr, 'rev-parse', 'HEAD') };
+  }
+  const TARGET = { DG_EVENT_NAME: 'pull_request_target' };
+
+  test('scans the pull request in a checkout below the one of the base branch', () => {
+    for (const [spec, exitCode] of [['1.0.0', 0], ['git+https://git.example.com/a/b.git', 1]]) {
+      const p = twoCheckouts({ path: 'pr' }, { 'package.json': JSON.stringify({ name: 'x', dependencies: { lodash: spec } }) });
+      expect(run(p, { ...TARGET, DG_EVENT_SHA: p.base }).args).toContain(both(p.base));
+      // The scanner takes a clone inside another checkout too.
+      installStubScanner(p.runner, { real: true });
+      const r = run(p, { ...TARGET, DG_EVENT_SHA: p.base });
+      expect([spec, r.status, r.outputs.includes(`exit_code=${exitCode}\n`), r.stdout.includes('::error::')]).toEqual([spec, 0, true, false]);
+      expect(/"ruleId":\s*"[^"]*non-registry-source"/.test(r.args)).toBe(exitCode === 1);
+    }
+  });
+
+  test('stops in a submodule, which does not contain the pull request', () => {
+    // A submodule with the event's base commit and a main of its own.
+    const submodule = (ws, from) => git(ws, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', `file://${from}`, 'mod');
+    const says = 'the checkout does not contain the pull request';
+    const p = twoCheckouts({ path: 'pr/mod' }, {}, (pr) => submodule(pr, path.dirname(pr)));
+    expectStopped(run(p, { ...TARGET, DG_EVENT_SHA: p.base }), says);
+    expectStopped(run(p, { ...TARGET, GITHUB_BASE_REF: '' }), says);
+    expectStopped(run(p, { ...TARGET, DG_TRUST_BASE: 'refs/remotes/origin/main' }), says);
+    // The scanner refuses it on its own as well.
+    const cli = spawnSync('node', [CLI, 'scan', path.join(p.pr, 'mod'), '--no-online', '--trust-base', p.base, '--base', p.base, '--corpus-dir', CORPUS], { encoding: 'utf8' });
+    expect([cli.status, cli.stderr.includes('is a submodule checkout')]).toEqual([2, true]);
+    // In the only checkout there is.
+    const q = pull({ path: 'mod' });
+    submodule(q.ws, q.ws);
+    git(q.ws, 'commit', '-qm', 'submodule');
+    const head = git(q.ws, 'rev-parse', 'HEAD');
+    expectStopped(run({ ...q, head }), says);
+  });
+
+  test('refuses a symlink in a checkout on every event with a pull request', () => {
+    const p = twoCheckouts({ path: 'pr/link' }, {}, (pr) => {
+      symlinkSync('sub', path.join(pr, 'link'));
+      git(pr, 'add', 'link');
+    });
+    for (const env of [TARGET, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'pull_request_review' }]) {
+      const r = run(p, env);
+      expect([r.status, r.stdout.includes('goes through a symlink'), r.ran]).toEqual([1, true, false]);
+    }
+  });
+
+  test('knows the pull request in a shallow clone of the merge', () => {
+    const p = pull();
+    git(p.ws, 'update-ref', 'refs/pull/1/merge', p.merge);
+    const shallow = path.join(p.runner.dir, 'shallow');
+    git(p.runner.dir, 'init', '-q', shallow);
+    const fetch = (depth, ref) => git(shallow, 'fetch', '-q', '--depth', depth, `file://${p.ws}`, ref);
+    fetch('1', '+refs/pull/1/merge:refs/remotes/pull/1/merge');
+    git(shallow, 'checkout', '-q', '--detach', 'refs/remotes/pull/1/merge');
+    const at = { ...p, ws: shallow };
+    at.runner = { ...p.runner, env: p.runner.env };
+    // The parent is recorded and not there: said as what it is.
+    expectStopped(run(at), 'Set fetch-depth: 0');
+    fetch('2', '+refs/pull/1/merge:refs/remotes/pull/1/merge');
+    git(shallow, 'fetch', '-q', '--depth', '1', `file://${p.ws}`, '+refs/remotes/origin/main:refs/remotes/origin/main');
+    expect(run(at).args).toContain(both(p.base));
+  });
+
+  test('a newer base branch passes when the rules there are the same', () => {
+    const p = pull();
+    // A config below the root is not one dep-guard reads.
+    moveBase(p, { 'c.txt': 'flask\n', 'package.json': '{}\n', 'sub/.npmrc': 'a=b\n', 'notes.md': '- a list\n' });
+    const r = run(p);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+  });
+
+  test('compares every control file the code reads from the trust base', () => {
+    const reads = controlFileReads();
+    expect(reads.calls).toBeGreaterThan(8);
+    // A new file name is run below. A new kind of argument has to be looked
+    // at: manifest.path is a Python manifest (its index lines), and relPath a
+    // package.json compared byte for byte with the judged one, not a rule.
+    expect(reads.other).toEqual(['manifest.path', 'relPath']);
+    expect(reads.files).toEqual(
+      expect.arrayContaining(['.dep-guard.json', '.dep-guard.local.json', '.dep-guard.baseline.json', '.npmrc'])
+    );
+    const python = pythonNames();
+    expect(python).toEqual(expect.arrayContaining(['pyproject.toml', 'Pipfile', 'uv.toml']));
+    const added = {
+      'pyproject.toml': '[[tool.uv.index]]\nurl = "https://pypi.example.com/simple"\n',
+      Pipfile: '[[source]]\nname = "a"\nurl = "https://pypi.example.com/simple"\n',
+      'uv.toml': 'no-index = true\n',
+    };
+    expect(python.filter((name) => added[name] === undefined)).toEqual([]);
+    for (const file of [...reads.files, ...python, ...python.map((name) => `svc/${name}`), ...REQUIREMENTS_NAMES]) {
+      const p = pull();
+      const text = reads.files.includes(file) ? 'newer\n' : (added[path.basename(file)] ?? '--no-index\n');
+      moveBase(p, { [file]: text });
+      const r = run(p);
+      expect([file, r.status, r.ran]).toEqual([file, 2, false]);
+      expectStopped(r, 'Update this branch from main and push');
+      expect(r.stdout).toContain(file);
+    }
+  });
+
+  // The base commit has `before`, the base branch `after`; null is no file.
+  const change = ([file, before, after]) => {
+    const p = pull({}, before === null ? {} : { [file]: before });
+    if (after === null) {
+      git(p.ws, 'checkout', '-q', '--detach', p.base);
+      git(p.ws, 'rm', '-q', file);
+      git(p.ws, 'commit', '-qm', 'removed');
+      git(p.ws, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    } else {
+      moveBase(p, { [file]: after });
+    }
+    return { p, r: run(p) };
+  };
+
+  test('the declarations below are the ones the code reads', () => {
+    expect(declarationSites()).toEqual(DECLARATION_SITES);
+    // Each sample is a change the code itself sees.
+    const read = (file, text) => {
+      const { index, uvWorkspace } = parsePythonManifest(file, text).python;
+      return JSON.stringify([index, uvWorkspace]);
+    };
+    for (const [file, before, after] of [...DECLARATIONS, ...MISSED]) {
+      expect([file, after, read(file, before) === read(file, after)]).toEqual([file, after, false]);
+    }
+    for (const [file, before, after] of ORDINARY.filter((entry) => entry[1] !== null)) {
+      expect([file, read(file, after)]).toEqual([file, read(file, before)]);
+    }
+  });
+
+  test.each(DECLARATIONS)('stops when where packages come from has changed: %s %j to %j', (...entry) => {
+    const { r } = change(entry);
+    expectStopped(r, 'Update this branch from main and push');
+    expect(r.stdout).toContain(entry[0]);
+  });
+
+  test.each(ORDINARY)('passes an ordinary change of %s', (...entry) => {
+    const { p, r } = change(entry);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+    // The same file removed counts only when it had such a setting.
+    if (entry[1] === null) {
+      expect(change([entry[0], entry[2], null]).r.status).toBe(0);
+    }
+  });
+
+  test.each(MISSED)('does not see a change with none of the words: %s %j to %j', (...entry) => {
+    expect(change(entry).r.status).toBe(0);
+  });
+
+  test.each([
+    ['package.json', '{"workspaces":["packages/*","apps/*"]}\n', '{"workspaces":["apps/*"]}\n'],
+    ['package.json', '{"name":"x"}\n', '{"name":"x","workspaces":[\n"a"\n]}\n'],
+    ['package.json', '{"workspaces":{"packages":["a"]}}\n', '{"workspaces":{"packages":["b"]}}\n'],
+    ['package.json', '{"workspaces":["a"]}\n', null],
+    ['svc/package.json', null, '{"workspaces":["a"]}\n'],
+    ['package.json', '{"workspaces":["a"]}\n', '{"workspaces":["a"]\n'],
+    ['pnpm-workspace.yaml', 'packages:\n  - "a/*"\n  - "b/*"\n', 'packages:\n  - "b/*"\n'],
+    ['pnpm-workspace.yaml', 'packages:\n- a\n# note\n- b\n', 'packages:\n- a\n# note\n- c\n'],
+    ['svc/pnpm-workspace.yaml', null, 'catalog:\n  a: 1\npackages: [a]\n'],
+  ])('stops when the workspaces have changed: %s %j to %j', (...entry) => {
+    expectStopped(change(entry).r, entry[0]);
+  });
+
+  test.each([
+    ['package.json', '{"version":"1","dependencies":{"a":"1"},"workspaces":["a"]}\n', '{"version":"2","workspaces": [\n"a"],"dependencies":{"a":"2","b":"1"}}\n'],
+    ['package.json', '{"dependencies":{"a":"1"}}\n', '{"dependencies":{"a":"2"}}\n'],
+    ['added/package.json', null, '{"dependencies":{"a":"2"}}\n'],
+    ['pnpm-workspace.yaml', 'packages:\n  - "a/*"\ncatalog:\n  react: 18\n', 'packages:\n  - "a/*"\ncatalog:\n  react: 19\n'],
+    ['node_modules/x/package.json', null, '{"workspaces":["a"]}\n'],
+  ])('passes a change of %s that leaves the workspaces alone', (...entry) => {
+    const { p, r } = change(entry);
+    expect(r.stdout).not.toContain('::error::');
+    expect(r.args).toContain(both(p.base));
+  });
+
+  test('compares many package.json files with one node process', () => {
+    const files = (version, odd) =>
+      Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`p ${i}/\xe9/package.json`, JSON.stringify({ version, workspaces: [i === 41 ? odd : 'a'] })]));
+    const counted = (odd) => {
+      const p = pull({}, files('1', 'a'));
+      moveBase(p, files('2', odd));
+      const log = path.join(p.runner.dir, 'node.txt');
+      writeFileSync(path.join(p.runner.pathDir, 'node'), `#!/bin/sh\necho run >> ${JSON.stringify(log)}\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+      chmodSync(path.join(p.runner.pathDir, 'node'), 0o755);
+      return { p, r: run(p), runs: readFileSync(log, 'utf8').trim().split('\n').length };
+    };
+    const same = counted('a');
+    expect(same.r.args).toContain(both(same.p.base));
+    expect(same.runs).toBe(1);
+    const other = counted('b');
+    expectStopped(other.r, '(p 41/\xe9/package.json)');
+    expect(other.runs).toBe(1);
+  });
+
+  test('stops when a changed package.json cannot be read', () => {
+    const p = pull({}, { 'package.json': '{"version":"1"}\n' });
+    const tip = moveBase(p, { 'package.json': '{"version":"2"}\n' });
+    writeFileSync(path.join(p.runner.pathDir, 'node'), '#!/bin/sh\nexit 1\n');
+    chmodSync(path.join(p.runner.pathDir, 'node'), 0o755);
+    expectStopped(run(p), 'the workspaces in a changed file of the base branch could not be read');
+    // A blob that is not in the checkout, on either side, with the real node.
+    writeFileSync(path.join(p.runner.pathDir, 'node'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    // The reader meets the base's; git's own comparison meets the tip's first.
+    const stops = [
+      [p.base, 'the workspaces in a changed file of the base branch could not be read'],
+      [tip, 'git could not compare the base commit with the base branch'],
+    ];
+    for (const [commit, says] of stops) {
+      const id = git(p.ws, 'rev-parse', `${commit}:package.json`);
+      const object = path.join(p.ws, '.git', 'objects', id.slice(0, 2), id.slice(2));
+      renameSync(object, `${object}.away`);
+      expectStopped(run(p), says);
+      renameSync(`${object}.away`, object);
+    }
+    // The reader's own two stops: git answers that a blob is missing, or
+    // sends fewer bytes than the size it gave.
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    for (const answer of ['0000000000000000000000000000000000000000 missing\n', 'blob 100 old package.json\n{"version":"1"}\n']) {
+      const answerFile = path.join(p.runner.dir, 'batch-answer');
+      writeFileSync(answerFile, answer);
+      writeFileSync(
+        path.join(p.runner.pathDir, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do case "$a" in --batch=*) cat > /dev/null; cat ${JSON.stringify(answerFile)}; exit 0;; esac; done\nexec ${JSON.stringify(realGit)} "$@"\n`,
+      );
+      chmodSync(path.join(p.runner.pathDir, 'git'), 0o755);
+      expectStopped(run(p), 'the workspaces in a changed file of the base branch could not be read');
+    }
+  });
+
+  test('stops when a manifest with such a setting is removed', () => {
+    expectStopped(change(['Pipfile', pipSource('a', A), null]).r, 'Pipfile');
+  });
+
+  test('sees a control file removed, or changed under another case', () => {
+    const p = pull({}, { '.dep-guard.json': '{}\n' });
+    git(p.ws, 'checkout', '-q', '--detach', p.base);
+    git(p.ws, 'rm', '-q', '.dep-guard.json');
+    git(p.ws, 'commit', '-qm', 'removed');
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(p.ws, 'checkout', '-q', '--detach', p.merge);
+    expectStopped(run(p), 'Update this branch from main and push');
+    const q = pull();
+    moveBase(q, { '.Dep-Guard.json': '{}\n' });
+    expectStopped(run(q), 'Update this branch from main and push');
+  });
+
+  test('sees an index line changed in a file of any name, whatever the attributes say', () => {
+    // A requirements file another one includes with -r can have any name.
+    for (const line of ['--index-url https://pypi.example.com/simple', '-i https://pypi.example.com/simple', '--extra-index-url=https://pypi.example.com', '--find-links ./wheels', '-f ./wheels', '--no-index', '--pre --no-index', '--pypi-url https://pypi.example.com', '--trusted-host pypi.example.com']) {
+      const p = pull({}, { 'deps/base.list': 'flask\n' });
+      // Attributes come from the checkout, which the pull request wrote.
+      writeFileSync(path.join(p.ws, '.gitattributes'), '* -diff\n');
+      git(p.ws, 'add', '.gitattributes');
+      moveBase(p, { 'deps/base.list': `${line}\nflask\n` });
+      writeFileSync(path.join(p.ws, '.gitattributes'), '* -diff\n');
+      const r = run(p);
+      expect([line, r.status]).toEqual([line, 2]);
+      expectStopped(r, 'deps/base.list');
+    }
+    const q = pull({}, { 'deps/base.list': 'flask\n' });
+    // A changed url in a file with no index option is no rule either.
+    moveBase(q, { 'deps/base.list': 'flask\ndjango\n', 'list.md': '- use git clean -f\n- https://example.com\n' });
+    expect(run(q).args).toContain(both(q.base));
+  });
+
+  test('sees a rule changed at the root when the scan path is a subdirectory', () => {
+    const p = pull({ path: 'sub' });
+    moveBase(p, { '.dep-guard.json': '{}\n' });
+    expectStopped(run(p), 'Update this branch from main and push');
+  });
+
+  test('a planted tag or branch changes nothing', () => {
+    const p = pull();
+    for (const ref of ['refs/tags/origin/main', 'refs/heads/origin/main', 'refs/tags/main', 'refs/tags/HEAD', 'refs/heads/HEAD']) {
+      git(p.ws, 'update-ref', ref, p.head);
+    }
+    expect(run(p).args).toContain(both(p.base));
+  });
+
+  test('stops when the base commit is not in the checkout, or the event names no commit', () => {
+    const p = pull();
+    git(p.ws, 'checkout', '-q', '--detach', p.head);
+    expectStopped(run(p, { DG_PR_BASE_SHA: 'a'.repeat(40) }), 'fetch-depth: 0');
+    expectStopped(run(p, { DG_PR_BASE_SHA: '' }), 'no base commit');
+    expectStopped(run(p, { DG_PR_BASE_SHA: 'main' }), 'no base commit');
+    expectStopped(run(p, { DG_PR_HEAD_SHA: '' }), 'no head commit');
+    expectStopped(run(p, { DG_PR_HEAD_SHA: 'main' }), 'no head commit');
+  });
+
+  test('stops when the base branch is not in the checkout', () => {
+    const p = pull();
+    git(p.ws, 'update-ref', '-d', 'refs/remotes/origin/main');
+    // A longer name under it is not it.
+    git(p.ws, 'update-ref', 'refs/remotes/origin/main/other', p.base);
+    expectStopped(run(p), 'the base branch main is not in the checkout');
+  });
+
+  test('stops when the scan path is not there, or is a repository made of committed files', () => {
+    expectStopped(run(pull({ path: 'absent' })), 'does not name a directory');
+    const layouts = [
+      { HEAD: 'ref: refs/heads/main\n', refs: null },
+      { HEAD: 'ref: refs/heads/main\n', commondir: '../common\n' },
+    ];
+    for (const layout of layouts) {
+      for (const dangling of [false, true]) {
+        const p = pull({ path: 'sub' });
+        for (const [name, text] of Object.entries(layout)) {
+          const at = path.join(p.ws, 'sub', name);
+          if (dangling) {
+            symlinkSync('nowhere', at);
+          } else if (text === null) {
+            mkdirSync(at);
+          } else {
+            writeFileSync(at, text);
+          }
+        }
+        expectStopped(run(p), 'holds HEAD and refs (or commondir)');
+      }
+    }
+    // HEAD alone is a file like any other, unless GIT_COMMON_DIR is set.
+    const q = pull({ path: 'sub' });
+    writeFileSync(path.join(q.ws, 'sub', 'HEAD'), 'notes\n');
+    expect(run(q).args).toContain(both(q.base));
+    const c = pull({ path: 'sub' });
+    writeFileSync(path.join(c.ws, 'sub', 'HEAD'), 'notes\n');
+    expectStopped(run(c, { GIT_COMMON_DIR: path.join(c.ws, '.git') }), 'holds HEAD and refs (or commondir)');
+  });
+
+  test('an explicit trust-base is passed as it is, beside the base commit', () => {
+    const p = pull({ 'trust-base': 'refs/remotes/origin/release' });
+    expect(run(p).args).toContain(`--trust-base refs/remotes/origin/release --base ${p.base}`);
+  });
+
+  test('looks nothing up on an event with no base branch', () => {
+    const p = pull({ base: 'refs/remotes/origin/main' });
+    const r = run(p, { GITHUB_BASE_REF: '', DG_EVENT_NAME: 'push', DG_PR_HEAD_SHA: '', DG_PR_BASE_SHA: '' });
+    expect(r.args).toContain('--base refs/remotes/origin/main');
+    expect(r.args).not.toContain('--trust-base');
   });
 });
 
@@ -690,7 +1474,7 @@ describe('action.yml "Validate inputs", trust-base', () => {
   test('takes an exact version and refuses a dist-tag or a path', () => {
     // `latest` used to be the DEFAULT here. It is refused now: a tag hands the
     // choice of scanner to the registry on the morning of the run.
-    expect(runValidateWith({ version: '0.6.0' }).status).toBe(0);
+    expect(runValidateWith({ version: '0.24.0' }).status).toBe(0);
     for (const bad of ['latest', 'next', 'beta', '0.6', '^0.6.0', '.', '..', 'payload.tgz', '-0.6.0']) {
       const run = runValidateWith({ version: bad });
       expect([bad, run.status]).not.toEqual([bad, 0]);
@@ -750,7 +1534,7 @@ describe('action.yml "Validate inputs", trust-base', () => {
       const run = runValidateWith({ version: bad });
       expect([bad, run.status]).not.toEqual([bad, 0]);
     }
-    expect(runValidateWith({ version: '0.6.0' }).status).toBe(0);
+    expect(runValidateWith({ version: '0.24.0' }).status).toBe(0);
     expect(runValidateWith({ version: '10.20.30' }).status).toBe(0);
   });
 
@@ -799,7 +1583,7 @@ describe('action.yml "Validate inputs", base', () => {
     const run = runValidateWith({ base: 'origin/release' }, { GITHUB_BASE_REF: 'main' });
     expect(run.status).not.toBe(0);
     expect(run.stdout).toContain('base');
-    expect(run.stdout).toContain('origin/$GITHUB_BASE_REF');
+    expect(run.stdout).toContain('the base commit');
     expect(run.stdout).toContain('pull_request');
     expect(run.stdout).toContain('cannot be redirected');
   });
@@ -823,12 +1607,12 @@ function tagScannerPart(part) {
 }
 
 // The same step, with the tag's scanner constant advanced by one minor
-// version: the action as it will be the day a 0.24.0 scanner ships and this tag
+// version: the action as it will be the day a 0.25.0 scanner ships and this tag
 // starts shipping it.
 //
 // This is NOT here because the rule is invisible on the shipped file. It is
-// visible: thirty-four scanners are published below the tag scanner (0.1.0 through
-// 0.23.0), and the first case in the block below drives the unmodified step with
+// visible: thirty-five scanners are published below the tag scanner (0.1.0 through
+// 0.23.1), and the first case in the block below drives the unmodified step with
 // `version: 0.5.9` and watches it refuse. The future constant exists to exercise the comparison
 // at a boundary the published set cannot reach today, one where the refused
 // version is itself in the 0.10.x family and so the minor leg of the
@@ -851,7 +1635,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   test('refuses a below-tag pin on a pull request, on the SHIPPED file', () => {
     // The rule is observable on the unmodified action, so this case proves it
     // there rather than on a future-constant copy. Scanners are published,
-    // 0.1.0 through 0.23.0, and this tag ships 0.23.1, so all of them sit below the tag scanner and every
+    // 0.1.0 through 0.23.1, and this tag ships 0.24.0, so all of them sit below the tag scanner and every
     // one clears the shape check. `0.5.9` stands in for that whole family: a
     // well-formed version, below the constant, refused.
     //
@@ -864,13 +1648,20 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     expect(refused.status).not.toBe(0);
     // Both numbers, for the same reason the npm floor names both.
     expect(refused.stdout).toContain('0.5.9');
-    expect(refused.stdout).toContain('0.23.1');
+    expect(refused.stdout).toContain('0.24.0');
     expect(refused.stdout).toContain('pull request');
     expect(refused.stdout).toContain('REMOVE the `version` input');
 
-    // And the same input off the pull-request event is accepted, which is what
-    // makes the refusal above a property of the EVENT and not of the value.
-    expect(runValidateWith({ version: '0.5.9' }, {}).status).toBe(0);
+    // Off the pull-request event the same input is refused too since 0.24.0,
+    // by the floor that holds on every event and not by this rule: its message
+    // is the floor's and says nothing about pull requests. That the
+    // pull-request rule itself is a property of the EVENT and not of the value
+    // is shown by the push case below, on a pin between the floor and a future
+    // tag scanner.
+    const offPullRequest = runValidateWith({ version: '0.5.9' }, {});
+    expect(offPullRequest.status).not.toBe(0);
+    expect(offPullRequest.stdout).toContain('on any event');
+    expect(offPullRequest.stdout).not.toContain('pull request');
   });
 
   test('refuses a pull request that asks for an older scanner than the tag ships', () => {
@@ -890,7 +1681,7 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     // that does not say which two values disagree sends the reader away to work
     // it out.
     expect(run.stdout).toContain('0.10.1');
-    expect(run.stdout).toContain('0.24.0');
+    expect(run.stdout).toContain('0.25.0');
     expect(run.stdout).toContain('pull request');
     // And the remedy, which is to stop pinning at all.
     expect(run.stdout).toContain('REMOVE the `version` input');
@@ -899,27 +1690,39 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   test('leaves push events alone, where GITHUB_BASE_REF is not set', () => {
     // The event test is GITHUB_BASE_REF being non-empty, which is exactly how
     // the run step decides to pass `--trust-base` under `auto`. With it unset
-    // the same low pin is accepted: push runs are out of this rule's scope.
-    // That is scope, not safety -- a push to an unprotected branch runs that
-    // branch's own workflow file and is as author-controlled as a pull request.
+    // a pin below the tag scanner is accepted: push runs are out of this
+    // rule's scope. That is scope, not safety -- a push to an unprotected
+    // branch runs that branch's own workflow file and is as author-controlled
+    // as a pull request.
+    //
+    // The pins are 0.24.0 and 0.24.1 against a future tag scanner of 0.25.0:
+    // below the tag scanner, and at or above the floor that holds on every
+    // event (0.24.0), which does not move with the tag scanner. The same two
+    // pins are refused on a pull request, so the event is what decides. A pin
+    // below the floor, such as the 0.6.0 this case used before 0.24.0, is
+    // refused on a push as well; the floor cases below cover that.
     const future = scriptWithFutureTagScanner();
-    expect(runValidateScript(future, { version: '0.6.0' }, {}).status).toBe(0);
-    expect(runValidateScript(future, { version: '0.6.1' }, {}).status).toBe(0);
+    for (const pin of ['0.24.0', '0.24.1']) {
+      expect([pin, runValidateScript(future, { version: pin }, {}).status]).toEqual([pin, 0]);
+      const onPullRequest = runValidateScript(future, { version: pin }, { GITHUB_BASE_REF: 'main' });
+      expect([pin, onPullRequest.status]).not.toEqual([pin, 0]);
+      expect(onPullRequest.stdout).toContain('pull request');
+    }
   });
 
   test('allows pinning forward on a pull request, and orders numerically', () => {
     // Pinning FORWARD stays allowed, on the rule's unenforced assumption that a
     // newer scanner is at least as strict; forward pins are not bounded.
-    // The future constant itself is `0.24.0` this cycle, and the shipped tag
-    // scanner is `0.23.1`: both are two-digit minors, which sort below a
+    // The future constant itself is `0.25.0` this cycle, and the shipped tag
+    // scanner is `0.24.0`: both are two-digit minors, which sort below a
     // single-digit minor like `0.9.0` as text despite being the larger
     // version. This forward-only test does not distinguish numeric from text
     // ordering on its own, since every value listed is above the constant either
     // way; the trap is caught by the shipped-file refusal case (0.5.9 against
-    // 0.23.1 must be refused, which a text comparison would allow, since
-    // "0.5.9" sorts above "0.23.1" as text).
+    // 0.24.0 must be refused, which a text comparison would allow, since
+    // "0.5.9" sorts above "0.24.0" as text).
     const future = scriptWithFutureTagScanner();
-    for (const ok of ['0.24.0', '0.24.1', '0.25.0', '1.0.0', '10.0.0']) {
+    for (const ok of ['0.25.0', '0.25.1', '0.26.0', '1.0.0', '10.0.0']) {
       expect([
         ok,
         runValidateScript(future, { version: ok }, { GITHUB_BASE_REF: 'main' }).status,
@@ -934,11 +1737,12 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const shipped = `${tagScannerPart('MAJOR')}.${tagScannerPart('MINOR')}.${tagScannerPart('PATCH')}`;
     expect(runValidateWith({ version: shipped }, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
     expect(runValidateWith({}, { GITHUB_BASE_REF: 'main' }).status).toBe(0);
-    // 0.11.0 is the withdrawn release, and 0.23.0 is the release this tag
+    // 0.11.0 is the withdrawn release, and 0.23.1 is the release this tag
     // replaces, so both sit below the tag scanner and are refused on a pull
-    // request like any older pin. 0.23.0 is also the one published version
-    // with the tag's own major.minor and a lower patch, so its refusal is the
-    // patch leg of the comparison deciding, on the unmodified step.
+    // request like any older pin. This tag is the first patch of its minor,
+    // so no published version shares its major.minor with a lower patch:
+    // every refusal here is the minor leg of the comparison deciding, on the
+    // unmodified step.
     expect(runValidateWith({ version: '0.11.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.12.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.13.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
@@ -958,7 +1762,8 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     expect(runValidateWith({ version: '0.22.1' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.22.2' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
     expect(runValidateWith({ version: '0.23.0' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
-    for (const ok of ['0.23.1', '0.23.2', '1.0.0']) {
+    expect(runValidateWith({ version: '0.23.1' }, { GITHUB_BASE_REF: 'main' }).status).not.toBe(0);
+    for (const ok of ['0.24.0', '0.24.1', '1.0.0']) {
       expect([ok, runValidateWith({ version: ok }, { GITHUB_BASE_REF: 'main' }).status]).toEqual([
         ok,
         0,
@@ -1004,9 +1809,9 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
   });
 
   test('keeps the shape check and the re-match byte-identical', () => {
-    // The re-match inside the pull-request gate exists so a reader repairing
-    // the shape check cannot silently empty BASH_REMATCH out from under this
-    // block. Its "internal error" branch is UNREACHABLE, and the reason is
+    // The re-match above the pull-request gate exists so a reader repairing
+    // the shape check cannot silently empty BASH_REMATCH out from under the
+    // two comparisons that read it, the pull-request rule and the floor. Its "internal error" branch is UNREACHABLE, and the reason is
     // precisely that the two patterns are the same program run on the same
     // unchanged variable. Nothing but this assertion enforces "the same".
     // Change one character of either and the branch becomes reachable, which
@@ -1052,6 +1857,89 @@ describe('action.yml "Validate inputs", pinning the scanner backward on a pull r
     const gateAt = code.indexOf('-n "${GITHUB_BASE_REF:-}"', shapeAt);
     expect(gateAt).toBeGreaterThan(shapeAt);
     expect(gateAt).toBeLessThan(initAt);
+  });
+});
+
+// The three numbers DG_SCANNER_FLOOR is built from, read out of action.yml for
+// the same reason as the tag scanner's.
+function scannerFloorPart(part) {
+  const found = new RegExp(`DG_SCANNER_FLOOR_${part}=([0-9]+)`).exec(actionYml);
+  expect([part, found === null]).toEqual([part, false]);
+  return Number(found[1]);
+}
+
+describe('action.yml "Validate inputs", the scanner floor on every event', () => {
+  // 0.24.0 is the first scanner with the checks the action relies on. An
+  // older one chosen through the `version` input runs without them, on a push
+  // as much as on a pull request, so the step refuses it whatever the event.
+
+  test('refuses a version below the floor off a pull request, and says what to do', () => {
+    // 0.23.1 is the release just below the floor. 0.9.0 is the ordering trap:
+    // as text "0.9.0" sorts above "0.24.0", so a text comparison accepts it.
+    for (const old of ['0.1.0', '0.5.9', '0.9.0', '0.11.1', '0.23.0', '0.23.1']) {
+      const run = runValidateWith({ version: old }, {});
+      expect([old, run.status]).not.toEqual([old, 0]);
+      expect(run.stdout).toContain(`asks for scanner ${old}`);
+      expect(run.stdout).toContain('no scanner older than 0.24.0, on any event');
+      // Why, and both ways out.
+      expect(run.stdout).toContain('would run without them');
+      expect(run.stdout).toContain('REMOVE the `version` input');
+      expect(run.stdout).toContain('raise it to 0.24.0 or newer');
+    }
+  });
+
+  test('refuses a version below the floor on a pull request as well', () => {
+    // On the shipped file the pull-request rule answers first there, because
+    // the tag scanner is at or above the floor. What matters is that no event
+    // lets the pin through.
+    for (const old of ['0.5.9', '0.23.1']) {
+      expect([old, runValidateWith({ version: old }, { GITHUB_BASE_REF: 'main' }).status]).not.toEqual([old, 0]);
+    }
+  });
+
+  test('accepts the floor, the default and anything above, off a pull request', () => {
+    expect(runValidateWith({}, {}).status).toBe(0);
+    for (const ok of ['0.24.0', '0.24.1', '0.100.0', '1.0.0', '10.0.0']) {
+      expect([ok, runValidateWith({ version: ok }, {}).status]).toEqual([ok, 0]);
+    }
+  });
+
+  test('does not move with the tag scanner', () => {
+    // With the tag scanner one minor ahead, the floor is where it was: a push
+    // pinning 0.23.1 is still refused by it, and its message still names
+    // 0.24.0 and not the future tag scanner.
+    const future = scriptWithFutureTagScanner();
+    const run = runValidateScript(future, { version: '0.23.1' }, {});
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toContain('no scanner older than 0.24.0, on any event');
+    expect(run.stdout).not.toContain('0.25.0');
+  });
+
+  test('is never above the scanner this tag ships', () => {
+    // A floor above the tag scanner would refuse the default, and every
+    // consumer with no `version` input would go red. Compared as numbers.
+    const floor = ['MAJOR', 'MINOR', 'PATCH'].map(scannerFloorPart);
+    const tag = ['MAJOR', 'MINOR', 'PATCH'].map((part) => Number(tagScannerPart(part)));
+    const firstDifference = floor.map((n, i) => n - tag[i]).find((d) => d !== 0) ?? 0;
+    expect([floor.join('.'), tag.join('.'), firstDifference <= 0]).toEqual([floor.join('.'), tag.join('.'), true]);
+  });
+
+  test('is written accept-only-if, outside the pull-request gate', () => {
+    // The same failure direction as the pull-request rule: the flag starts at
+    // 0 and only a comparison that succeeded raises it. And the refusal is
+    // below the pull-request rule's own, which ends that gate, so it is not
+    // inside it: the behaviour cases above show it firing with no base ref.
+    const code = extractRunScript(VALIDATE_STEP)
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+    const initAt = code.indexOf('DG_FLOOR_OK=0');
+    const refuseAt = code.indexOf('"${DG_FLOOR_OK}" -ne 1');
+    const pullRequestRefuseAt = code.indexOf('"${DG_PR_SCANNER_OK}" -ne 1');
+    expect([initAt, refuseAt, pullRequestRefuseAt].every((i) => i !== -1)).toBe(true);
+    expect(initAt).toBeGreaterThan(pullRequestRefuseAt);
+    expect(refuseAt).toBeGreaterThan(initAt);
+    expect(code.split('DG_FLOOR_OK=1').length - 1).toBe(3);
   });
 });
 

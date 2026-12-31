@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { classifyBlobFailure, loadStates } from '../src/git-source.js';
+import { loadStates } from '../src/git-source.js';
 import type { RepoState } from '../src/state.js';
 import { DepGuardError } from '../src/types.js';
 
@@ -1119,28 +1119,5 @@ describe('the scanned path itself', () => {
 
     expect(manifestPaths(staged.after)).toEqual(['packages/a/package.json']);
     expect(manifestPaths(audited.after)).toEqual(['packages/a/package.json']);
-  });
-});
-
-describe('git failure classification', () => {
-  test('a missing-path message survives being longer than the message cap', async () => {
-    // The absence wording sits at the END of git's message, so a path long
-    // enough to push it past the truncation cap used to convert a plainly
-    // absent file into a hard git error. Classification therefore has to
-    // run on the full text and truncation only on the way out.
-    const longPath = `${'nested/'.repeat(100)}package.json`;
-    const failure = `fatal: path '${longPath}' does not exist in 'HEAD'`;
-    expect(failure.length).toBeGreaterThan(500);
-
-    const classified = classifyBlobFailure(failure);
-
-    expect(classified.absent).toBe(true);
-    expect(classified.message.length).toBeLessThanOrEqual(500);
-  });
-
-  test('an unrelated git failure is not absence', async () => {
-    const classified = classifyBlobFailure("fatal: invalid object name 'nosuchref'.");
-
-    expect(classified.absent).toBe(false);
   });
 });

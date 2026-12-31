@@ -37,7 +37,7 @@ only for a scope that *has* a pin. So a pull request that adds
 `.npmrc`** removes the rule rather than passing it.
 
 ```
-dep-guard scan --base origin/main --trust-base origin/main
+dep-guard scan --base refs/remotes/origin/main --trust-base refs/remotes/origin/main
 ```
 
 On a pull request, pass `--base` and `--trust-base` together. With both,
@@ -49,13 +49,16 @@ checks (tamper, install script, the name checks) compare against the
 against the trust base, but reports findings as an audit; with `--staged`,
 the lockfile set is compared with HEAD only.
 
-The config, the baseline and the `.npmrc` pins are read from `<ref>` with
-`git ls-tree` and `git show`. Nothing is checked out, nothing is written
-into the repository. A head-side change to any of them never takes effect
+`<ref>` is turned into one commit id before anything else is read (see
+[How a base is named](#how-a-base-is-named)). The config, the baseline and
+the `.npmrc` pins are listed in that commit with `git ls-tree` and read with
+`git cat-file` by the object id the listing gives. A git call that fails is
+exit 2, never an absent or an empty file. Nothing is checked out, nothing is
+written into the repository. A head-side change to any of them never takes effect
 for the run and is reported instead:
 
 ```
-Pull-request mode: control inputs from origin/main
+Pull-request mode: control inputs from refs/remotes/origin/main
   config changed in this pull request (proposed: allow some-package)
   baseline changed in this pull request (1 baseline entries added)
   npmrc changed in this pull request (proposed: unpin @scope)
@@ -122,8 +125,94 @@ were approved, but either can be passed without the other. When
 `--trust-base` is present, an explicit `--base` that resolves to HEAD's own
 commit or tree is refused with exit 2 rather than silently comparing HEAD
 against itself and going quiet on every comparison-based signal; a bare
-`--base` with no `--trust-base` is unaffected, since comparing a dirty
-working tree against HEAD locally is legitimate.
+`--base` with no `--trust-base` may be HEAD, since comparing a dirty
+working tree against HEAD locally is legitimate, and the run says so (see
+[How a base is named](#how-a-base-is-named)).
+
+## How a base is named
+
+`--base` and `--trust-base` follow one rule, in `scan` and in `check`. The
+name is resolved once, before anything else is read, to a commit id, and only
+that id is used after that. Messages, reports, JSON and SARIF keep the name
+you gave. Accepted:
+
+| Name | Example |
+| --- | --- |
+| a full ref name | `refs/remotes/origin/main`, `refs/tags/v1.2.0` |
+| a full commit id | the 40 digits (64 in a SHA-256 repository) |
+| a short name that is one branch and that no tag has | `origin/main`, `main` |
+| `HEAD`, usually with parent steps | `HEAD~1` |
+
+Each may be followed by parent steps (`~1`, `^2`) or `^{commit}`. Everything
+else is exit 2, with a line that says what to pass:
+
+- a bare tag name: `v1.2.0` becomes `refs/tags/v1.2.0`;
+- a shortened commit id or a `git describe` name: pass the full id;
+- a short name that more than one ref has: pass the full ref name;
+- `FETCH_HEAD`, `ORIG_HEAD`, `@`, `@{u}` and reflog positions;
+- `origin` alone, and names starting `heads/`, `tags/` or `remotes/`;
+- a local branch written like a remote one (`origin/x`) when that remote
+  branch is not in the checkout, also in a repository with no remote;
+- a short name that only a remote branch has: `main` becomes
+  `refs/remotes/origin/main`;
+- `refs/remotes/origin/HEAD` when it is not a symbolic ref;
+- an empty value, a leading dash, a colon, `..`, a backslash, white space.
+
+A run that names a base also needs a commit at HEAD, and is exit 2 before the
+first commit.
+
+Whether the base may be HEAD, or another commit with HEAD's tree:
+
+| Flags | A base that is HEAD |
+| --- | --- |
+| `--trust-base` | refused, exit 2 |
+| `--base` with `--trust-base` | refused, exit 2 |
+| `--base` alone | allowed, with the note `base-same-as-head` in the report and on stderr |
+
+In CI, pass `refs/remotes/origin/<base branch>`. The Action does. A workflow
+that calls the command itself can fetch the branch by its full name:
+
+```yaml
+- env:
+    BASE_REF: ${{ github.base_ref }}
+  run: |
+    git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+    dep-guard scan \
+      --base "refs/remotes/origin/$BASE_REF" \
+      --trust-base "refs/remotes/origin/$BASE_REF"
+```
+
+Limits:
+
+- On a disk that ignores case (macOS by default), two branches whose names
+  differ only in case share one file in the clone, so either name can show the
+  other's commit after a fetch. Pass a full commit id there.
+- Two remotes where one name begins with the other, such as `origin` and
+  `origin/rel`, can write the same remote-tracking ref.
+- `HEAD~1` on a pull request is a commit the pull request chose. It is for
+  local use.
+- The rule covers names, not a git directory somebody else can write to before
+  the gate runs.
+- `merge_group` and `pull_request_review` events set no base branch, so those
+  runs have no trust base unless you pass one.
+
+## The path a pull-request run is given
+
+With `--trust-base`, `scan` and `check` are exit 2 when the path they run in
+or are given has a symlink inside the repository in it, or is in a submodule
+checkout: the pull request could then decide which directory or repository is
+read. Pass the real directory, or run in a clone of the submodule's own
+repository. A symlink outside the repository, such as a linked home, is fine.
+In CI, name the path as an argument from the root of the checkout: a step that
+starts inside a linked directory leaves nothing to check. The Action checks its
+`path` input on a pull request, and also refuses one inside a repository of its
+own below the checkout.
+
+The base and the head are compared tip against tip, never from a merge base,
+so a shallow clone that has both commits gives the same answer as a full one.
+A base it does not have is exit 2.
+
+## What runs without a `--base`
 
 **Without a `--base`, every dependency reads as newly added**, because the
 scan has no earlier revision to compare against. That is not a special
@@ -199,8 +288,8 @@ this table follows), so every dependency in the lockfile is a candidate;
 with a `--base`, only a resolved version that was added or changed in the
 diff is (`packages/core/src/online/publish-age.ts`).
 
-The gate fails closed, exit 2, with nothing scanned, when the ref does not
-resolve, when it resolves to HEAD's own commit, and when it is a different
+The gate fails closed, exit 2, with nothing scanned, when the trust base does
+not resolve or is a name it does not accept, when it resolves to HEAD's own commit, and when it is a different
 commit carrying HEAD's tree. That last one is not a hypothetical: what
 GitHub publishes as `refs/pull/N/merge` is a merge commit whose tree, when
 the base has not moved since the fork, *is* the head branch's tree, so
@@ -235,10 +324,65 @@ only, the exit 2 for names left unchecked online.
 ## In the Action
 
 The composite action passes the flag for you on a `pull_request` event, and
-on no other event, using `origin/$GITHUB_BASE_REF`. The only thing your
-workflow has to do is give `actions/checkout` `fetch-depth: 0`, because the
-base branch has to be present to be read. Set `trust-base` to a ref to
-point pull-request mode at a different base.
+on no other event. The only thing your workflow has to do is give
+`actions/checkout` `fetch-depth: 0`, because the base branch has to be present
+to be read. Set `trust-base` to a ref to point pull-request mode at a
+different base.
+
+**What it passes is a commit id, not a branch name.** On `pull_request`, when
+the commit checked out is the merge GitHub built, the base is the commit it
+merged the pull request onto. In every other case (a checkout of the head
+commit, `pull_request_target`) it is the base commit the event names. The log
+shows the branch name beside the commit, and the reports show the commit id. A
+branch in the checkout never chooses the base, since `origin` is the author's
+fork when a workflow checks that out.
+
+**The checkout has to contain the pull request.** When its head commit is not
+the checked-out commit or in the history of it, the step exits 2. That is what
+happens on `pull_request_target` with `actions/checkout` left at its default,
+which is the base branch, and with `ref: main`.
+
+The checkout that counts is the one at the scan path. A workflow can check out
+the base branch at the workspace root and the pull request in `pr/`, and set
+`path: pr`. A path in a submodule is exit 2, and a path that goes through a
+symlink is refused.
+
+**Use the default merge checkout on `pull_request`** (no `ref` on
+`actions/checkout`). With a head checkout the base commit is the one the event
+names, which can be older than the commit the branch was last updated from, so
+the step can stop and ask for an update for a rule the branch already has.
+
+**When a pull request is retargeted to another base branch, GitHub does not run
+the check again** unless the workflow lists `edited` in the `pull_request`
+types.
+
+An explicit `trust-base` or `base` input is only as good as the remote it was
+fetched from: a ref fetched from a fork is the author's.
+
+The base branch can move after that. If a rule dep-guard reads from its base
+differs between that commit and the base branch in the checkout, the step
+exits 2 and says which file, and to update the branch. **An open pull request
+therefore goes red when the rules on its base branch change, until it is
+updated.** The rules are:
+
+- `.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json` and
+  `.npmrc` at the root of the repository: any change;
+- in a Python manifest (`pyproject.toml`, `Pipfile`, `uv.toml` and requirements
+  files), the lines that can say where packages come from: every line with
+  `index`, `find-links`, `trusted`, `registry`, `priority`, `explicit`,
+  `default`, `workspace`, `members`, `exclude`, `://` or one of the words
+  `url`, `source` and `sources` in it, in any case, or with a pip index option
+  such as `-i` or `-f`. Those lines are compared as they are and in order;
+- the same lines in a file of any other name, when it has a pip index option,
+  since a requirements file that another one includes can have any name;
+- the `workspaces` field of a `package.json` and the `packages` of a
+  `pnpm-workspace.yaml`, and nothing else in those two files.
+
+An ordinary version bump or a new dependency on the base branch does not affect
+an open pull request. This is a word filter and errs on the side of stopping: a
+changed comment with a url in it stops the run too, and so does a new version on
+a line that also names an index, a source or a url, such as
+`name @ https://...`.
 
 There is deliberately **no value that turns pull-request mode off**, and
 `trust-base: off` is refused with an error rather than quietly ignored. An
@@ -250,9 +394,9 @@ than a setting. If you need the old behaviour while you arrange
 `fetch-depth: 0`, stay pinned to `@v0.5.0` until you have arranged it.
 
 The action passes `--base` the same way, and separately from `trust-base`:
-on a `pull_request` event it appends `--base origin/$GITHUB_BASE_REF` by
-default, and on any other event it appends nothing by default, so a push
-run stays exactly what it was before this input existed. Set `base` to a
+on a `pull_request` event it appends
+`--base` with that same base commit, also when `trust-base` is set, and on
+any other event it appends nothing by default, so a push run stays exactly what it was before this input existed. Set `base` to a
 ref to redirect comparison at a different base on a push, schedule, or
 workflow_dispatch run; the same `fetch-depth: 0` requirement, the same
 refusal of `off`, and the same charset rules apply as they do to

@@ -39,7 +39,9 @@ dep-guard check <name>      # is this one name safe to add
 ```
 
 `scan` takes an optional path argument and defaults to the current
-directory. `--staged` and `--base` cannot be combined. As a pre-commit hook,
+directory. `--staged` and `--base` cannot be combined. `--base` takes a
+branch, a full ref name (`refs/tags/v1.2.0`) or a full commit id; a bare tag
+name or a shortened commit id is exit 2. As a pre-commit hook,
 `dep-guard scan --staged` is the whole configuration.
 
 ## What it catches

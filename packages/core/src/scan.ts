@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { baseSameAsHeadNote, resolveHead, resolveRunBases, type NamedCommit } from './base-ref.js';
 import { baselineAccepts, loadBaseline } from './baseline.js';
 import { confusionCheck } from './checks/confusion.js';
 import { hygieneCheck } from './checks/hygiene.js';
@@ -40,7 +41,6 @@ import {
   manifestCounts,
   manifestsFound,
   MANIFEST_PARSE,
-  refsNameSameTree,
   probeManifestOnDisk,
   projectManifestForLockfile,
   projectReasonText,
@@ -54,12 +54,7 @@ import {
 import type { ManifestCounts, ManifestHold, ScanMode } from './git-source.js';
 import { matchingIgnoreEntries, normalizeIgnorePattern } from './ignore-paths.js';
 import { isSourceOfBytesFinding } from './source-rules.js';
-import {
-  assertBaseNotHeadUnderTrustBase,
-  loadConfigAtRef,
-  loadTrustedControls,
-  readControlFileAtRef,
-} from './trust-base.js';
+import { loadConfigAtRef, loadTrustedControls, readControlFileAtRef } from './trust-base.js';
 import type { ControlShapeChange, TrustedControls } from './trust-base.js';
 import {
   EMPTY_PROJECTS,
@@ -159,6 +154,9 @@ const CHECKS: Check[] = [
 async function applyComparisonDenyList(
   root: string,
   mode: ScanMode,
+  // The commit of the --base ref or, for a staged scan, of HEAD (null before
+  // the first commit).
+  at: NamedCommit | null,
   config: ResolvedConfig,
   diagnostics: Diagnostic[]
 ): Promise<ResolvedConfig> {
@@ -168,13 +166,16 @@ async function applyComparisonDenyList(
   let comparison: { deny?: DenyEntry[]; denyUnreadLockfiles?: 'fail' | 'note'; denyUnreadAcknowledged?: string[] };
   let side: string;
   if (mode.kind === 'base') {
-    comparison = await loadConfigAtRef(root, mode.ref);
+    comparison = await loadConfigAtRef(root, at ?? mode.ref);
     side = `the --base ref "${mode.ref}"`;
   } else {
-    const [base, local] = await Promise.all([
-      readControlFileAtRef(root, 'HEAD', CONFIG_FILE),
-      readControlFileAtRef(root, 'HEAD', LOCAL_CONFIG_FILE),
-    ]);
+    const [base, local] =
+      at === null
+        ? [null, null]
+        : await Promise.all([
+            readControlFileAtRef(root, at, CONFIG_FILE),
+            readControlFileAtRef(root, at, LOCAL_CONFIG_FILE),
+          ]);
     const problems: string[] = [];
     const textOf = (file: typeof base): string | null => {
       if (file === null) {
@@ -230,9 +231,10 @@ async function applyComparisonDenyList(
 // (`comparisonRef`): a new member, a removed one, or a changed manifest
 // moves what the base accepted, so the lockfile is a gap again. Without a
 // comparison side (audit) there is nothing to hold it against.
+// 'unborn' is HEAD before the first commit, which holds no file.
 async function brokenAcknowledgement(
   root: string,
-  comparisonRef: string | null,
+  comparisonRef: NamedCommit | 'unborn' | null,
   judged: JudgedSide,
   candidate: DenyCoverage['acknowledged'][number]
 ): Promise<string[]> {
@@ -247,7 +249,7 @@ async function brokenAcknowledgement(
       changes.push(`${relPath} added`);
       continue;
     }
-    const file = await readControlFileAtRef(root, comparisonRef, relPath);
+    const file = comparisonRef === 'unborn' ? null : await readControlFileAtRef(root, comparisonRef, relPath);
     const before = file === null || file.type !== 'blob' || file.mode === '120000' ? null : manifestTextDigest(file.text);
     const after = judged.manifestDigests?.get(relPath);
     if (before === null || after === undefined || before !== after) {
@@ -264,7 +266,7 @@ async function brokenAcknowledgement(
 
 async function settleDenyCoverage(args: {
   root: string;
-  comparisonRef: string | null;
+  comparisonRef: NamedCommit | 'unborn' | null;
   config: ResolvedConfig;
   judged: JudgedSide;
   reference: ProjectClassification | null;
@@ -1888,6 +1890,7 @@ interface ScanOptions {
   // is the thing judged; a head-side change to any of them is reported and
   // ignored. Independent of opts.mode.ref: --base decides WHAT changed,
   // --trust-base decides by WHOSE RULES it is judged. See trust-base.ts.
+  // This and opts.mode.ref are names, resolved by the rule in base-ref.ts.
   trustBase?: string;
 }
 
@@ -1912,30 +1915,32 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   // rather than reusing its result, so loadStates still gets the raw
   // opts.repoRoot and can still raise its own scan-anchor-differs notice
   // when the two disagree.
-  const root = await resolveScanRoot(opts.repoRoot, opts.mode);
+  const root = await resolveScanRoot(opts.repoRoot, opts.mode, opts.trustBase);
   // Manifests under this prefix are the scan. Empty when the named path
   // is the git root. Config and the baseline stay on `root` either way.
   const prefix = await relativeScanPrefix(opts.repoRoot, root);
-  // Runs before the corpus is loaded and before any state is read, so an
-  // unusable trust base is could-not-run with NOTHING scanned, which is
-  // what the exit-2 message promises. Null outside pull-request mode, and
-  // then every line below reads exactly as it did before this flag
-  // existed.
-  const controls =
-    opts.trustBase === undefined ? null : await loadTrustedControls(root, opts.trustBase);
-  // Issue #64's companion refusal to assertTrustBaseUsable's own: an
-  // explicit --base of HEAD is not itself a trust-base misconfiguration,
-  // so loadTrustedControls above would not have caught it, but it is
-  // exactly as empty a comparison once --trust-base is also present. Gated
-  // on controls !== null (opts.trustBase given) and mode.kind === 'base'
-  // (opts.base given): a local --base run with no --trust-base is
-  // untouched, per the issue.
-  if (controls !== null && opts.mode.kind === 'base') {
-    await assertBaseNotHeadUnderTrustBase(root, opts.mode.ref);
-  }
+  // Each name is turned into one commit here, before anything else is read,
+  // by the rule in base-ref.ts, and only that commit is read from after
+  // this. An unusable base is therefore could-not-run with NOTHING scanned,
+  // which is what the exit-2 message promises. With --trust-base, a --base
+  // that is HEAD or has HEAD's tree is refused here too (issue #64).
+  const bases = await resolveRunBases(root, {
+    base: opts.mode.kind === 'base' ? opts.mode.ref : undefined,
+    trustBase: opts.trustBase,
+  });
+  const stagedHead =
+    opts.mode.kind !== 'staged'
+      ? null
+      : bases.trustBase !== undefined
+        ? { name: 'HEAD', commit: bases.trustBase.head }
+        : await resolveHead(root);
+  // What a run without a trust base reads its comparison side's config from.
+  const comparisonSide: NamedCommit | null = bases.base ?? stagedHead;
+  // Null outside pull-request mode.
+  const controls = bases.trustBase === undefined ? null : await loadTrustedControls(root, bases.trustBase);
   const denyListDiagnostics: Diagnostic[] = [];
   const config = applyFailOnOverride(
-    controls?.config ?? (await applyComparisonDenyList(root, opts.mode, loadConfig(root), denyListDiagnostics)),
+    controls?.config ?? (await applyComparisonDenyList(root, opts.mode, comparisonSide, loadConfig(root), denyListDiagnostics)),
     opts.failOn
   );
   const corpus = loadCorpus(opts.corpusDir ?? DEFAULT_CORPUS_DIR);
@@ -1945,9 +1950,15 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
     isIgnoredPath,
     trustBase: controls?.ref,
     judgeRest: true,
+    base: bases.base,
+    head: opts.mode.kind === 'staged' ? stagedHead : undefined,
   });
   held.hold = statePair.hold ?? null;
   statePair.diagnostics.push(...denyListDiagnostics);
+  const sameAsHead = bases.base === undefined ? null : baseSameAsHeadNote(bases.base);
+  if (sameAsHead !== null) {
+    statePair.diagnostics.push(sameAsHead);
+  }
 
   // Ported from a sibling scanner's whole-tree "examined zero files is
   // could-not-run" invariant, adapted to dep-guard's own unit of work: a
@@ -2024,11 +2035,9 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   const trustState =
     controls === null || opts.mode.kind === 'staged'
       ? null
-      : opts.mode.kind === 'base' &&
-          statePair.before !== null &&
-          (await refsNameSameTree(root, opts.mode.ref, controls.ref))
+      : statePair.before !== null && bases.base?.tree === controls.base.tree
         ? statePair.before
-        : await loadRefState(root, controls.ref, statePair.diagnostics, prefix, isIgnoredPath, manifestsFound(statePair.after));
+        : await loadRefState(root, controls.base, statePair.diagnostics, prefix, isIgnoredPath, manifestsFound(statePair.after));
   // Which npm workspace siblings are exempt from the name checks is decided
   // against each install root's "workspaces" field, and on a pull-request
   // run that field comes from the trust base wherever the base has it, so
@@ -2053,7 +2062,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   if (controls !== null) {
     const loaded = await loadPythonControls(
       root,
-      controls.ref,
+      controls.base,
       `the trust base "${controls.ref}"`,
       statePair.after.manifests
     );
@@ -2091,7 +2100,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
     controls !== null
       ? trustState !== null
         ? trustState.projects ?? EMPTY_PROJECTS
-        : await loadRefProjects(root, controls.ref, prefix, isIgnoredPath)
+        : await loadRefProjects(root, controls.base, prefix, isIgnoredPath)
       : opts.mode.kind === 'audit' || statePair.before === null
         ? null
         : statePair.before.projects ?? EMPTY_PROJECTS;
@@ -2178,8 +2187,10 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
       if (!(err instanceof DepGuardError) || err.code !== 'lockfile-downgrade' || opts.mode.kind === 'audit') {
         throw err;
       }
-      const ref = opts.mode.kind === 'base' ? opts.mode.ref : 'HEAD';
-      const acknowledged = (await loadConfigAtRef(root, ref)).acknowledgedLockfiles ?? [];
+      if (comparisonSide === null) {
+        throw err;
+      }
+      const acknowledged = (await loadConfigAtRef(root, comparisonSide)).acknowledgedLockfiles ?? [];
       if (acknowledged.length === 0) {
         throw err;
       }
@@ -2241,7 +2252,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   if (isPullRequestRun) {
     const reference =
       controls !== null
-        ? trustState ?? (await loadRefState(root, controls.ref, [], prefix, isIgnoredPath, manifestsFound(statePair.after)))
+        ? trustState ?? (await loadRefState(root, controls.base, [], prefix, isIgnoredPath, manifestsFound(statePair.after)))
         : opts.mode.kind === 'base'
           ? statePair.before
           : null;
@@ -2264,14 +2275,13 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
     // them from the same trusted ref (never the tree being judged), so a
     // name the base already defines that way is confirmed and one only
     // the head defines is not, as for a pyproject.toml project name.
-    const referenceRef = controls !== null ? controls.ref : opts.mode.kind === 'base' ? opts.mode.ref : null;
-    if (ctx.localReference !== undefined && referenceRef !== null && hasSetupFileNames(listing.manifests)) {
+    const referenceRef = controls?.base ?? bases.base;
+    if (ctx.localReference !== undefined && referenceRef !== undefined && hasSetupFileNames(listing.manifests)) {
       const trusted = await listSetupFileNamesAtRef(root, referenceRef, prefix);
       ctx.localReference = {
         ...ctx.localReference,
-        manifests: [...ctx.localReference.manifests, ...trusted.manifests],
+        manifests: [...ctx.localReference.manifests, ...trusted],
       };
-      ctx.diagnostics.push(...trusted.diagnostics);
     }
   }
   let rawFindings: Omit<Finding, 'fingerprint'>[];
@@ -2319,7 +2329,7 @@ async function scanHolding(opts: ScanOptions, held: HeldRun): Promise<ScanResult
   // the trust base's own config): what an acknowledged lockfile's
   // installing manifests are held against.
   const comparisonRef =
-    controls !== null ? controls.ref : opts.mode.kind === 'base' ? opts.mode.ref : opts.mode.kind === 'staged' ? 'HEAD' : null;
+    controls?.base ?? comparisonSide ?? (opts.mode.kind === 'staged' ? 'unborn' : null);
   // Unread manifests hold run.couldNotRun over every other reason, which is
   // then said as a diagnostic. This is what keeps the exit at 2: no finding
   // control (failOn, the baseline, ignorePaths) is read on the way.
@@ -2536,7 +2546,7 @@ export async function checkSingle(opts: {
   // internalScopes, and every other config key. Resolved the tolerant
   // (audit-mode) way: checkSingle must not require being inside a git
   // repository just to read config.
-  const root = await resolveScanRoot(opts.repoRoot, { kind: 'audit' });
+  const root = await resolveScanRoot(opts.repoRoot, { kind: 'audit' }, opts.trustBase);
   const controls =
     opts.trustBase === undefined ? null : await loadTrustedControls(root, opts.trustBase);
   const config = applyFailOnOverride(controls?.config ?? loadConfig(root), opts.failOn);

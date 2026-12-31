@@ -22,13 +22,14 @@
  * the family's other gates hold to:
  *
  *  - READS ONLY, AND NEVER INTO THE REPOSITORY. `git rev-parse`,
- *    `git ls-tree` and `git show`, all of which only read. No checkout
+ *    `git ls-tree` and `git cat-file`, all of which only read. No checkout
  *    switch, no stash, no temporary worktree, no write of any kind. A gate
  *    that moved the user's HEAD to do its job would be a worse bug than
  *    the one it fixes.
  *
- *  - FAIL CLOSED ON THE REF. A ref that will not resolve is could-not-run
- *    and exits 2. It is never a reason to fall back to the head, because
+ *  - FAIL CLOSED ON THE REF. The name is resolved once, to a commit id, by
+ *    the rule in base-ref.ts, and only that id is read from. A ref that
+ *    will not resolve is could-not-run and exits 2. It is never a reason to fall back to the head, because
  *    falling back to the head is precisely the behaviour being removed,
  *    and it would be reachable by anyone who could make the base ref
  *    unfetchable.
@@ -49,23 +50,15 @@
  * either can be asked without the other.
  */
 
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { namedCommit, resolveHead, resolveTrustBase, type NamedCommit, type ResolvedBase } from './base-ref.js';
 import { BASELINE_FILE, parseBaseline } from './baseline.js';
 import type { DenyEntry, ResolvedConfig } from './checks/types.js';
 import { CONFIG_FILE, LOCAL_CONFIG_FILE, denyEntryKey, loadConfigFromTexts, normalizedDenyName } from './config.js';
-import { gitEnv } from './git-env.js';
-import { NPMRC, isUsableRef } from './git-source.js';
+import { runGit } from './git-env.js';
+import { NPMRC } from './git-source.js';
 import { parseNpmrcDefaultRegistry, parseNpmrcPins } from './state.js';
 import { withoutByteOrderMark } from './text.js';
 import { DepGuardError } from './types.js';
-
-const execFileAsync = promisify(execFile);
-
-// Same cap git-source.ts uses. A control file is small, but the cap is
-// about not letting an overrun kill the child silently rather than about
-// the expected size.
-const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /** The one line a report prints when the head proposes a different config. */
 export const CONFIG_PROPOSAL_LINE = 'config changed in this pull request';
@@ -124,8 +117,10 @@ export interface ControlFile {
 }
 
 export interface TrustedControls {
-  /** The ref every control input was taken from. */
+  /** The name the run was given for the trust base, for reports. */
   ref: string;
+  /** The commit that name was resolved to, which every read goes through. */
+  base: ResolvedBase;
   /** The base ref's config, validated, or the defaults when it carries none. */
   config: ResolvedConfig;
   /** The base ref's baseline fingerprints, empty when it carries none. */
@@ -177,252 +172,54 @@ export function isRegularFileMode(mode: string): boolean {
   return mode === '100644' || mode === '100755';
 }
 
-async function git(root: string, args: string[]): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync('git', args, {
-      cwd: root,
-      env: gitEnv(),
-      encoding: 'utf8',
-      maxBuffer: MAX_GIT_OUTPUT_BYTES,
-      windowsHide: true,
-    });
-    return stdout;
-  } catch {
-    return null;
-  }
+/** Could-not-run for a control file git lists, or should list, and cannot read. */
+function unreadableControlFile(ref: string, relativePath: string): DepGuardError {
+  return new DepGuardError(
+    `git could not read ${relativePath} at "${ref}", so what it says there is not known. ` +
+      'Nothing was checked. In CI, check out the full history (actions/checkout with ' +
+      'fetch-depth: 0); locally, git fsck names a missing or damaged object.',
+    'git-error'
+  );
 }
 
 /**
- * What a rev resolves to, or null when it does not resolve here.
+ * The tree entry for one path at a commit, or null when it has no such path.
  *
- * `--quiet` suppresses git's own explanation, so there is nothing worth
- * forwarding on failure: the exception text would be
- * "Command failed: git rev-parse --verify --quiet origin/nope", which is a
- * command line to run rather than a thing to fix. Null, and the caller
- * writes the sentence.
- */
-async function resolve(root: string, rev: string, kind: 'commit' | 'tree'): Promise<string | null> {
-  const out = await git(root, ['rev-parse', '--verify', '--quiet', `${rev}^{${kind}}`]);
-  if (out === null) {
-    return null;
-  }
-  const trimmed = out.trim();
-  return trimmed === '' ? null : trimmed;
-}
-
-/**
- * Refuse the run unless the ref names a commit that is NOT the one being
- * judged.
+ * ls-tree, because the contents of a symlink are the link target and say
+ * nothing about the entry being a link. The mode is the only place that fact
+ * lives.
  *
- * Three refusals, and the last two are the ones that matter.
+ * The `./` makes git resolve the path relative to the working directory
+ * rather than to the repository root. Every caller passes the toplevel, so
+ * today the two are the same path.
  *
- * Resolving the ref at all is verified BEFORE any path is read, which is
- * what lets a path that is simply absent at the base be read as "no
- * control input" rather than as a broken setup. Without this order the two
- * are the same non-zero exit from git.
- *
- * The ref must then differ from HEAD, because a trust base that IS the
- * head commit puts the whole boundary back where it started: every control
- * input comes from the tree under judgment, no config change can ever
- * differ from its own base, and the run reports pull-request mode as on
- * while checking the pull request against its own rewritten rules. Nothing
- * about that state is visible in a green tick.
- *
- * It is not a hypothetical typo. A workflow author writing
- * `--trust-base ${{ github.sha }}` gets exactly this, because on a
- * pull_request event with the default actions/checkout that SHA is the
- * merge commit, which is HEAD. The comparison is on the RESOLVED COMMITS
- * rather than on the spelling, since the same commit reached through a
- * branch name, a tag or a raw SHA is the same hole.
- *
- * AND THE TREES MUST DIFFER TOO, which the commit comparison alone does
- * not give. Two different commits can carry one identical tree, and then
- * every control input still comes from the tree under judgment while the
- * commit check waves it through. This is not a curiosity: what GitHub
- * publishes as refs/pull/N/merge is a merge commit whose tree, when the
- * base has not moved since the fork, IS the head branch's tree, and
- * actions/checkout leaves that commit checked out. A workflow passing
- * `--trust-base ${{ github.event.pull_request.head.sha }}` then names a
- * different commit holding the same tree, and the muting change passes.
- *
- * Merging the base into the branch changes the head's tree, so a pull
- * request that does that is judged normally rather than swallowed by this
- * rule.
- *
- * A branch with no commits ahead of its base resolves to the same commit
- * and is refused too. That is not a case this can tell apart from the
- * misconfiguration, and a pull request with nothing in it has nothing for
- * the gate to judge either way.
- */
-export async function assertTrustBaseUsable(root: string, ref: string): Promise<void> {
-  // Screened against the same pattern --base is screened against, before
-  // the ref reaches git as an argument: a ref beginning with "-" would be
-  // read as an option by whichever git command receives it.
-  if (!isUsableRef(ref)) {
-    throw new DepGuardError(
-      `trust base "${ref}" is not a usable git ref. Nothing was checked.`,
-      'trust-base-unresolvable'
-    );
-  }
-
-  const base = await resolve(root, ref, 'commit');
-  if (base === null) {
-    throw new DepGuardError(
-      `cannot read control inputs from trust base "${ref}": it does not resolve to a commit ` +
-        'in this repository. Nothing was checked. In CI, fetch the base branch ' +
-        '(actions/checkout with fetch-depth: 0) before running the gate.',
-      'trust-base-unresolvable'
-    );
-  }
-
-  const head = await resolve(root, 'HEAD', 'commit');
-  if (head === null) {
-    // No head commit to compare against, so the one property that makes
-    // pull-request mode mean anything cannot be established. Fail closed:
-    // this is could-not-run, not a quiet downgrade to trusting the head.
-    throw new DepGuardError(
-      `cannot resolve HEAD to compare against trust base "${ref}": this is not a git ` +
-        'repository with any commits. Pull-request mode needs both a base commit and a ' +
-        'head commit. Nothing was checked.',
-      'trust-base-unresolvable'
-    );
-  }
-
-  if (base === head) {
-    throw new DepGuardError(
-      `refusing "${ref}" as the trust base: it resolves to ${head}, the same commit as ` +
-        'HEAD, so every control input would come from the tree being judged and ' +
-        'pull-request mode would be off while still reporting as on. Pass the base branch ' +
-        '(for example origin/main), not the head commit: on a pull_request event ' +
-        'github.sha is the merge commit, which is HEAD. Nothing was checked.',
-      'trust-base-is-head'
-    );
-  }
-
-  const baseTree = await resolve(root, ref, 'tree');
-  const headTree = await resolve(root, 'HEAD', 'tree');
-  if (baseTree !== null && headTree !== null && baseTree === headTree) {
-    throw new DepGuardError(
-      `refusing "${ref}" as the trust base: it is a different commit from HEAD but carries ` +
-        `an identical tree (${headTree}), so every control input would come from the tree ` +
-        'being judged and there would be nothing for pull-request mode to compare. This is ' +
-        "what a pull request's head commit looks like against its merge commit when the base " +
-        'has not moved since the fork, because the merge then carries the head tree, and what ' +
-        'the base branch looks like against a pull request with no net change. Pass the base ' +
-        'branch (for example origin/main), not the head or merge commit. Nothing was checked.',
-      'trust-base-same-tree'
-    );
-  }
-}
-
-/**
- * Refuse an explicit `--base` that resolves to the same commit or the same
- * tree as HEAD, when `--trust-base` is also present (issue #64).
- *
- * `assertTrustBaseUsable` already refuses a trust base that IS the head
- * commit or shares its tree, because a trust base drawn from the tree under
- * judgment puts the whole boundary back where it started. `--base` has the
- * companion failure: on an event that sets no GITHUB_BASE_REF (`push`,
- * `merge_group`), an explicit `--base` of HEAD is not caught by anything
- * pull-request mode does today, and it is quieter than a misconfigured
- * trust base -- the run does not fail, it just computes an empty delta,
- * because HEAD compared against itself has nothing changed. Every
- * comparison-based signal goes quiet with no diagnostic saying why.
- *
- * Reuses the exact same commit/tree resolution `assertTrustBaseUsable`
- * uses, for the same reason that function compares resolved commits and
- * trees rather than ref spellings: two different names (a branch, a tag, a
- * raw SHA) for one commit are one hole, and a merge ref can carry an
- * identical tree under a different commit whenever the base has not moved.
- *
- * Deliberately narrow. This is not called when `--trust-base` is absent:
- * comparing the dirty working tree against HEAD with a bare `--base HEAD`
- * and no `--trust-base` is a legitimate local operation (the case issue
- * #64 explicitly carves out), and refusing an unresolvable `--base` ref at
- * all is loadStates' job, not this function's -- a ref that does not
- * resolve here is left alone so that the existing, more specific
- * unresolvable-ref failure is the one a user sees.
- */
-export async function assertBaseNotHeadUnderTrustBase(root: string, baseRef: string): Promise<void> {
-  const base = await resolve(root, baseRef, 'commit');
-  if (base === null) {
-    // An unresolvable --base is loadStates' failure to raise, not this
-    // one's -- returning here lets that happen with its own, more specific
-    // message rather than a confusing one about HEAD.
-    return;
-  }
-  const head = await resolve(root, 'HEAD', 'commit');
-  if (head === null) {
-    // No head commit to compare against at all; loadStates will fail on
-    // this long before it matters which message explains it.
-    return;
-  }
-  if (base === head) {
-    throw new DepGuardError(
-      `refusing "--base ${baseRef}" together with --trust-base: it resolves to ${head}, the ` +
-        'same commit as HEAD, so the comparison base is the tree being judged and every ' +
-        'dependency would read as unchanged. Pass the branch this change is actually based ' +
-        'on. Nothing was checked.',
-      'base-is-head'
-    );
-  }
-
-  const baseTree = await resolve(root, baseRef, 'tree');
-  const headTree = await resolve(root, 'HEAD', 'tree');
-  if (baseTree !== null && headTree !== null && baseTree === headTree) {
-    throw new DepGuardError(
-      `refusing "--base ${baseRef}" together with --trust-base: it is a different commit from ` +
-        `HEAD but carries an identical tree (${headTree}), so the comparison base is the tree ` +
-        'being judged and every dependency would read as unchanged. Pass the branch this ' +
-        'change is actually based on. Nothing was checked.',
-      'base-same-tree'
-    );
-  }
-}
-
-/**
- * One file's contents at a ref, or null when the ref does not carry it.
- *
- * The `./` is load-bearing. It makes git resolve the path relative to the
- * working directory rather than to the repository root. Every caller here
- * passes the repository toplevel, so today the two are the same path --
- * but git-source.ts anchors this tool at the toplevel deliberately, and a
- * spelling that keeps working if that ever changes is free.
- */
-async function readFileAtRef(root: string, ref: string, relativePath: string): Promise<string | null> {
-  return git(root, ['show', `${ref}:./${relativePath}`]);
-}
-
-/**
- * The tree entry for one path at a ref, or null when the ref has no such
- * path.
- *
- * ls-tree rather than `git show` alone, because `git show ref:path` on a
- * symlink prints the link target and says nothing about the entry being a
- * link. The mode is the only place that fact lives.
+ * Null means the listing ran and has no such path. A listing that fails is an
+ * error, never an absent file.
  */
 async function treeEntry(
   root: string,
-  ref: string,
+  at: NamedCommit,
   relativePath: string
-): Promise<{ mode: string; type: string } | null> {
-  const out = await git(root, ['ls-tree', ref, '--', `./${relativePath}`]);
-  if (out === null) {
-    return null;
+): Promise<{ mode: string; type: string; id: string } | null> {
+  const listed = await runGit(root, ['ls-tree', at.commit, '--', `./${relativePath}`]);
+  if (!listed.ok) {
+    throw unreadableControlFile(at.name, relativePath);
   }
-  const line = out.split('\n').find((candidate) => candidate.trim().length > 0);
+  const line = listed.stdout.split('\n').find((candidate) => candidate.trim().length > 0);
   if (line === undefined) {
     return null;
   }
-  const [mode, type] = line.split(/\s+/);
-  if (!mode || !type) {
-    return null;
+  const [mode, type, id] = line.split(/\s+/);
+  if (!mode || !type || !id) {
+    throw unreadableControlFile(at.name, relativePath);
   }
-  return { mode, type };
+  return { mode, type, id };
 }
 
 /**
- * One control file at a ref, or null when that ref does not carry it.
+ * One control file at a commit, or null when that commit does not carry it.
+ * A ref given as a string is resolved by the rule in base-ref.ts; HEAD before
+ * the first commit carries nothing.
  *
  * BOTH sides of the comparison go through this, base and head alike. A
  * head side read from the working tree with readFileSync would follow
@@ -431,20 +228,36 @@ async function treeEntry(
  * and a pull request that turned .dep-guard.json into a symlink would be
  * reported as having changed no control input at all. One reader for both
  * sides is the only way the two can be compared on equal terms.
+ *
+ * The contents are read by the object id the listing gave, so no file name in
+ * the tree being judged is part of the read. A listed file that cannot be
+ * read is an error: read as empty, a base .npmrc has no pins, and no pins
+ * turns the pin-mismatch rule off.
  */
 export async function readControlFileAtRef(
   root: string,
-  ref: string,
+  ref: string | NamedCommit,
   relativePath: string
 ): Promise<ControlFile | null> {
-  const entry = await treeEntry(root, ref, relativePath);
+  const at = ref === 'HEAD' ? await resolveHead(root) : await namedCommit(root, ref);
+  if (at === null) {
+    return null;
+  }
+  const entry = await treeEntry(root, at, relativePath);
   if (entry === null) {
     return null;
   }
   // A non-blob (a directory, a submodule) has no contents to read, and the
   // empty string keeps it distinguishable from a missing entry while the
   // mode carries what it actually is.
-  const text = entry.type === 'blob' ? ((await readFileAtRef(root, ref, relativePath)) ?? '') : '';
+  let text = '';
+  if (entry.type === 'blob') {
+    const blob = await runGit(root, ['cat-file', 'blob', entry.id]);
+    if (!blob.ok) {
+      throw unreadableControlFile(at.name, relativePath);
+    }
+    text = blob.stdout;
+  }
   return { path: relativePath, text, mode: entry.mode, type: entry.type };
 }
 
@@ -890,18 +703,21 @@ function tryBaseline(text: string | null): Set<string> | null {
  * acknowledgements from the comparison side of a run that has no trust
  * base: the --base ref, or HEAD for a staged scan.
  */
-export async function loadConfigAtRef(root: string, ref: string): Promise<ResolvedConfig> {
+export async function loadConfigAtRef(root: string, ref: string | NamedCommit): Promise<ResolvedConfig> {
+  const at = await namedCommit(root, ref);
   const [config, local] = await Promise.all([
-    readControlFileAtRef(root, ref, CONFIG_FILE),
-    readControlFileAtRef(root, ref, LOCAL_CONFIG_FILE),
+    readControlFileAtRef(root, at, CONFIG_FILE),
+    readControlFileAtRef(root, at, LOCAL_CONFIG_FILE),
   ]);
-  assertBaseIsRegularFile(config, ref, 'config-invalid');
-  assertBaseIsRegularFile(local, ref, 'config-invalid');
-  return loadConfigFromTexts(config === null ? null : config.text, local === null ? null : local.text, ref);
+  assertBaseIsRegularFile(config, at.name, 'config-invalid');
+  assertBaseIsRegularFile(local, at.name, 'config-invalid');
+  return loadConfigFromTexts(config === null ? null : config.text, local === null ? null : local.text, at.name);
 }
 
-export async function loadTrustedControls(root: string, ref: string): Promise<TrustedControls> {
-  await assertTrustBaseUsable(root, ref);
+export async function loadTrustedControls(root: string, trustBase: string | ResolvedBase): Promise<TrustedControls> {
+  const base = typeof trustBase === 'string' ? await resolveTrustBase(root, trustBase) : trustBase;
+  const ref = base.name;
+  const head: NamedCommit = { name: 'HEAD', commit: base.head };
 
   const [
     baseConfig,
@@ -913,14 +729,14 @@ export async function loadTrustedControls(root: string, ref: string): Promise<Tr
     headBaselineFile,
     headNpmrcFile,
   ] = await Promise.all([
-    readControlFileAtRef(root, ref, CONFIG_FILE),
-    readControlFileAtRef(root, ref, LOCAL_CONFIG_FILE),
-    readControlFileAtRef(root, ref, BASELINE_FILE),
-    readControlFileAtRef(root, ref, NPMRC),
-    readControlFileAtRef(root, 'HEAD', CONFIG_FILE),
-    readControlFileAtRef(root, 'HEAD', LOCAL_CONFIG_FILE),
-    readControlFileAtRef(root, 'HEAD', BASELINE_FILE),
-    readControlFileAtRef(root, 'HEAD', NPMRC),
+    readControlFileAtRef(root, base, CONFIG_FILE),
+    readControlFileAtRef(root, base, LOCAL_CONFIG_FILE),
+    readControlFileAtRef(root, base, BASELINE_FILE),
+    readControlFileAtRef(root, base, NPMRC),
+    readControlFileAtRef(root, head, CONFIG_FILE),
+    readControlFileAtRef(root, head, LOCAL_CONFIG_FILE),
+    readControlFileAtRef(root, head, BASELINE_FILE),
+    readControlFileAtRef(root, head, NPMRC),
   ]);
 
   // A base-side control input that is not a regular file has no contents
@@ -1057,6 +873,7 @@ export async function loadTrustedControls(root: string, ref: string): Promise<Tr
 
   return {
     ref,
+    base,
     config,
     baseline,
     npmrcPins,

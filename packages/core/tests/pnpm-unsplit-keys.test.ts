@@ -54,7 +54,7 @@ async function commit(message: string): Promise<void> {
 
 async function tagBase(): Promise<void> {
   await commit('base');
-  await git('tag', 'base');
+  await git('branch', 'base');
 }
 
 beforeEach(async () => {
