@@ -211,6 +211,24 @@ const failing = (command: string): string =>
 const failingWhen = (pattern: string): string =>
   'case "$*" in ' + pattern + ') echo "fatal: made to fail" >&2; exit 128 ;; esac\nexec "$REAL" "$@"';
 
+/**
+ * Fails every listing of a control file, and every later look at a commit. The
+ * files are listed at the same time, and .dep-guard.json at `commit`, the first
+ * one asked for, fails a second after the others: the message names it all the
+ * same, because which listing fails first is not the same on every run.
+ */
+const failingListings = (commit: string): string =>
+  [
+    'case "$*" in',
+    '  *" ls-tree "*" -- ./"*)',
+    '    : >"$MARK"',
+    '    case "$*" in *" ' + commit + ' -- ./.dep-guard.json") sleep 1 ;; esac',
+    '    echo "fatal: made to fail" >&2; exit 128 ;;',
+    '  *"^{commit}") if [ -e "$MARK" ]; then exit 1; fi ;;',
+    'esac',
+    'exec "$REAL" "$@"',
+  ].join('\n');
+
 describe.each(FLAGS)('%s takes one commit from one name', (flag) => {
   const plant = (f: Fixture, ref: string, at = f.other): void => {
     git(f.dir, ['update-ref', ref, at]);
@@ -459,18 +477,11 @@ describe.each(FLAGS)('%s takes one commit from one name', (flag) => {
 
   row('a control file that cannot be listed is exit 2, also when the commit cannot be looked up again', async () => {
     const f = make(flag);
-    const body = [
-      'case "$*" in',
-      '  *" ls-tree "*" -- ./"*) : >"$MARK"; echo "fatal: made to fail" >&2; exit 128 ;;',
-      '  *"^{commit}") if [ -e "$MARK" ]; then exit 1; fi ;;',
-      'esac',
-      'exec "$REAL" "$@"',
-    ].join('\n');
-    const { env, calls } = wrapGit(f.dir, body);
+    const { env, calls } = wrapGit(f.dir, failingListings(f.main));
     const result = await judge(f.dir, flag, 'main', env);
-    expect(calls().some((call) => call.includes(' -- ./'))).toBe(true);
+    expect(calls().filter((call) => call.includes(' -- ./')).length).toBeGreaterThan(1);
     expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 2, stdout: '' });
-    expect(result.stderr).toContain('git could not read .dep-guard');
+    expect(result.stderr).toContain('git could not read .dep-guard.json at "main"');
   });
 
   row('a tree that cannot be read is exit 2, not a tree that differs', async () => {
@@ -696,6 +707,14 @@ describe('runs that name no base', () => {
       const result = await scan(f.dir, ['--staged'], env);
       expect({ command, code: result.code, stdout: result.stdout }).toEqual({ command, code: 2, stdout: '' });
     }
+  }, TIMEOUT);
+
+  test('--staged with a control file that cannot be listed is exit 2 and names the first one', async () => {
+    const f = make('--base');
+    const { env } = wrapGit(f.dir, failingListings(f.head));
+    const result = await scan(f.dir, ['--staged'], env);
+    expect({ code: result.code, stdout: result.stdout }).toEqual({ code: 2, stdout: '' });
+    expect(result.stderr).toContain('git could not read .dep-guard.json at "HEAD"');
   }, TIMEOUT);
 
   test('a directory that is not a repository: a full scan runs, and every other mode is exit 2', async () => {

@@ -54,7 +54,7 @@ import {
 import type { ManifestCounts, ManifestHold, ScanMode } from './git-source.js';
 import { matchingIgnoreEntries, normalizeIgnorePattern } from './ignore-paths.js';
 import { isSourceOfBytesFinding } from './source-rules.js';
-import { loadConfigAtRef, loadTrustedControls, readControlFileAtRef } from './trust-base.js';
+import { allInOrder, loadConfigAtRef, loadTrustedControls, readControlFileAtRef } from './trust-base.js';
 import type { ControlShapeChange, TrustedControls } from './trust-base.js';
 import {
   EMPTY_PROJECTS,
@@ -172,7 +172,7 @@ async function applyComparisonDenyList(
     const [base, local] =
       at === null
         ? [null, null]
-        : await Promise.all([
+        : await allInOrder([
             readControlFileAtRef(root, at, CONFIG_FILE),
             readControlFileAtRef(root, at, LOCAL_CONFIG_FILE),
           ]);
