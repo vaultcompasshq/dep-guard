@@ -10,7 +10,7 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
-## [0.24.0] - 2027-01-03
+## [0.24.0] - 2026-12-30
 
 This is a minor release, not a patch. Three of its changes can turn a run
 that passed into a failed one, or change what a consumer filters on, so they
