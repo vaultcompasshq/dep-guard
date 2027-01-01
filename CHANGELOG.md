@@ -10,6 +10,10 @@ GitHub release notes, which are generated from the commit history.
 
 ## [Unreleased]
 
+### Changed
+
+- The README Action example pins the v0.24.0 commit.
+
 ### Fixed
 
 - When git cannot read several of the control files at a commit (`.dep-guard.json`, `.dep-guard.local.json`, `.dep-guard.baseline.json`, `.npmrc`), the message now names the same one on every run: the first in that order, the base before `HEAD`. It used to name whichever read failed first. The exit code is 2, as before (issue 236).
